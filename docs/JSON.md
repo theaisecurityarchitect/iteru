@@ -34,7 +34,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt` and `xyChart`. Numbers are kept within sensible bounds. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt` and `xyChart`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -257,6 +257,8 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - A `value` is a number from 0 to 1e15. A slice of 0 has its row in the
   legend and no place in the pie.
 - `show_data` adds the value to each row of the legend: `Dogs [386]`.
+- A share that would be written over the share of a neighbour is left out;
+  the legend still names every slice.
 - The setting `pie.textPosition`, from 0 to 1, says how far from the centre
   the shares stand. The theme variables `pie1` to `pie12` colour the slices;
   `pieStrokeColor`, `pieStrokeWidth`, `pieOuterStrokeColor`,
@@ -292,51 +294,80 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 
 - A date is written `2024-03-01`, with a time `2024-03-01T14:30`, and down to
   `2024-03-01T14:30:15.250`. Dates have no time zone and run from the year 1
-  to the year 9999.
+  to the year 9999; a task must end before the year 10000 begins.
 - A task begins at its `start`, or when the last of the tasks named in
   `after` ends (up to 32 names), or, with neither, when the task written
-  before it ends. The first task of a chart needs a `start` or an `after`.
+  before it ends. The first task of a chart has nothing before it, so it
+  needs a `start` (or an `after` that names a later task).
 - A task ends at its `end`, or after its `duration`, or where the task named
   in `until` begins. Exactly one of the three is given. A `duration` is a
   number and a unit: `ms`, `s`, `m`, `h`, `d`, `w`, `M` (months) or `y`, as in
-  `36h` or `1.5d`.
+  `36h` or `1.5d`. Whole months and years follow the calendar; a part of a
+  month counts as a part of 30 days and a part of a year as a part of 365.
 - `excludes` names days that do not count: `weekends`, a day of the week such
   as `friday`, or a date. A task with a `duration` grows by a day for each
-  such day it runs over, and the days are shaded. `includes` names dates that
-  count all the same. `weekend` says on which day the weekend starts,
-  `friday` or `saturday` (the default).
-- `inclusive_end_dates` makes an `end` that is a plain date mean the end of
-  that day.
+  such day it runs over, up to 20000 days in all. If it then ends on days
+  that do not count, the tasks after it start when those are over, and its
+  bar stops before them. The days are shaded, in charts of up to 4000 days.
+  `includes` names dates that count all the same. `weekend` says on which day
+  the weekend starts, `friday` or `saturday` (the default).
+- `inclusive_end_dates` moves every `end` that is a date one day on, so that
+  a plain date means the end of that day.
 - `done`, `active` and `crit` colour the bar. `milestone` draws a diamond on
   the middle of the task's time. `vert` draws a line down the whole chart at
   the task's start, with its text under the axis, and takes no row.
-- A `link` (`http`, `https` or `mailto`) is kept with the task in the scene.
-- `axis_format` says how the marks on the axis are written, with the letters
-  of `strftime`: `%Y-%m-%d` (the default for a chart of days), `%d.%m.`,
-  `%H:%M`, `%b %e`, `%a` and so on. `tick_interval` says how far apart they
-  stand: a number and `millisecond`, `second`, `minute`, `hour`, `day`,
-  `week`, `month` or `year`. Weeks begin on `week_start` (`sunday` by
-  default). Without `tick_interval`, or when it would give more than 500
-  marks, Iteru picks a distance that has room. `top_axis` writes the marks
-  above the chart too.
+- A `link` is kept with the task in the scene if it starts with `http://`,
+  `https://` or `mailto:` and has no spaces, quotes or angle brackets. Any
+  other link is left out, without an error.
+- `axis_format` says how the marks on the axis are written, with letters
+  after a percent sign: `%Y` `%y` year, `%m` month, `%b` `%B` its name, `%d`
+  `%e` day, `%a` `%A` day of the week, `%u` `%w` its number, `%j` day of the
+  year, `%U` `%W` `%V` week of the year, `%G` `%g` year of that week, `%q`
+  quarter, `%H` `%I` hour, `%p` AM or PM, `%M` minute, `%S` second, `%L`
+  thousandth, `%f` millionth, `%s` `%Q` seconds and thousandths since 1970,
+  `%x` the date as `3/1/2024`, `%X` the time as `2:30:00 PM`, `%c` both, and
+  `%%` a percent sign. `%Z` writes nothing, as dates have no time zone.
+  `%-d` leaves out the padding, `%_d` pads with spaces. Without
+  `axis_format` the marks read `%Y-%m-%d`; a chart of less than two days
+  shows the time instead (`%H:%M`, with the day before it if the chart runs
+  past midnight), and a chart of less than two minutes the seconds.
+- `tick_interval` says how far apart the marks stand: a number and
+  `millisecond`, `second`, `minute`, `hour`, `day`, `week`, `month` or
+  `year`. The marks stand on the calendar: every third day counts from the
+  first of each month, every sixth hour from midnight, every third month
+  from January, and weeks begin on `week_start` (`sunday` by default).
+  Without `tick_interval`, or when it gives no mark or more than 500, Iteru
+  picks a distance that has room. A text that would run into the one before
+  it is left out. `top_axis` writes the marks above the chart too.
 - `compact` lets tasks of one section that do not meet share a row.
-- `today` is a date at which a line is drawn. Without it no line is drawn:
-  Iteru does not ask the clock, so the same file always gives the same
-  picture. For the same reason `todayMarker` in Mermaid text is ignored.
+- `today` is a date at which a line is drawn, if it lies within the chart.
+  Without it no line is drawn: Iteru does not ask the clock, so the same
+  file always gives the same picture. For the same reason `todayMarker` in
+  Mermaid text is ignored.
 - The settings in the group `gantt` are `barHeight`, `barGap`, `leftPadding`,
   `fontSize`, `sectionFontSize`, `axisFormat`, `tickInterval`, `topAxis` and
-  `displayMode` (`compact`). The theme variables are `sectionBkgColor`,
+  `displayMode` (`compact`). As with all settings, one that cannot be read
+  is ignored. The theme variables are `sectionBkgColor`,
   `altSectionBkgColor`, `sectionBkgColor2`, `excludeBkgColor`,
   `taskBkgColor`, `taskBorderColor`, `taskTextColor`, `taskTextDarkColor`,
   `taskTextOutsideColor`, `activeTaskBkgColor`, `activeTaskBorderColor`,
   `doneTaskBkgColor`, `doneTaskBorderColor`, `critBkgColor`,
-  `critBorderColor`, `gridColor`, `todayLineColor` and `vertLineColor`.
-- From Mermaid text, `dateFormat` says how the dates in the text are written
-  (`YYYY-MM-DD`, `DD.MM.YYYY`, `HH:mm` and so on); in the JSON they are always
-  in the one form above. `click name href "address"` gives a task its link;
-  a `click` that asks for a script to be called is ignored. The chart is
-  always as wide as it needs to be for a time axis of 860 units; the
-  tasks are not ordered or coloured by the date of today.
+  `critBorderColor`, `gridColor`, `todayLineColor` and `vertLineColor`. The
+  text on a bar takes the one of the two text colours that can be read on
+  it.
+- From Mermaid text, `dateFormat` says how the dates in the text are written:
+  `YYYY` `YY` year, `MM` `M` `MMM` `MMMM` month, `DD` `D` `Do` day, `HH` `H`
+  `hh` `h` hour, `A` `a` AM or PM, `mm` `m` minute, `ss` `s` second, `SSS`
+  thousandth, `X` `x` seconds and thousandths since 1970. `dddd`, `ddd` and
+  `dd` (the name of the day) and `Z` and `ZZ` (a time zone) are read over
+  and not used. In the JSON, dates are always in the one form above. The
+  words of the notation are read whatever their capitals. `excludes` and
+  `includes` take their entries with commas or spaces between them.
+  `click name href "address"` gives a task its link; a `click` that asks for
+  a script to be called is ignored. The front matter may hold `displayMode:
+  compact` beside `config`. The chart is always as wide as it needs to be
+  for a time axis of 860 units; the tasks are not ordered or coloured by the
+  date of today.
 
 ## XY chart
 

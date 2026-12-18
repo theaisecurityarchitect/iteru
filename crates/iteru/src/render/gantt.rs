@@ -3,7 +3,7 @@
 use crate::date::{self, DAY, Unit};
 use crate::error::Result;
 use crate::gantt::{Plan, parse_interval, schedule};
-use crate::geom::{Point, Rect};
+use crate::geom::{Color, Point, Rect};
 use crate::limits::{Deadline, Limits};
 use crate::model::{Gantt, GanttTask};
 use crate::scene::{Anchor, Geom, Group, Item, Role, Shape, Stroke};
@@ -19,57 +19,109 @@ const MAX_TICKS: usize = 500;
 /// The most days that are looked at to shade those that do not count.
 const MAX_SHADED_DAYS: i64 = 4000;
 
-/// The marks on the axis from `min` to `max`, a whole number of units apart.
-/// `None` if there would be too many.
+/// The marks on the axis from `min` to `max`, every `n` units. They stand
+/// on the calendar: every `n` days counts from the first of each month,
+/// every `n` hours from midnight, every `n` months from January, every `n`
+/// years from the year 0, and weeks begin on the chosen day. `None` if
+/// there would be too many.
 fn ticks(min: i64, max: i64, n: i64, unit: Unit, week_start: usize) -> Option<Vec<i64>> {
     let mut out = Vec::new();
-    match unit.fixed() {
-        Some(len) => {
-            let step = len.checked_mul(n)?;
-            // Weeks begin on the chosen day; the first day of 1970 was a
-            // Thursday.
+    let mut push = |t: i64| {
+        if (min..=max).contains(&t) {
+            out.push(t);
+        }
+        out.len() <= MAX_TICKS
+    };
+    if n < 1 || min > max {
+        return Some(Vec::new());
+    }
+    match unit {
+        Unit::Millisecond | Unit::Week => {
+            let step = unit.fixed()?.checked_mul(n)?;
+            // The first day of 1970 was a Thursday.
             let shift = if unit == Unit::Week {
                 (week_start as i64 + 7 - 4) % 7 * DAY
             } else {
                 0
             };
             let mut t = (min - shift).div_euclid(step) * step + shift;
-            if t < min {
-                t += step;
-            }
-            if (max - t) / step > MAX_TICKS as i64 {
-                return None;
-            }
             while t <= max {
-                out.push(t);
-                t += step;
-            }
-        }
-        None => {
-            let months = if unit == Unit::Year { 12 * n } else { n };
-            let c = date::from_millis(min);
-            let mut index = (c.year * 12 + c.month - 1).div_euclid(months) * months;
-            if index < 12 {
-                // Before the first year there is nothing to stand on.
-                index += months;
-            }
-            let mut t = date::to_millis(&date::Civil::day(
-                index.div_euclid(12),
-                index.rem_euclid(12) + 1,
-                1,
-            ))?;
-            while t < min {
-                t = date::add_months(t, months)?;
-            }
-            while t <= max {
-                if out.len() > MAX_TICKS {
+                if !push(t) {
                     return None;
                 }
-                out.push(t);
-                match date::add_months(t, months) {
-                    Some(next) => t = next,
-                    None => break,
+                t = t.checked_add(step)?;
+            }
+        }
+        Unit::Second | Unit::Minute | Unit::Hour => {
+            // Counted anew in each minute, hour or day.
+            let (len, whole) = match unit {
+                Unit::Second => (date::SECOND, date::MINUTE),
+                Unit::Minute => (date::MINUTE, date::HOUR),
+                _ => (date::HOUR, DAY),
+            };
+            let step = len.checked_mul(n)?;
+            let mut from = min.div_euclid(whole) * whole;
+            while from <= max {
+                let mut t = from;
+                while t < from + whole && t <= max {
+                    if !push(t) {
+                        return None;
+                    }
+                    t += step;
                 }
+                from += whole;
+            }
+        }
+        Unit::Day => {
+            let c = date::from_millis(min);
+            let (mut year, mut month) = (c.year, c.month);
+            while let Some(first) = date::to_millis(&date::Civil::day(year, month, 1)) {
+                if first > max {
+                    break;
+                }
+                let mut d = 0;
+                while d < date::days_in_month(year, month) {
+                    if !push(first + d * DAY) {
+                        return None;
+                    }
+                    d += n;
+                }
+                (year, month) = if month == 12 {
+                    (year + 1, 1)
+                } else {
+                    (year, month + 1)
+                };
+            }
+        }
+        Unit::Month => {
+            let mut year = date::from_millis(min).year;
+            'years: loop {
+                let mut month = 0;
+                while month < 12 {
+                    let Some(t) = date::to_millis(&date::Civil::day(year, month + 1, 1)) else {
+                        break 'years;
+                    };
+                    if t > max {
+                        break 'years;
+                    }
+                    if !push(t) {
+                        return None;
+                    }
+                    month += n;
+                }
+                year += 1;
+            }
+        }
+        Unit::Year => {
+            let mut year = (date::from_millis(min).year.div_euclid(n) * n).max(n);
+            while let Some(t) = date::to_millis(&date::Civil::day(year, 1, 1)) {
+                if t > max {
+                    break;
+                }
+                if !push(t) {
+                    return None;
+                }
+                year = year.checked_add(n)?;
             }
         }
     }
@@ -109,10 +161,33 @@ const STEPS: [(i64, Unit); 29] = [
     (1000, Unit::Year),
 ];
 
+/// How bright a colour looks, from 0 to 1.
+fn brightness(c: Color) -> f64 {
+    (0.299 * f64::from(c.r) + 0.587 * f64::from(c.g) + 0.114 * f64::from(c.b)) / 255.0
+}
+
+/// The colour for a text on `fill`: `first` if it stands out, else the one
+/// of the two text colours of the theme that does, else black or white.
+fn readable(fill: Color, first: Color, a: Color, b: Color) -> Color {
+    let apart = |c: Color| (brightness(c) - brightness(fill)).abs();
+    let best = if apart(a) >= apart(b) { a } else { b };
+    if apart(first) >= 0.4 {
+        first
+    } else if apart(best) >= 0.4 {
+        best
+    } else if brightness(fill) < 0.5 {
+        Color::WHITE
+    } else {
+        Color::BLACK
+    }
+}
+
 struct Row<'a> {
     task: &'a GanttTask,
     start: i64,
     end: i64,
+    /// Where the bar ends.
+    shown: i64,
     /// The row it is drawn in, or `None` for a line down the chart.
     row: Option<usize>,
     place: Place,
@@ -156,6 +231,7 @@ pub(super) fn draw(
             task,
             start: span.start,
             end: span.end,
+            shown: span.shown_end,
             row: None,
             place: Place::default(),
         });
@@ -200,13 +276,13 @@ pub(super) fn draw(
             let c = (x0 + x1) / 2.0;
             (c - bar_h / 2.0, c + bar_h / 2.0)
         } else {
-            (x0, x0 + (x1 - x0).max(1.0))
+            (x0, x0 + (x_of(r.shown) - x0).max(1.0))
         };
         // The text: on the bar if it fits, else after it, else before it.
         let w = text.width;
         let (text_x, anchor, inside) = if !t.milestone && w + 10.0 <= bar.1 - bar.0 {
             ((bar.0 + bar.1) / 2.0, Anchor::Middle, true)
-        } else if bar.1 + 5.0 + w <= right || bar.0 - 5.0 - w < 0.0 {
+        } else if bar.1 + 5.0 + w <= right || bar.0 - 5.0 - w < left {
             (bar.1 + 5.0, Anchor::Start, false)
         } else {
             (bar.0 - 5.0, Anchor::End, false)
@@ -272,7 +348,7 @@ pub(super) fn draw(
     let mut heights = vec![bar_h; next_row.max(1)];
     for r in &rows {
         if let (Some(row), Some(text)) = (r.row, &r.place.text) {
-            heights[row] = heights[row].max(text.height + 4.0);
+            heights[row] = heights[row].max(text.height + 2.0);
         }
     }
     for (&(first, count), heading) in bands.iter().zip(&headings) {
@@ -385,21 +461,34 @@ pub(super) fn draw(
         .or(cfg.gantt_tick_interval.as_deref())
         .and_then(parse_interval)
         .and_then(|(n, unit)| ticks(min, max, n, unit, week_start));
-    let marks = asked.unwrap_or_else(|| {
-        STEPS
+    let marks = asked.filter(|t| !t.is_empty()).unwrap_or_else(|| {
+        let all: Vec<Vec<i64>> = STEPS
             .iter()
             .filter_map(|&(n, unit)| ticks(min, max, n, unit, week_start))
-            // Not more marks than have room, and no two with the same text
-            // side by side.
-            .find(|t| {
-                t.len() <= fit
-                    && t.windows(2).all(|pair| {
-                        date::format_with(format, pair[0]) != date::format_with(format, pair[1])
-                    })
-            })
-            .unwrap_or_default()
+            .filter(|t| !t.is_empty())
+            .collect();
+        let text = |t: i64| date::format_with(format, t);
+        // Not more marks than have room, and no two with the same text
+        // side by side.
+        let fits = all
+            .iter()
+            .find(|t| t.len() <= fit && t.windows(2).all(|pair| text(pair[0]) != text(pair[1])));
+        match fits {
+            Some(t) => t.clone(),
+            // Nothing fits: the fewest marks there are, and of those only
+            // as many as have room.
+            None => all
+                .iter()
+                .min_by_key(|t| t.len())
+                .map(|t| {
+                    let every = t.len().div_ceil(fit);
+                    t.iter().copied().step_by(every.max(1)).collect()
+                })
+                .unwrap_or_default(),
+        }
     });
     let top_axis = g.top_axis || cfg.gantt_top_axis;
+    let mut last_end = f64::NEG_INFINITY;
     for &t in &marks {
         let x = x_of(t);
         grid.push(Item::Shape(Shape::line(
@@ -408,6 +497,11 @@ pub(super) fn draw(
             Stroke::new(look.grid, 1.0),
         )));
         let label = TextBlock::simple(&date::format_with(format, t), &axis_style);
+        // A text that would run into the one before is left out.
+        if x - label.width / 2.0 < last_end + 4.0 {
+            continue;
+        }
+        last_end = x + label.width / 2.0;
         label.draw(&mut grid, Point::new(x, bottom + 4.0), Anchor::Middle);
         if top_axis {
             label.draw(
@@ -451,7 +545,7 @@ pub(super) fn draw(
         let high = if t.milestone {
             bar_h
         } else {
-            bar_h.max(text.height + 4.0)
+            bar_h.max(text.height + 2.0)
         };
         let y = tops[row] + (heights[row] - high) / 2.0;
         let (bar_left, bar_right) = r.place.bar;
@@ -480,7 +574,7 @@ pub(super) fn draw(
             )));
         }
         let colour = if r.place.inside {
-            inside
+            readable(fill, inside, look.task_text, look.task_text_dark)
         } else {
             look.task_text_outside
         };
@@ -506,7 +600,22 @@ pub(super) fn draw(
 
     // Lines down the chart, with their text under the axis.
     let under = bottom + 4.0 + sample.height + 2.0;
+    // How far to the right each row of texts is taken.
+    let mut taken: Vec<f64> = Vec::new();
+    verts.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (x, task, mut label) in verts {
+        let (from, to) = (x - label.width / 2.0, x + label.width / 2.0);
+        let row = taken
+            .iter()
+            .position(|&end| end + 6.0 <= from)
+            .unwrap_or(taken.len())
+            .min(7);
+        if row == taken.len() {
+            taken.push(to);
+        } else {
+            taken[row] = taken[row].max(to);
+        }
+        let under = under + row as f64 * (sample.height + 2.0);
         for line in &mut label.lines {
             for run in &mut line.runs {
                 run.color = look.vert;
@@ -571,6 +680,51 @@ mod tests {
             iso(ticks(day("2023-11-15"), day("2024-07-01"), 3, Unit::Month, 0).unwrap()),
             ["2024-01-01", "2024-04-01", "2024-07-01"]
         );
+        // Every few units counts on the calendar: days from the first of
+        // each month, months from January, hours from midnight.
+        assert_eq!(
+            iso(ticks(day("2024-01-20"), day("2024-02-10"), 7, Unit::Day, 0).unwrap()),
+            ["2024-01-22", "2024-01-29", "2024-02-01", "2024-02-08"]
+        );
+        assert_eq!(
+            iso(ticks(day("2023-12-15"), day("2025-01-01"), 5, Unit::Month, 0).unwrap()),
+            ["2024-01-01", "2024-06-01", "2024-11-01", "2025-01-01"]
+        );
+        assert_eq!(
+            iso(ticks(
+                day("2024-01-01T21:00"),
+                day("2024-01-02T11:00"),
+                5,
+                Unit::Hour,
+                0
+            )
+            .unwrap()),
+            ["2024-01-02", "2024-01-02T05:00", "2024-01-02T10:00"]
+        );
+        assert_eq!(
+            iso(ticks(
+                day("2024-01-01T00:00:50"),
+                day("2024-01-01T00:01:40"),
+                25,
+                Unit::Second,
+                0
+            )
+            .unwrap()),
+            [
+                "2024-01-01T00:00:50",
+                "2024-01-01T00:01",
+                "2024-01-01T00:01:25"
+            ]
+        );
+        assert_eq!(
+            // Every second week, counted from the start of 1970.
+            iso(ticks(day("2024-01-01"), day("2024-02-01"), 2, Unit::Week, 1).unwrap()),
+            ["2024-01-08", "2024-01-22"]
+        );
+        // A distance so large that nothing stands on it gives no marks.
+        assert_eq!(ticks(a, b, 999_999, Unit::Year, 0), Some(Vec::new()));
+        assert_eq!(ticks(a, b, 0, Unit::Day, 0), Some(Vec::new()));
+        assert_eq!(ticks(a, b, 999_999, Unit::Second, 0), None);
         // Too many marks are refused, and the ends of time do no harm.
         assert_eq!(ticks(a, b, 1, Unit::Millisecond, 0), None);
         assert!(ticks(date::earliest(), date::latest(), 1000, Unit::Year, 0).is_some());

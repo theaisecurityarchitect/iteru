@@ -109,13 +109,9 @@ fn number(v: f64, step: f64) -> String {
     format!("{v:.decimals$}")
 }
 
-/// A value as it was written: without a fraction where there is none.
+/// A value as it was written.
 fn plain(v: f64) -> String {
-    if v != 0.0 && (v.abs() >= 1e15 || v.abs() < 1e-6) {
-        format!("{v:e}")
-    } else {
-        format!("{v}")
-    }
+    super::draw::plain_number(v)
 }
 
 /// The range `lo..hi` made wide enough to divide by.

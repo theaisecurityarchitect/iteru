@@ -1,6 +1,6 @@
 //! Reads Gantt charts: `gantt`.
 
-use super::{Cursor, Marks, accessibility, excerpt, unquote};
+use super::{Cursor, Marks, accessibility, excerpt};
 use crate::date;
 use crate::error::{Error, Result};
 use crate::gantt::{MAX_AFTER, MAX_DAYS_NAMED};
@@ -8,6 +8,7 @@ use crate::limits::Limits;
 use crate::model::{Diagram, Gantt, GanttSection, GanttTask, Meta, Weekday};
 
 const TASK_HINT: &str = "a task looks like: Write the report :done, r1, 2024-03-01, 3d";
+const COMMENT_HINT: &str = "a comment that starts with %% stands on a line of its own";
 const END_HINT: &str =
     "an end is a date, a length of time such as 3d, or \"until\" and the name of a task";
 
@@ -18,6 +19,11 @@ struct Parser<'a, 'c> {
     date_format: String,
     tasks: usize,
     marks: &'c mut Marks,
+    /// What `excludes` (true) and `includes` name, with where it stands.
+    /// Read at the end, when the date format is known.
+    days: Vec<(bool, String, usize)>,
+    /// The `click` lines, read at the end, when all tasks are known.
+    clicks: Vec<String>,
 }
 
 fn is_name(s: &str) -> bool {
@@ -55,11 +61,13 @@ impl<'a> Parser<'a, '_> {
                 "names are made of letters, digits, _ and -",
             );
         }
-        Limits::check(
-            "the number of tasks a task comes after",
-            names.len(),
-            MAX_AFTER,
-        )?;
+        if names.len() > MAX_AFTER {
+            return self.fail_at(
+                at,
+                format!("\"{word}\" has {} names", names.len()),
+                &format!("a task waits for {MAX_AFTER} others at most"),
+            );
+        }
         Ok(names)
     }
 
@@ -123,7 +131,7 @@ impl<'a> Parser<'a, '_> {
                     at,
                     format!("\"{}\" is not a start", excerpt(start)),
                     &format!(
-                        "a start is a date written like {}, or \"after\" and the names of tasks",
+                        "a start is a date written like {}, or \"after\" and the names of tasks; a task with a name has three parts: name, start, end",
                         self.date_format
                     ),
                 );
@@ -144,7 +152,15 @@ impl<'a> Parser<'a, '_> {
         } else if date::parse_duration(end).is_some() {
             task.duration = Some(end.to_string());
         } else {
-            return self.fail_at(at, format!("\"{}\" is not an end", excerpt(end)), END_HINT);
+            return self.fail_at(
+                at,
+                format!("\"{}\" is not an end", excerpt(end)),
+                if end.contains("%%") {
+                    COMMENT_HINT
+                } else {
+                    END_HINT
+                },
+            );
         }
         Limits::check("the number of tasks", self.tasks + 1, self.limits.max_nodes)?;
         self.tasks += 1;
@@ -163,12 +179,25 @@ impl<'a> Parser<'a, '_> {
     /// `click name href "address"`. Anything else a click could ask for
     /// would be run, and nothing is.
     fn click(&mut self, line: &str) {
-        let mut words = line.split_whitespace();
-        let (Some(names), Some("href"), Some(link)) = (words.next(), words.next(), words.next())
+        let (names, rest) = match line.find([' ', '\t']) {
+            Some(i) => (&line[..i], line[i..].trim()),
+            None => return,
+        };
+        let Some(rest) = rest
+            .strip_prefix("href")
+            .filter(|r| r.starts_with([' ', '\t']))
         else {
             return;
         };
-        let link = unquote(link);
+        let rest = rest.trim();
+        // The address stands in quotes, or is one word.
+        let link = match rest.chars().next() {
+            Some(q @ ('"' | '\'')) => rest[1..].find(q).map(|end| &rest[1..=end]),
+            _ => rest.split_whitespace().next(),
+        };
+        let Some(link) = link.filter(|l| !l.is_empty()) else {
+            return;
+        };
         for name in names.split(',') {
             for task in self.g.sections.iter_mut().flat_map(|s| s.tasks.iter_mut()) {
                 if task.id.as_deref() == Some(name) {
@@ -189,22 +218,41 @@ impl<'a> Parser<'a, '_> {
             None => (line, ""),
         };
         // A word of the notation with a colon right after it is the text of
-        // a task.
-        let setting = !rest.starts_with(':');
-        if setting {
-            match word {
-                "dateFormat" if !rest.is_empty() => {
-                    Limits::check("the length of the date format", rest.len(), 100)?;
+        // a task. The words are read whatever their capitals.
+        if !rest.starts_with(':') {
+            let lower = word.to_ascii_lowercase();
+            let valued = matches!(lower.as_str(), "dateformat" | "axisformat" | "tickinterval");
+            if valued && rest.is_empty() {
+                return self.fail_at(
+                    at,
+                    format!("\"{word}\" needs a value"),
+                    match lower.as_str() {
+                        "dateformat" => "for example: dateFormat YYYY-MM-DD",
+                        "axisformat" => "for example: axisFormat %d.%m.",
+                        _ => "for example: tickInterval 1week",
+                    },
+                );
+            }
+            if valued && rest.chars().count() > 100 {
+                return self.fail_at(
+                    at,
+                    format!("the value of \"{word}\" has more than 100 characters"),
+                    "write a shorter one",
+                );
+            }
+            match lower.as_str() {
+                "dateformat" => {
                     self.date_format = rest.to_string();
                     return Ok(());
                 }
-                "axisFormat" if !rest.is_empty() => {
+                "axisformat" => {
+                    self.marks.at("/axis_format".to_string(), at);
                     self.g.axis_format = Some(rest.to_string());
                     return Ok(());
                 }
-                "tickInterval" if !rest.is_empty() => {
+                "tickinterval" => {
                     self.marks.at("/tick_interval".to_string(), at);
-                    self.g.tick_interval = Some(rest.to_string());
+                    self.g.tick_interval = Some(rest.to_ascii_lowercase());
                     return Ok(());
                 }
                 "title" => {
@@ -228,66 +276,68 @@ impl<'a> Parser<'a, '_> {
                     return Ok(());
                 }
                 "excludes" | "includes" => {
-                    let (name, list) = if word == "excludes" {
-                        ("excludes", &mut self.g.excludes)
-                    } else {
-                        ("includes", &mut self.g.includes)
-                    };
-                    self.marks.at(format!("/{name}"), at);
+                    let excludes = lower == "excludes";
                     for entry in rest.split([',', ' ', '\t']).filter(|e| !e.is_empty()) {
-                        Limits::check(
-                            "the number of days left out",
-                            list.len() + 1,
-                            MAX_DAYS_NAMED,
-                        )?;
-                        // A date may be written in the format of the chart.
-                        let entry = date::parse_with(&self.date_format, entry)
-                            .filter(|_| date::parse_iso(entry).is_none())
-                            .map_or_else(|| entry.to_string(), date::to_iso);
-                        self.marks.at(format!("/{name}/{}", list.len()), at);
-                        list.push(entry);
+                        let so_far = self.days.iter().filter(|d| d.0 == excludes).count();
+                        if so_far >= MAX_DAYS_NAMED {
+                            return self.fail_at(
+                                at,
+                                format!("\"{word}\" names more than {MAX_DAYS_NAMED} days"),
+                                "name fewer days",
+                            );
+                        }
+                        self.days.push((excludes, entry.to_string(), at));
                     }
                     return Ok(());
                 }
                 "weekday" | "weekend" => {
-                    let Some(day) = Weekday::parse(rest) else {
+                    match Weekday::parse(&rest.to_ascii_lowercase()) {
+                        Some(day) if lower == "weekday" => {
+                            self.marks.at("/week_start".to_string(), at);
+                            self.g.week_start = Some(day);
+                            return Ok(());
+                        }
+                        Some(day) => {
+                            self.marks.at("/weekend".to_string(), at);
+                            self.g.weekend = Some(day);
+                            return Ok(());
+                        }
+                        // Any other line that starts with the word and has
+                        // a colon is a task.
+                        None if !line.contains(':') => {
+                            return self.fail_at(
+                                at,
+                                format!("\"{}\" is not a day of the week", excerpt(rest)),
+                                "write a day such as monday",
+                            );
+                        }
+                        None => {}
+                    }
+                }
+                "inclusiveenddates" | "topaxis" => {
+                    if rest.is_empty() {
+                        if lower == "topaxis" {
+                            self.g.top_axis = true;
+                        } else {
+                            self.g.inclusive_end_dates = true;
+                        }
+                        return Ok(());
+                    }
+                    if !line.contains(':') {
                         return self.fail_at(
                             at,
-                            format!("\"{}\" is not a day of the week", excerpt(rest)),
-                            "write it in small letters, such as monday",
+                            format!("\"{}\" is too much after \"{word}\"", excerpt(rest)),
+                            "the word stands alone on its line",
                         );
-                    };
-                    self.marks.at(
-                        format!(
-                            "/{}",
-                            if word == "weekday" {
-                                "week_start"
-                            } else {
-                                "weekend"
-                            }
-                        ),
-                        at,
-                    );
-                    if word == "weekday" {
-                        self.g.week_start = Some(day);
-                    } else {
-                        self.g.weekend = Some(day);
                     }
-                    return Ok(());
-                }
-                "inclusiveEndDates" if rest.is_empty() => {
-                    self.g.inclusive_end_dates = true;
-                    return Ok(());
-                }
-                "topAxis" if rest.is_empty() => {
-                    self.g.top_axis = true;
-                    return Ok(());
                 }
                 // Today is not marked from text: the chart would change
                 // from day to day.
-                "todayMarker" => return Ok(()),
+                "todaymarker" => return Ok(()),
                 "click" => {
-                    self.click(rest);
+                    if self.clicks.len() < self.limits.max_nodes {
+                        self.clicks.push(rest.to_string());
+                    }
                     return Ok(());
                 }
                 _ => {}
@@ -306,6 +356,27 @@ impl<'a> Parser<'a, '_> {
         }
         self.task(at, label, line[colon + 1..].trim())
     }
+
+    /// What can only be read when the whole chart is known.
+    fn finish(&mut self) {
+        for (excludes, entry, at) in std::mem::take(&mut self.days) {
+            let (name, list) = if excludes {
+                ("excludes", &mut self.g.excludes)
+            } else {
+                ("includes", &mut self.g.includes)
+            };
+            // A date may be written in the format of the chart.
+            let entry = date::parse_with(&self.date_format, &entry)
+                .filter(|_| date::parse_iso(&entry).is_none())
+                .map_or(entry, date::to_iso);
+            self.marks.at(format!("/{name}"), at);
+            self.marks.at(format!("/{name}/{}", list.len()), at);
+            list.push(entry);
+        }
+        for line in std::mem::take(&mut self.clicks) {
+            self.click(&line);
+        }
+    }
 }
 
 pub(super) fn parse(
@@ -322,6 +393,8 @@ pub(super) fn parse(
         date_format: "YYYY-MM-DD".to_string(),
         tasks: 0,
         marks,
+        days: Vec::new(),
+        clicks: Vec::new(),
     };
     loop {
         p.c.skip_blank();
@@ -330,6 +403,7 @@ pub(super) fn parse(
         }
         p.statement(meta)?;
     }
+    p.finish();
     Ok(Diagram::Gantt(p.g))
 }
 
@@ -427,8 +501,22 @@ mod tests {
         assert!(p.message.contains("not a start"), "{}", p.message);
         let p = problem("gantt\n Draft :2024-01-01, until a b");
         assert!(p.message.contains("one name"), "{}", p.message);
-        let p = problem("gantt\n weekday Monday");
+        let p = problem("gantt\n weekday Moonday");
         assert!(p.message.contains("day of the week"), "{}", p.message);
+        let p = problem("gantt\n dateFormat");
+        assert!(p.message.contains("needs a value"), "{}", p.message);
+        let p = problem("gantt\n inclusiveEndDates true");
+        assert!(p.hint.unwrap().contains("alone"));
+        let p = problem(&format!("gantt\n axisFormat {}", "%d".repeat(51)));
+        assert_eq!((p.line, p.column), (2, 2));
+        let names = vec!["a"; 33].join(" ");
+        let p = problem(&format!(
+            "gantt\n A :a, 2024-01-01, 1d\n B :after {names}, 1d"
+        ));
+        assert_eq!(p.line, 3);
+        assert!(p.hint.unwrap().contains("32"));
+        let p = problem("gantt\n A :a, 2024-01-01, 1d %% for now");
+        assert!(p.hint.unwrap().contains("line of its own"));
         // What the checks find has its line.
         let p = problem("gantt\n A :a, 2024-01-01, 1d\n\n B :after x, 1d");
         assert_eq!(p.line, 4);

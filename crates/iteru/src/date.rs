@@ -235,10 +235,37 @@ pub fn to_iso(t: i64) -> String {
 }
 
 /// The parts of a date format a text is read by, longest first.
-const TOKENS: [&str; 22] = [
-    "YYYY", "MMMM", "MMM", "SSS", "YY", "MM", "DD", "Do", "HH", "hh", "mm", "ss", "M", "D", "H",
-    "h", "m", "s", "A", "a", "X", "x",
+const TOKENS: [&str; 27] = [
+    "YYYY", "MMMM", "dddd", "MMM", "SSS", "ddd", "YY", "MM", "DD", "Do", "HH", "hh", "mm", "ss",
+    "dd", "ZZ", "M", "D", "H", "h", "m", "s", "A", "a", "X", "x", "Z",
 ];
+
+/// Skips the name of a day of the week, or its first `letters` letters.
+fn skip_weekday(s: &str, letters: Option<usize>) -> Option<&str> {
+    WEEKDAYS.iter().find_map(|name| {
+        let name = match letters {
+            Some(n) => &name[..n],
+            None => name,
+        };
+        (s.len() >= name.len()
+            && s.is_char_boundary(name.len())
+            && s[..name.len()].eq_ignore_ascii_case(name))
+        .then(|| &s[name.len()..])
+    })
+}
+
+/// Skips a time zone: `Z`, `+02:00` or `+0200`. Dates have no time zone, so
+/// what it says is not used.
+fn skip_zone(s: &str) -> Option<&str> {
+    if let Some(rest) = s.strip_prefix(['Z', 'z']) {
+        return Some(rest);
+    }
+    let rest = s.strip_prefix(['+', '-'])?;
+    let (_, rest) = digits(rest, 2, 2)?;
+    let rest = rest.strip_prefix(':').unwrap_or(rest);
+    let (_, rest) = digits(rest, 2, 2)?;
+    Some(rest)
+}
 
 fn month_by_name(s: &str, short: bool) -> Option<(i64, &str)> {
     for (i, name) in MONTHS.iter().enumerate() {
@@ -257,7 +284,9 @@ fn month_by_name(s: &str, short: bool) -> Option<(i64, &str)> {
 /// year, `MM`, `M`, `MMM` and `MMMM` for the month, `DD`, `D` and `Do` for
 /// the day, `HH`, `H`, `hh` and `h` for the hour, `A` and `a` for AM and PM,
 /// `mm`, `m`, `ss`, `s` and `SSS` for the rest of the time, `X` and `x` for
-/// seconds and milliseconds from the start of 1970. Text in square brackets
+/// seconds and milliseconds from the start of 1970. `dddd`, `ddd` and `dd`
+/// stand for the name of the day of the week and `Z` and `ZZ` for a time
+/// zone; both are read over and not used. Text in square brackets
 /// and every other character stands for itself. The whole text must fit.
 pub fn parse_with(format: &str, text: &str) -> Option<i64> {
     let mut c = Civil::day(1970, 1, 1);
@@ -298,6 +327,10 @@ pub fn parse_with(format: &str, text: &str) -> Option<i64> {
                 (v, rest)
             }
             "M" | "D" | "H" | "h" | "m" | "s" => digits(s, 1, 2)?,
+            "dddd" => (0, skip_weekday(s, None)?),
+            "ddd" => (0, skip_weekday(s, Some(3))?),
+            "dd" => (0, skip_weekday(s, Some(2))?),
+            "Z" | "ZZ" => (0, skip_zone(s)?),
             "A" | "a" => {
                 let head = s.get(..2)?;
                 let is_pm = if head.eq_ignore_ascii_case("pm") {
@@ -355,56 +388,108 @@ fn week_of_year(c: &Civil, t: i64, first: usize) -> i64 {
     (day_of_year(c) + 6 - since as i64) / 7
 }
 
+/// The year and the week of the ISO calendar: weeks start on Monday, and
+/// the first week of a year is the one with its first Thursday.
+fn iso_week(t: i64) -> (i64, i64) {
+    let monday_based = (weekday(t) + 6) % 7;
+    let thursday = start_of_day(t) + (3 - monday_based as i64) * DAY;
+    let c = from_millis(thursday);
+    (c.year, (day_of_year(&c) - 1) / 7 + 1)
+}
+
 /// Writes a moment in a format of `%` letters: `%Y` `%y` year, `%m` month,
 /// `%b` `%B` its name, `%d` `%e` day, `%a` `%A` day of the week, `%u` `%w`
-/// its number, `%j` day of the year, `%U` `%W` week of the year, `%H` `%I`
-/// hour, `%p` AM or PM, `%M` minute, `%S` second, `%L` thousandth, `%s`
-/// seconds from the start of 1970, `%%` a percent sign. Everything else
-/// stands for itself.
+/// its number, `%j` day of the year, `%U` `%W` week of the year, `%V` week
+/// and `%G` `%g` year of the ISO calendar, `%q` quarter, `%H` `%I` hour,
+/// `%p` AM or PM, `%M` minute, `%S` second, `%L` thousandth, `%f`
+/// millionth, `%s` seconds and `%Q` thousandths from the start of 1970,
+/// `%x` the date as 3/1/2024, `%X` the time as 2:30:00 PM, `%c` both, `%%`
+/// a percent sign. `%Z` writes nothing: dates have no time zone. Between
+/// the percent sign and the letter, `-` leaves out the padding, `_` pads
+/// with spaces and `0` with zeros. Everything else stands for itself.
 pub fn format_with(format: &str, t: i64) -> String {
-    let c = from_millis(t);
-    let t = t.clamp(earliest(), latest());
     let mut out = String::new();
-    let mut chars = format.chars();
+    write_format(&mut out, format, t.clamp(earliest(), latest()), true);
+    out
+}
+
+fn write_format(out: &mut String, format: &str, t: i64, whole: bool) {
+    let c = from_millis(t);
+    let mut chars = format.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch != '%' {
             out.push(ch);
             continue;
         }
+        let flag = chars.next_if(|f| matches!(f, '-' | '_' | '0'));
         let Some(letter) = chars.next() else {
             out.push('%');
+            out.extend(flag);
             break;
         };
-        match letter {
-            'Y' => out.push_str(&format!("{:04}", c.year)),
-            'y' => out.push_str(&format!("{:02}", c.year % 100)),
-            'm' => out.push_str(&format!("{:02}", c.month)),
-            'b' => out.push_str(&MONTHS[c.month as usize - 1][..3]),
-            'B' => out.push_str(MONTHS[c.month as usize - 1]),
-            'd' => out.push_str(&format!("{:02}", c.day)),
-            'e' => out.push_str(&format!("{:2}", c.day)),
-            'a' => out.push_str(&WEEKDAYS[weekday(t)][..3]),
-            'A' => out.push_str(WEEKDAYS[weekday(t)]),
-            'u' => out.push_str(&format!("{}", (weekday(t) + 6) % 7 + 1)),
-            'w' => out.push_str(&format!("{}", weekday(t))),
-            'j' => out.push_str(&format!("{:03}", day_of_year(&c))),
-            'U' => out.push_str(&format!("{:02}", week_of_year(&c, t, 0))),
-            'W' => out.push_str(&format!("{:02}", week_of_year(&c, t, 1))),
-            'H' => out.push_str(&format!("{:02}", c.hour)),
-            'I' => out.push_str(&format!("{:02}", (c.hour + 11) % 12 + 1)),
-            'p' => out.push_str(if c.hour < 12 { "AM" } else { "PM" }),
-            'M' => out.push_str(&format!("{:02}", c.minute)),
-            'S' => out.push_str(&format!("{:02}", c.second)),
-            'L' => out.push_str(&format!("{:03}", c.milli)),
-            's' => out.push_str(&format!("{}", t.div_euclid(SECOND))),
-            '%' => out.push('%'),
+        // A number with its width and what it is padded with.
+        let number = |v: i64, width: usize, pad: char| {
+            let pad = match flag {
+                Some('-') => None,
+                Some('_') => Some(' '),
+                Some('0') => Some('0'),
+                _ => Some(pad),
+            };
+            match pad {
+                Some(' ') => format!("{v:width$}"),
+                Some(_) => format!("{v:0width$}"),
+                None => format!("{v}"),
+            }
+        };
+        let text = match letter {
+            'Y' => number(c.year, 4, '0'),
+            'y' => number(c.year % 100, 2, '0'),
+            'm' => number(c.month, 2, '0'),
+            'b' => MONTHS[c.month as usize - 1][..3].to_string(),
+            'B' => MONTHS[c.month as usize - 1].to_string(),
+            'd' => number(c.day, 2, '0'),
+            'e' => number(c.day, 2, ' '),
+            'a' => WEEKDAYS[weekday(t)][..3].to_string(),
+            'A' => WEEKDAYS[weekday(t)].to_string(),
+            'u' => number((weekday(t) as i64 + 6) % 7 + 1, 1, '0'),
+            'w' => number(weekday(t) as i64, 1, '0'),
+            'j' => number(day_of_year(&c), 3, '0'),
+            'U' => number(week_of_year(&c, t, 0), 2, '0'),
+            'W' => number(week_of_year(&c, t, 1), 2, '0'),
+            'V' => number(iso_week(t).1, 2, '0'),
+            'G' => number(iso_week(t).0, 4, '0'),
+            'g' => number(iso_week(t).0 % 100, 2, '0'),
+            'q' => number((c.month - 1) / 3 + 1, 1, '0'),
+            'H' => number(c.hour, 2, '0'),
+            'I' => number((c.hour + 11) % 12 + 1, 2, '0'),
+            'p' => (if c.hour < 12 { "AM" } else { "PM" }).to_string(),
+            'M' => number(c.minute, 2, '0'),
+            'S' => number(c.second, 2, '0'),
+            'L' => number(c.milli, 3, '0'),
+            'f' => number(c.milli * 1000, 6, '0'),
+            's' => number(t.div_euclid(SECOND), 1, '0'),
+            'Q' => number(t, 1, '0'),
+            'Z' => String::new(),
+            '%' => "%".to_string(),
+            // The letters that stand for several others, once.
+            'x' | 'X' | 'c' if whole => {
+                let inner = match letter {
+                    'x' => "%-m/%-d/%Y",
+                    'X' => "%-I:%M:%S %p",
+                    _ => "%-m/%-d/%Y, %-I:%M:%S %p",
+                };
+                write_format(out, inner, t, false);
+                continue;
+            }
             other => {
                 out.push('%');
+                out.extend(flag);
                 out.push(other);
+                continue;
             }
-        }
+        };
+        out.push_str(&text);
     }
-    out
 }
 
 /// A unit of time.
@@ -625,6 +710,42 @@ mod tests {
     }
 
     #[test]
+    fn names_of_days_and_time_zones_are_read_over() {
+        let want = parse_iso("2024-01-01T14:30");
+        assert_eq!(
+            parse_with("dddd DD MMM YYYY HH:mm", "Monday 01 Jan 2024 14:30"),
+            want
+        );
+        assert_eq!(
+            parse_with("ddd, D MMM YYYY HH:mm", "mon, 1 Jan 2024 14:30"),
+            want
+        );
+        assert_eq!(parse_with("dd D.M.YYYY H:mm", "Mo 1.1.2024 14:30"), want);
+        assert_eq!(
+            parse_with("YYYY-MM-DDTHH:mmZ", "2024-01-01T14:30+02:00"),
+            want
+        );
+        assert_eq!(
+            parse_with("YYYY-MM-DDTHH:mmZZ", "2024-01-01T14:30-0530"),
+            want
+        );
+        assert_eq!(parse_with("YYYY-MM-DDTHH:mmZ", "2024-01-01T14:30Z"), want);
+        // The name must be one, whichever day it is; a zone must be whole.
+        assert_eq!(
+            parse_with("dddd DD MMM YYYY", "Friday 01 Jan 2024"),
+            parse_iso("2024-01-01")
+        );
+        assert_eq!(parse_with("dddd DD MMM YYYY", "Someday 01 Jan 2024"), None);
+        assert_eq!(parse_with("YYYY-MM-DDZ", "2024-01-01+2"), None);
+        // Seconds and thousandths from 1970 stand alone.
+        assert_eq!(parse_with("X", "86400"), Some(DAY));
+        assert_eq!(parse_with("x", "86400000"), Some(DAY));
+        assert_eq!(parse_with("X YYYY", "86400 2024"), None);
+        // After other parts they say everything, so those are not used.
+        assert_eq!(parse_with("YYYY X", "2024 86400"), Some(DAY));
+    }
+
+    #[test]
     fn dates_are_written_by_a_format() {
         let t = parse_iso("2014-01-06T17:05:09.042").unwrap();
         assert_eq!(format_with("%Y-%m-%d", t), "2014-01-06");
@@ -634,7 +755,34 @@ mod tests {
         );
         assert_eq!(format_with("%H:%M:%S.%L %I %p", t), "17:05:09.042 05 PM");
         assert_eq!(format_with("%j %U %W %u %w", t), "006 01 01 1 1");
-        assert_eq!(format_with("100%% %q %", t), "100% %q %");
+        assert_eq!(format_with("100%% %k %-k %", t), "100% %k %-k %");
+        // More letters, and what stands between the percent sign and the
+        // letter.
+        assert_eq!(
+            format_with("%-d.%-m. %_d %0e %-H %-j", t),
+            "6.1.  6 06 17 6"
+        );
+        assert_eq!(format_with("%q %f %Q", t), "1 042000 1389027909042");
+        assert_eq!(
+            format_with("%x | %X | %c", t),
+            "1/6/2014 | 5:05:09 PM | 1/6/2014, 5:05:09 PM"
+        );
+        assert_eq!(format_with("[%Z]", t), "[]");
+        // The weeks of the ISO calendar at the turn of a year.
+        let iso = |s: &str| format_with("%G-W%V-%u %g", parse_iso(s).unwrap());
+        assert_eq!(iso("2024-12-29"), "2024-W52-7 24");
+        assert_eq!(iso("2024-12-30"), "2025-W01-1 25");
+        assert_eq!(iso("2021-01-03"), "2020-W53-7 20");
+        assert_eq!(iso("2021-01-04"), "2021-W01-1 21");
+        assert_eq!(iso("0001-01-01"), "0001-W01-1 01");
+        assert_eq!(iso("9999-12-31"), "9999-W52-5 99");
+        // The weeks counted from Sunday and from Monday, and the day of the
+        // year, at the ends of years.
+        let weeks = |s: &str| format_with("%j %U %W", parse_iso(s).unwrap());
+        assert_eq!(weeks("2024-01-01"), "001 00 01");
+        assert_eq!(weeks("2024-12-31"), "366 52 53");
+        assert_eq!(weeks("2023-01-01"), "001 01 00");
+        assert_eq!(weeks("2023-12-31"), "365 53 52");
         assert_eq!(format_with("%s", DAY), "86400");
         assert_eq!(
             format_with("%I %p", parse_iso("2014-01-06T00:30").unwrap()),

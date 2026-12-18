@@ -506,6 +506,10 @@ pub(crate) fn prepare(src: &str) -> Result<Prepared> {
                 ("title", Value::String(s)) => meta.title = Some(s),
                 ("title", Value::Number(n)) => meta.title = Some(n.to_string()),
                 ("config", Value::Object(o)) => merge(&mut meta.config, o),
+                // The one setting that is written beside "config".
+                ("displayMode", v @ Value::String(_)) => {
+                    meta.config.entry("displayMode").or_insert(v);
+                }
                 _ => {}
             }
         }
@@ -578,6 +582,31 @@ pub(crate) fn prepare(src: &str) -> Result<Prepared> {
 
 /// Says where a value of the diagram is in words, for a place that the checks
 /// give as a JSON Pointer. Someone who wrote Mermaid text never saw the JSON.
+/// The word the notation has for a key of the JSON form.
+fn as_written(key: &str) -> String {
+    match key {
+        "week_start" => "weekday".to_string(),
+        "x_axis" => "x-axis".to_string(),
+        "y_axis" => "y-axis".to_string(),
+        _ => {
+            // tick_interval is written tickInterval.
+            let mut out = String::with_capacity(key.len());
+            let mut upper = false;
+            for ch in key.chars() {
+                if ch == '_' {
+                    upper = true;
+                } else if upper {
+                    out.extend(ch.to_uppercase());
+                    upper = false;
+                } else {
+                    out.push(ch);
+                }
+            }
+            out
+        }
+    }
+}
+
 fn in_words(path: &str, doc: &Document) -> String {
     let mut value = serde_json::from_str(&crate::json::to_json(doc)).unwrap_or(Value::Null);
     let mut words: Vec<String> = Vec::new();
@@ -624,7 +653,7 @@ fn in_words(path: &str, doc: &Document) -> String {
                 if next.is_array() {
                     list = Some(seg);
                 } else {
-                    words.push(format!("\"{seg}\""));
+                    words.push(format!("\"{}\"", as_written(&seg)));
                 }
             }
         }

@@ -50,7 +50,7 @@ fn sector(c: Point, r: f64, a0: f64, a1: f64) -> Geom {
 
 /// A number as it was written: without a fraction where there is none.
 fn number(v: f64) -> String {
-    format!("{v}")
+    super::draw::plain_number(v)
 }
 
 pub(super) fn draw(pie: &Pie, cfg: &Config, deadline: &Deadline) -> Result<Vec<Item>> {
@@ -90,6 +90,7 @@ pub(super) fn draw(pie: &Pie, cfg: &Config, deadline: &Deadline) -> Result<Vec<I
     // The slices, clockwise from the top. The shares are written on top of
     // all of them, so that no slice covers the text of its neighbour.
     let mut shares = Vec::new();
+    let mut share_boxes: Vec<Rect> = Vec::new();
     let mut angle = -FRAC_PI_2;
     let mut slices = Vec::new();
     for (i, s) in pie.slices.iter().enumerate() {
@@ -127,13 +128,23 @@ pub(super) fn draw(pie: &Pie, cfg: &Config, deadline: &Deadline) -> Result<Vec<I
             let middle = (angle + end) / 2.0;
             let away = RADIUS * cfg.pie_text_position;
             let block = TextBlock::simple(&format!("{percent}%"), &share_style);
-            block.draw_centered(
-                &mut shares,
-                Point::new(
-                    centre.x + away * middle.cos(),
-                    centre.y + away * middle.sin(),
-                ),
+            let at = Point::new(
+                centre.x + away * middle.cos(),
+                centre.y + away * middle.sin(),
             );
+            // A share that would be written over another is left out; the
+            // legend still names the slice.
+            let area = Rect::centered(at, block.width, block.height);
+            let free = share_boxes.iter().all(|b: &Rect| {
+                area.x >= b.right()
+                    || b.x >= area.right()
+                    || area.y >= b.bottom()
+                    || b.y >= area.bottom()
+            });
+            if free {
+                share_boxes.push(area);
+                block.draw_centered(&mut shares, at);
+            }
         }
         angle = end;
     }
@@ -225,5 +236,10 @@ mod tests {
         assert_eq!(number(42.96), "42.96");
         assert_eq!(number(0.5), "0.5");
         assert_eq!(number(1e15), "1000000000000000");
+        // Nothing is nothing, whatever its sign, and a number with hundreds
+        // of digits is written short.
+        assert_eq!(number(-0.0), "0");
+        assert_eq!(number(1e-300), "1e-300");
+        assert_eq!(number(0.000001), "0.000001");
     }
 }

@@ -19,8 +19,12 @@ const MAX_STRETCH: usize = 20_000;
 pub struct Span {
     /// The start.
     pub start: i64,
-    /// The end. Never before the start.
+    /// The end. Never before the start. Tasks that come after this one
+    /// start here.
     pub end: i64,
+    /// Where the bar ends. A task made longer by days that do not count may
+    /// end on such days; its bar stops before them.
+    pub shown_end: i64,
 }
 
 /// The days that do not count towards a duration.
@@ -99,25 +103,59 @@ fn short(s: &str) -> String {
     s.chars().take(40).collect()
 }
 
+/// A task that cannot be, at `path`.
+fn refuse(path: &str, message: &str, hint: &str) -> Error {
+    Error::input(Problem::at_path(path.to_string(), message).hint(hint))
+}
+
+fn after_time(path: &str) -> Error {
+    refuse(
+        path,
+        "the task would end after the year 9999",
+        "dates lie between the years 1 and 9999",
+    )
+}
+
 /// The end of a task that starts at `start` and takes until `end`, made
-/// longer by every day in between that does not count.
-fn stretch(cal: &Calendar, start: i64, mut end: i64, deadline: &Deadline) -> Result<Option<i64>> {
+/// longer by every day in between that does not count. Returns the end and
+/// where the bar ends: before the days that do not count, if the task ends
+/// on such days.
+fn stretch(
+    cal: &Calendar,
+    start: i64,
+    mut end: i64,
+    path: &str,
+    deadline: &Deadline,
+) -> Result<(i64, i64)> {
     let mut t = start + DAY;
     let mut steps = 0;
+    let mut shown = end;
+    let mut skipped = false;
     while t <= end {
-        if cal.excluded(t) {
+        if !skipped {
+            shown = end;
+        }
+        skipped = cal.excluded(t);
+        if skipped {
             end += DAY;
         }
         t += DAY;
         steps += 1;
-        if steps > MAX_STRETCH || !date::in_range(end) {
-            return Ok(None);
+        if !date::in_range(end) {
+            return Err(after_time(path));
+        }
+        if steps > MAX_STRETCH {
+            return Err(refuse(
+                path,
+                "the task runs over more than 20000 days, those that do not count included",
+                "make the task shorter or leave fewer days out",
+            ));
         }
         if steps % 1024 == 0 {
             deadline.check()?;
         }
     }
-    Ok(Some(end))
+    Ok((end, shown))
 }
 
 /// What the result of [`schedule`] holds.
@@ -279,7 +317,7 @@ pub fn schedule(g: &Gantt, limits: &Limits, deadline: &Deadline) -> Result<Plan>
         if t.start.is_none() && t.after.is_empty() && i == 0 {
             problems.push(
                 Problem::at_path(path.clone(), "the first task needs a start")
-                    .hint("give it a date, such as \"start\": \"2024-03-01\""),
+                    .hint("give it a date to start at, such as 2024-03-01"),
             );
         }
         if let Some(text) = &t.end {
@@ -331,12 +369,7 @@ pub fn schedule(g: &Gantt, limits: &Limits, deadline: &Deadline) -> Result<Plan>
     let n = tasks.len();
     let mut start: Vec<Option<i64>> = vec![None; n];
     let mut end: Vec<Option<i64>> = vec![None; n];
-    let too_far = |path: &str| {
-        Error::input(
-            Problem::at_path(path.to_string(), "the task ends too far from its start")
-                .hint("dates lie between the years 1 and 9999"),
-        )
-    };
+    let mut shown: Vec<Option<i64>> = vec![None; n];
     loop {
         deadline.check()?;
         let mut moved = false;
@@ -361,17 +394,21 @@ pub fn schedule(g: &Gantt, limits: &Limits, deadline: &Deadline) -> Result<Plan>
                 let path = &tasks[i].0;
                 end[i] = if let Some(e) = gv.end {
                     let e = if g.inclusive_end_dates { e + DAY } else { e };
+                    if !date::in_range(e) {
+                        return Err(after_time(path));
+                    }
                     Some(e)
                 } else if let Some((amount, unit)) = gv.duration {
                     match start[i] {
                         Some(s) => {
-                            let e = date::add(s, amount, unit).ok_or_else(|| too_far(path))?;
-                            let e = if calendar.is_empty() {
-                                e
+                            let e = date::add(s, amount, unit).ok_or_else(|| after_time(path))?;
+                            if calendar.is_empty() {
+                                Some(e)
                             } else {
-                                stretch(&calendar, s, e, deadline)?.ok_or_else(|| too_far(path))?
-                            };
-                            Some(e)
+                                let (e, bar) = stretch(&calendar, s, e, path, deadline)?;
+                                shown[i] = Some(bar);
+                                Some(e)
+                            }
                         }
                         None => None,
                     }
@@ -406,7 +443,11 @@ pub fn schedule(g: &Gantt, limits: &Limits, deadline: &Deadline) -> Result<Plan>
                 )),
             ));
         }
-        spans.push(Span { start: s, end: e });
+        spans.push(Span {
+            start: s,
+            end: e,
+            shown_end: shown[i].unwrap_or(e).clamp(s, e),
+        });
     }
     Ok(Plan {
         spans,
@@ -608,7 +649,7 @@ mod tests {
             duration: Some("99999y".into()),
             ..task("B")
         }));
-        assert!(p.message.contains("too far"), "{}", p.message);
+        assert!(p.message.contains("after the year 9999"), "{}", p.message);
         // Two tasks that wait for one another.
         let p = first(&chart(vec![
             GanttTask {

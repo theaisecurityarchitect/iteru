@@ -1220,3 +1220,508 @@ fn class_text_from_the_third_review_is_read_as_meant() {
     ));
     assert!(started.elapsed() < std::time::Duration::from_secs(4));
 }
+
+// --- The fourth review: pie and Gantt charts ---------------------------------
+
+/// A text of a picture: what it says, where it stands and its colour.
+#[derive(Debug, Clone)]
+struct Words {
+    text: String,
+    from: f64,
+    to: f64,
+    y: f64,
+    anchor: iteru::scene::Anchor,
+    color: iteru::geom::Color,
+}
+
+/// All filled boxes and all texts of a picture.
+fn parts(
+    items: &[iteru::scene::Item],
+    boxes: &mut Vec<(iteru::geom::Rect, iteru::geom::Color)>,
+    words: &mut Vec<Words>,
+) {
+    use iteru::scene::{Anchor, Item};
+    for item in items {
+        match item {
+            Item::Group(g) => parts(&g.items, boxes, words),
+            Item::Shape(s) => {
+                if let (Some(b), Some(fill)) = (s.geom.bounds(), s.fill) {
+                    boxes.push((b, fill));
+                }
+            }
+            Item::Text(t) => {
+                let from = match t.anchor {
+                    Anchor::Start => t.x,
+                    Anchor::Middle => t.x - t.width / 2.0,
+                    Anchor::End => t.x - t.width,
+                };
+                words.push(Words {
+                    text: t.runs.iter().map(|r| r.text.as_str()).collect(),
+                    from,
+                    to: from + t.width,
+                    y: t.y,
+                    anchor: t.anchor,
+                    color: t
+                        .runs
+                        .first()
+                        .map_or(iteru::geom::Color::BLACK, |r| r.color),
+                });
+            }
+        }
+    }
+}
+
+struct Chart {
+    scene: iteru::Scene,
+    boxes: Vec<(iteru::geom::Rect, iteru::geom::Color)>,
+    words: Vec<Words>,
+}
+
+impl Chart {
+    fn of(src: &str) -> Self {
+        let scene = draw(src, &Limits::default()).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        let (mut boxes, mut words) = (Vec::new(), Vec::new());
+        parts(&scene.items, &mut boxes, &mut words);
+        Self {
+            scene,
+            boxes,
+            words,
+        }
+    }
+
+    /// The bar of the task with a name, and its fill.
+    fn bar(&self, id: &str) -> (iteru::geom::Rect, iteru::geom::Color) {
+        let group = groups_of(&self.scene.items, iteru::scene::Role::Node)
+            .into_iter()
+            .find(|g| g.id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("no task {id}"));
+        let (mut boxes, mut words) = (Vec::new(), Vec::new());
+        parts(&group.items, &mut boxes, &mut words);
+        boxes[0]
+    }
+
+    fn word(&self, text: &str) -> &Words {
+        self.words
+            .iter()
+            .find(|w| w.text == text)
+            .unwrap_or_else(|| panic!("no text {text:?} in {:?}", self.words))
+    }
+
+    /// The boxes filled with one colour, from left to right.
+    fn filled(&self, color: &str) -> Vec<iteru::geom::Rect> {
+        let c = iteru::geom::Color::parse(color).unwrap();
+        let mut found: Vec<_> = self
+            .boxes
+            .iter()
+            .filter(|(_, fill)| *fill == c)
+            .map(|(b, _)| *b)
+            .collect();
+        found.sort_by(|a, b| a.x.total_cmp(&b.x));
+        found
+    }
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 0.01
+}
+
+fn brightness(c: iteru::geom::Color) -> f64 {
+    (0.299 * f64::from(c.r) + 0.587 * f64::from(c.g) + 0.114 * f64::from(c.b)) / 255.0
+}
+
+#[test]
+fn a_bar_stops_before_the_days_that_do_not_count() {
+    // Three working days from a Wednesday end with Friday. The task after
+    // starts on Monday, and the bar does not run through the weekend.
+    let c = Chart::of("gantt\n excludes weekends\n A :a, 2024-03-06, 3d\n B :b, after a, 1d");
+    let (a, b) = (c.bar("a").0, c.bar("b").0);
+    let day = 860.0 / 6.0;
+    assert!(close(a.w, 3.0 * day), "{a:?}");
+    assert!(close(b.x, a.x + 5.0 * day) && close(b.w, day), "{b:?}");
+    // The weekend is shaded, once, from Saturday to Monday.
+    let shaded = c.filled("#eeeeee");
+    assert_eq!(shaded.len(), 1);
+    assert!(close(shaded[0].x, a.x + 3.0 * day) && close(shaded[0].w, 2.0 * day));
+
+    // A weekend that starts on Friday.
+    let c = Chart::of(
+        "gantt\n excludes weekends\n weekend friday\n A :a, 2024-03-06, 3d\n B :b, after a, 1d",
+    );
+    let (a, b) = (c.bar("a").0, c.bar("b").0);
+    assert!(
+        close(a.w, 5.0 * day) && close(b.x, a.x + 5.0 * day),
+        "{a:?} {b:?}"
+    );
+    let shaded = c.filled("#eeeeee");
+    assert!(close(shaded[0].x, a.x + 2.0 * day) && close(shaded[0].w, 2.0 * day));
+
+    // A Saturday that counts all the same: only the Sunday is shaded.
+    let c = Chart::of(
+        "gantt\n excludes weekends\n includes 2024-03-09\n A :a, 2024-03-06, 3d\n B :b, after a, 1d",
+    );
+    let (a, b) = (c.bar("a").0, c.bar("b").0);
+    let day = 860.0 / 5.0;
+    assert!(close(a.w, 3.0 * day), "{a:?}");
+    assert!(close(b.x, a.x + 3.0 * day) && close(b.w, day), "{b:?}");
+    let shaded = c.filled("#eeeeee");
+    assert_eq!(shaded.len(), 1);
+    assert!(close(shaded[0].x, a.x + 4.0 * day) && close(shaded[0].w, day));
+
+    // A task of more days than are looked at is refused, and says why.
+    let e = input_error("gantt\n excludes weekends\n A :2024-01-01, 60y");
+    assert!(e.contains("20000 days") && e.starts_with("line 3"), "{e}");
+    let e = input_error("gantt\n A :9999-12-31, 1d");
+    assert!(e.contains("after the year 9999"), "{e}");
+    let e = input_error("gantt\n inclusiveEndDates\n A :9999-12-31, 9999-12-31");
+    assert!(e.contains("after the year 9999"), "{e}");
+    // A chart of more days than are shaded is drawn without shading, in
+    // time.
+    let start = Instant::now();
+    let c = Chart::of("gantt\n excludes weekends\n A :2000-01-01, 2015-01-01");
+    assert!(c.filled("#eeeeee").is_empty());
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn the_text_of_a_task_stands_where_it_can_be_read() {
+    use iteru::scene::Anchor;
+    let c = Chart::of(
+        "gantt\n section Things to do\n Long :a, 2024-01-01, 20d\n A text too long for its little bar :b, 2024-01-02, 1d\n Another text too long for a bar :c, 2024-01-20, 1d",
+    );
+    // On the bar if it fits, after it if there is room, else before it.
+    let (on, after, before) = (
+        c.word("Long"),
+        c.word("A text too long for its little bar"),
+        c.word("Another text too long for a bar"),
+    );
+    let (a, fill) = c.bar("a");
+    assert!(on.from > a.x && on.to < a.x + a.w);
+    assert!((brightness(on.color) - brightness(fill)).abs() > 0.4);
+    let b = c.bar("b").0;
+    assert_eq!(after.anchor, Anchor::Start);
+    assert!(after.from > b.x + b.w);
+    let bar_c = c.bar("c").0;
+    assert_eq!(before.anchor, Anchor::End);
+    assert!(before.to < bar_c.x);
+    assert_eq!(after.color, before.color);
+    assert_ne!(after.color, on.color);
+
+    // A text before its bar never reaches into the headings on the left.
+    let long = "x".repeat(163);
+    let c = Chart::of(&format!(
+        "gantt\n section A long heading here ok\n {long} :a, 2024-01-30, 1d\n B :b, 2024-01-01, 1d"
+    ));
+    let (heading, text) = (c.word("A long heading here ok"), c.word(&long));
+    assert!(text.from > heading.to, "{text:?} over {heading:?}");
+
+    // On every theme the text on a bar can be read, whatever the bar is.
+    for theme in ["default", "dark", "forest", "neutral", "base"] {
+        let c = Chart::of(&format!(
+            "%%{{init: {{\"theme\":\"{theme}\"}}}}%%\ngantt\n Plain :a, 2024-01-01, 9d\n Done :done, b, 2024-01-01, 9d\n Active :active, c, 2024-01-01, 9d\n Critical :crit, d, 2024-01-01, 9d\n Both :crit, done, e, 2024-01-01, 9d"
+        ));
+        for (id, text) in [
+            ("a", "Plain"),
+            ("b", "Done"),
+            ("c", "Active"),
+            ("d", "Critical"),
+            ("e", "Both"),
+        ] {
+            let (fill, ink) = (c.bar(id).1, c.word(text).color);
+            assert!(
+                (brightness(fill) - brightness(ink)).abs() >= 0.4,
+                "{theme}: {text} is {ink:?} on {fill:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_axis_of_a_gantt_chart_has_marks_that_can_be_read() {
+    let axis = |c: &Chart| -> Vec<Words> {
+        // The texts under the last bar.
+        let floor = c.boxes.iter().map(|(b, _)| b.y + b.h).fold(0.0, f64::max);
+        let mut found: Vec<Words> = c.words.iter().filter(|w| w.y > floor).cloned().collect();
+        found.sort_by(|a, b| a.from.total_cmp(&b.from));
+        found
+    };
+    let texts = |c: &Chart| -> Vec<String> { axis(c).into_iter().map(|w| w.text).collect() };
+    // A distance that has room is picked: days, weeks, months, years.
+    let c = Chart::of("gantt\n A :2024-03-01, 6d");
+    assert_eq!(texts(&c).len(), 7);
+    assert_eq!(texts(&c)[0], "2024-03-01");
+    let c = Chart::of("gantt\n A :2024-03-01, 60d");
+    assert_eq!(texts(&c)[..2], ["2024-03-03", "2024-03-10"]);
+    let c = Chart::of("gantt\n A :2024-01-15, 2025-01-15");
+    assert_eq!(texts(&c)[..2], ["2024-02-01", "2024-03-01"]);
+    let c = Chart::of("gantt\n A :2000-06-01, 2030-01-01");
+    assert_eq!(texts(&c)[..2], ["2005-01-01", "2010-01-01"]);
+    // Less than two days shows the time, with the day if midnight passes.
+    let c = Chart::of("gantt\n dateFormat YYYY-MM-DD HH:mm\n A :2024-03-01 08:00, 6h");
+    assert_eq!(texts(&c)[..2], ["08:00", "08:30"]);
+    let c = Chart::of("gantt\n dateFormat YYYY-MM-DD HH:mm\n A :2024-03-01 20:00, 8h");
+    assert_eq!(texts(&c)[0], "03-01 20:00");
+    // Marks that are asked for stand on the calendar.
+    let c =
+        Chart::of("gantt\n tickInterval 7day\n axisFormat %-d.%-m.\n A :2024-01-30, 2024-02-20");
+    assert_eq!(texts(&c), ["1.2.", "8.2.", "15.2."]);
+    let c = Chart::of(
+        "gantt\n tickInterval 1week\n weekday monday\n axisFormat %a %d\n A :2024-01-30, 2024-02-20",
+    );
+    assert_eq!(texts(&c), ["Mon 05", "Mon 12", "Mon 19"]);
+    // Texts that would run into each other are left out, also when the
+    // chart asks for more marks than have room for their texts.
+    for src in [
+        "gantt\n axisFormat %A, %d %B %Y\n tickInterval 1day\n A :2024-03-01, 20d",
+        "gantt\n axisFormat %A %B %A %B %A %B %A %B\n A :2024-03-01, 21d",
+        "%%{init: {\"gantt\": {\"fontSize\": 96}}}%%\ngantt\n A :2024-03-01, 21d",
+    ] {
+        let c = Chart::of(src);
+        let marks = axis(&c);
+        assert!(!marks.is_empty(), "no marks: {src}");
+        for pair in marks.windows(2) {
+            assert!(pair[0].to <= pair[1].from, "{pair:?}");
+        }
+    }
+    // The marks above the chart say the same as those below it.
+    let c = Chart::of("gantt\n topAxis\n A :a, 2024-03-01, 6d");
+    let top = c.bar("a").0.y;
+    let above: Vec<&Words> = c.words.iter().filter(|w| w.y < top).collect();
+    assert_eq!(above.len(), 7);
+    assert_eq!(above[0].text, "2024-03-01");
+    assert_eq!(texts(&c).len(), 7);
+
+    // The texts of lines down the chart stand under the axis, and in rows
+    // where they would meet.
+    let c = Chart::of(
+        "gantt\n dateFormat YYYY-MM-DD HH:mm\n A :a, 2024-03-01 00:00, 10d\n First stop :vert, 2024-03-05 00:00, 0d\n Second stop :vert, 2024-03-05 06:00, 0d\n Far away :vert, 2024-03-09 00:00, 0d",
+    );
+    let (first, second, far) = (
+        c.word("First stop"),
+        c.word("Second stop"),
+        c.word("Far away"),
+    );
+    let dates = c.word("2024-03-01");
+    assert!(
+        first.y > dates.y && second.y > first.y,
+        "{first:?} {second:?}"
+    );
+    assert_eq!(far.y, first.y);
+    let day = 860.0 / 10.0;
+    assert!(close(
+        (first.from + first.to) / 2.0,
+        c.bar("a").0.x + 4.0 * day
+    ));
+}
+
+#[test]
+fn gantt_text_from_the_fourth_review_is_read_as_meant() {
+    // The words of the notation, whatever their capitals.
+    let m = model(
+        "gantt\n Title Plan\n DateFormat DD.MM.YYYY\n AxisFormat %d\n TickInterval 1Week\n Excludes Weekends, Monday\n Weekday Monday\n WEEKEND Friday\n InclusiveEndDates\n TopAxis\n Section One\n T :a, 01.01.2024, 02.01.2024",
+    );
+    assert_eq!(m["title"], "Plan");
+    assert_eq!(m["tick_interval"], "1week");
+    assert_eq!(m["week_start"], "monday");
+    assert_eq!(m["weekend"], "friday");
+    assert_eq!(m["inclusive_end_dates"], true);
+    assert_eq!(m["top_axis"], true);
+    assert_eq!(m["sections"][0]["label"], "One");
+    assert_eq!(m["sections"][0]["tasks"][0]["start"], "2024-01-01");
+    draw(
+        "gantt\n Excludes Weekends, Monday\n T :a, 2024-01-01, 3d",
+        &Limits::default(),
+    )
+    .unwrap();
+    // A task whose text starts with a word of the notation.
+    let m =
+        model("gantt\n weekend work :b, 2024-01-06, 2d\n weekday shift: 1d\n topAxis repair :1d");
+    let tasks = m["sections"][0]["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 3);
+    assert_eq!(tasks[0]["label"], "weekend work");
+    assert_eq!(tasks[1]["label"], "weekday shift");
+    assert_eq!(tasks[2]["label"], "topAxis repair");
+    // Days to leave out may be written before the format they are in, and
+    // a link before its task. A link may stand in quotes and name several
+    // tasks; a call is never kept.
+    let m = model(
+        "gantt\n excludes 02/01/2024\n click a,b href \"https://example.com/x?y=1\"\n click c href https://example.com/c\n click d call run()\n dateFormat DD/MM/YYYY\n A :a, 01/01/2024, 3d\n B :b, after a, 1d\n C :c, after b, 1d\n D :d, after c, 1d",
+    );
+    assert_eq!(m["excludes"][0], "2024-01-02");
+    let tasks = m["sections"][0]["tasks"].as_array().unwrap();
+    assert_eq!(tasks[0]["link"], "https://example.com/x?y=1");
+    assert_eq!(tasks[1]["link"], "https://example.com/x?y=1");
+    assert_eq!(tasks[2]["link"], "https://example.com/c");
+    assert!(tasks[3].get("link").is_none());
+    // A link that could do harm, or has a space, is kept out of the scene.
+    for link in [
+        "javascript:alert(1)",
+        "https://a b.example/x y",
+        "data:text/html,x",
+    ] {
+        let scene = draw(
+            &format!("gantt\n click a href \"{link}\"\n A :a, 2024-01-01, 3d"),
+            &Limits::default(),
+        )
+        .unwrap();
+        assert!(!scene.to_json().contains("\"link\""), "{link}");
+    }
+    // Names of days and time zones in a date are read over.
+    let m = model("gantt\n dateFormat dddd DD MMM YYYY\n A :a, Monday 01 Jan 2024, 3d");
+    assert_eq!(m["sections"][0]["tasks"][0]["start"], "2024-01-01");
+
+    // The compact form, from each place a setting can stand in.
+    let tasks = " A :a, 2024-01-01, 1d\n B :b, 2024-01-05, 1d\n C :c, 2024-01-09, 1d\n";
+    let height = |head: &str| {
+        draw(&format!("{head}gantt\n{tasks}"), &Limits::default())
+            .unwrap()
+            .height
+    };
+    let plain = height("");
+    for head in [
+        "---\ndisplayMode: compact\n---\n",
+        "---\nconfig:\n  gantt:\n    displayMode: compact\n---\n",
+        "%%{init: {\"gantt\": {\"displayMode\": \"compact\"}}}%%\n",
+    ] {
+        assert!(height(head) < plain - 30.0, "{head}");
+    }
+    let c = Chart::of(&format!(
+        "%%{{init: {{\"gantt\": {{\"barHeight\": 40, \"barGap\": 10}}}}}}%%\ngantt\n{tasks}"
+    ));
+    assert_eq!(c.bar("a").0.h, 40.0);
+    assert_eq!(c.bar("b").0.y - c.bar("a").0.y, 50.0);
+
+    // What is wrong is said in the words of the notation, with its line.
+    for (src, line, words) in [
+        (
+            "gantt\n A :3d",
+            2,
+            vec!["needs a start", "such as 2024-03-01"],
+        ),
+        (
+            "gantt\n\n tickInterval 1fortnight\n A :2024-01-01, 1d",
+            3,
+            vec!["\"tickInterval\"", "1week"],
+        ),
+        (
+            "gantt\n weekend monday\n A :2024-01-01, 1d",
+            2,
+            vec!["\"weekend\"", "friday"],
+        ),
+        (
+            "gantt\n excludes someday\n A :2024-01-01, 1d",
+            2,
+            vec!["someday"],
+        ),
+        (
+            "gantt\n A :2024-01-01, 1d\n excludes weekends monday tuesday wednesday thursday friday",
+            3,
+            vec!["every day"],
+        ),
+        (
+            "gantt\n dateFormat\n A :2024-01-01, 1d",
+            2,
+            vec!["needs a value"],
+        ),
+        (
+            "gantt\n A :2024-01-01, 1d\n B :b, 1d",
+            3,
+            vec!["not a start", "three parts"],
+        ),
+    ] {
+        let e = input_error(src);
+        assert!(e.starts_with(&format!("line {line},")), "{src}: {e}");
+        for w in words {
+            assert!(e.contains(w), "{src}: {e}");
+        }
+        assert!(
+            !e.contains("tick_interval") && !e.contains("\"start\""),
+            "{e}"
+        );
+    }
+}
+
+#[test]
+fn pie_charts_from_the_fourth_review() {
+    // On a dark background the slices can be told apart.
+    let mut src = String::from("%%{init: {\"theme\":\"dark\"}}%%\npie\n");
+    for i in 0..12 {
+        src.push_str(&format!(" \"slice {i}\" : 1\n"));
+    }
+    let scene = draw(&src, &Limits::default()).unwrap();
+    let fills: Vec<iteru::geom::Color> = groups_of(&scene.items, iteru::scene::Role::Node)
+        .iter()
+        .map(|g| match &g.items[0] {
+            iteru::scene::Item::Shape(s) => s.fill.unwrap(),
+            _ => panic!("a slice"),
+        })
+        .collect();
+    assert_eq!(fills.len(), 12);
+    for (i, a) in fills.iter().enumerate() {
+        for b in &fills[i + 1..] {
+            let apart = (i32::from(a.r) - i32::from(b.r)).abs()
+                + (i32::from(a.g) - i32::from(b.g)).abs()
+                + (i32::from(a.b) - i32::from(b.b)).abs();
+            assert!(apart >= 40, "{a:?} and {b:?} look the same");
+        }
+    }
+    // A share of half a percent is written as 1%, less is not written.
+    let shares = |src: &str| -> Vec<String> {
+        let c = Chart::of(src);
+        c.words
+            .iter()
+            .filter(|w| w.text.ends_with('%'))
+            .map(|w| w.text.clone())
+            .collect()
+    };
+    assert_eq!(shares("pie\n \"a\" : 199\n \"b\" : 1"), ["100%", "1%"]);
+    assert_eq!(shares("pie\n \"a\" : 996\n \"b\" : 4"), ["100%"]);
+    // Shares of small slices side by side are not written over each other.
+    let mut src = String::from("pie\n \"big\" : 89\n");
+    for i in 0..11 {
+        src.push_str(&format!(" \"small {i}\" : 1\n"));
+    }
+    let c = Chart::of(&src);
+    let shares: Vec<&Words> = c.words.iter().filter(|w| w.text.ends_with('%')).collect();
+    assert!(shares.len() >= 3 && shares.len() < 12, "{}", shares.len());
+    for (i, a) in shares.iter().enumerate() {
+        for b in &shares[i + 1..] {
+            assert!(
+                a.to <= b.from || b.to <= a.from || (a.y - b.y).abs() >= 10.0,
+                "{a:?} over {b:?}"
+            );
+        }
+    }
+    // Values in the legend are short, and nothing has no sign.
+    let c = Chart::of("pie showData\n \"tiny\" : 0.000000000000001\n \"none\" : -0\n \"some\" : 2");
+    assert!(
+        c.words.iter().any(|w| w.text == "tiny [1e-15]"),
+        "{:?}",
+        c.words
+    );
+    assert!(c.words.iter().any(|w| w.text == "none [0]"));
+    assert!(c.scene.width < 800.0);
+    // A comment after a slice gets a hint of its own.
+    let e = input_error("pie\n \"Dogs\" : 386 %% note");
+    assert!(e.contains("line of its own"), "{e}");
+}
+
+#[test]
+fn characters_that_turn_text_around_stay_out_of_the_svg() {
+    for src in [
+        "pie title \u{202e}evil\u{85}x\n \"a\u{2066}b\u{2069}\" : 1",
+        "gantt\n title a\u{202d}b\n T\u{202a}x\u{202c} :2024-01-01, 1d",
+        "flowchart TD\n A[\"x\u{202e}y\u{9f}z\"]",
+    ] {
+        let svg = draw(src, &Limits::default()).unwrap().to_svg();
+        for bad in [
+            '\u{202a}', '\u{202c}', '\u{202d}', '\u{202e}', '\u{2066}', '\u{2069}', '\u{85}',
+            '\u{9f}',
+        ] {
+            assert!(
+                !svg.contains(bad),
+                "U+{:04X} in the SVG of {src:?}",
+                bad as u32
+            );
+        }
+    }
+}

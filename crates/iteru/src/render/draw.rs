@@ -422,6 +422,18 @@ pub fn cross_head(c: Point, dir: Point, half: f64, stroke: Stroke) -> Item {
 
 /// Keeps only links that lead to web pages or mail, so that a scene never
 /// carries a link that runs script.
+/// A number as it was written: without a fraction where there is none, and
+/// short where it would have very many digits.
+pub fn plain_number(v: f64) -> String {
+    if v == 0.0 {
+        "0".to_string()
+    } else if v.abs() > 1e15 || v.abs() < 1e-6 {
+        format!("{v:e}")
+    } else {
+        format!("{v}")
+    }
+}
+
 pub fn safe_link(link: Option<&String>) -> Option<String> {
     let l = link?.trim();
     let lower = l.to_ascii_lowercase();

@@ -70,7 +70,11 @@ fn slice(c: &mut Cursor<'_>) -> Result<Slice> {
         let more = c.clone().take_line();
         return c.fail(
             format!("\"{}\" is too much after the number", excerpt(more.trim())),
-            Some("write one slice on each line"),
+            Some(if more.trim_start().starts_with("%%") {
+                "a comment that starts with %% stands on a line of its own"
+            } else {
+                "write one slice on each line"
+            }),
         );
     }
     Ok(Slice { label, value })

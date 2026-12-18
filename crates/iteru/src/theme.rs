@@ -262,6 +262,8 @@ impl Theme {
             crit_border: c(0x000000),
             today: c(0x333333),
             vert: c(0x333333),
+            // Darker than the band of a section, which is grey here too.
+            exclude: c(0xcccccc),
             ..GanttTheme::default()
         };
         t.main_bkg = c(0xeeeeee);
@@ -356,12 +358,15 @@ impl Theme {
         t.sequence_number = Color::BLACK;
         t.row_odd = c(0x1f2020).lighten(4.0);
         t.row_even = c(0x1f2020).lighten(12.0);
-        t.palette = palette_from(
-            c(0x1f2020).lighten(30.0),
-            c(0x48484a),
-            c(0x1f2020).adjust(-160.0, 0.0, 20.0),
-            true,
-        );
+        // Fills that can be told apart on a dark background and still
+        // carry light text.
+        t.palette = [
+            0x3b5b92, 0x8a5a2b, 0x2e7d5b, 0x8e3b6e, 0x5e4b9a, 0x1f7a85, 0x857520, 0x56626b,
+            0x9a3f3f, 0x3f7fae, 0x5f8030, 0xb0708f,
+        ]
+        .into_iter()
+        .map(c)
+        .collect();
         t
     }
 
