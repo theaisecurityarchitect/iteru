@@ -79,7 +79,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                     .parse::<f64>()
                     .ok()
                     .filter(|s| s.is_finite() && *s > 0.0 && *s <= 16.0)
-                    .ok_or("--scale needs a number from 0 to 16")?;
+                    .ok_or("--scale needs a number above 0 and up to 16")?;
             }
             "--transparent" => a.transparent = true,
             s if s.starts_with('-') && s != "-" => return Err(format!("unknown option {s}")),

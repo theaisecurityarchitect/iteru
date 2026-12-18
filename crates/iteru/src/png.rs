@@ -14,9 +14,17 @@ use crate::scene::{Geom, Item, Scene, Seg, Shape, TextLine};
 /// A quarter circle as one cubic curve: how far the control points are out.
 const KAPPA: f64 = 0.552_284_8;
 
-/// The farthest a point may be from the picture, in pixels. Shapes beyond
-/// that are not drawn: nothing of them could be seen.
-const FAR: f32 = 1.0e6;
+/// The rasterizer counts in fixed point and can only take shapes that span
+/// less than 32768 pixels. So a picture is at most `MAX_SIDE` pixels wide and
+/// high, points that lie more than `OUTSIDE` pixels outside of it are moved
+/// to that distance (nothing of that can be seen, apart from the slope of a
+/// line that comes from very far), and a pen is at most `MAX_PEN` wide.
+const MAX_SIDE: f64 = 32_000.0;
+const OUTSIDE: f32 = 64.0;
+const MAX_PEN: f32 = 128.0;
+
+/// The most points one outline may have.
+const MAX_PATH_POINTS: usize = 200_000;
 
 /// The picture being drawn: straight (not premultiplied) RGBA, row by row.
 struct Canvas {
@@ -166,14 +174,27 @@ fn commands_of(geom: &Geom, map: &Map) -> Vec<Command> {
     c
 }
 
-/// The box around all points of a path, control points included, or nothing
-/// if the path is empty or has a point that is not a number or is too far out.
-fn bounds_of(commands: &[Command]) -> Option<(f32, f32, f32, f32)> {
+/// Moves every point of a path into the box from `lo` to `hi` and then by
+/// `-shift`. Returns the box around all points, control points included, or
+/// nothing if the path is empty or has a point that is not a number.
+fn tame(
+    commands: &mut [Command],
+    lo: Vector,
+    hi: Vector,
+    shift: Option<Vector>,
+) -> Option<(f32, f32, f32, f32)> {
     let mut b: Option<(f32, f32, f32, f32)> = None;
     let mut ok = true;
-    let mut add = |p: &Vector| {
-        if !(p.x.is_finite() && p.y.is_finite()) || p.x.abs() > FAR || p.y.abs() > FAR {
+    let mut fix = |p: &mut Vector| {
+        if !(p.x.is_finite() && p.y.is_finite()) {
             ok = false;
+            return;
+        }
+        p.x = p.x.clamp(lo.x, hi.x);
+        p.y = p.y.clamp(lo.y, hi.y);
+        if let Some(s) = shift {
+            p.x -= s.x;
+            p.y -= s.y;
         }
         b = Some(match b {
             None => (p.x, p.y, p.x, p.y),
@@ -182,15 +203,15 @@ fn bounds_of(commands: &[Command]) -> Option<(f32, f32, f32, f32)> {
     };
     for c in commands {
         match c {
-            Command::MoveTo(p) | Command::LineTo(p) => add(p),
+            Command::MoveTo(p) | Command::LineTo(p) => fix(p),
             Command::QuadTo(a, p) => {
-                add(a);
-                add(p);
+                fix(a);
+                fix(p);
             }
             Command::CurveTo(a, b, p) => {
-                add(a);
-                add(b);
-                add(p);
+                fix(a);
+                fix(b);
+                fix(p);
             }
             Command::Close => {}
         }
@@ -201,33 +222,39 @@ fn bounds_of(commands: &[Command]) -> Option<(f32, f32, f32, f32)> {
 impl Canvas {
     /// Paints a path in one colour. `grow` is how far the paint may reach
     /// beyond the points of the path (half the pen width, more at corners).
-    fn paint(&mut self, commands: &[Command], style: Style<'_>, grow: f32, color: Color) {
-        if color.a == 0 {
+    fn paint(&mut self, commands: &mut [Command], style: Style<'_>, grow: f32, color: Color) {
+        if color.a == 0 || commands.len() > MAX_PATH_POINTS {
             return;
         }
-        let Some((x0, y0, x1, y1)) = bounds_of(commands) else {
+        let (cw, ch) = (self.width as f32, self.height as f32);
+        let lo = Vector::new(-OUTSIDE, -OUTSIDE);
+        let hi = Vector::new(cw + OUTSIDE, ch + OUTSIDE);
+        let Some((x0, y0, x1, y1)) = tame(commands, lo, hi, None) else {
             return;
         };
-        let (x0, y0, x1, y1) = (x0 - grow, y0 - grow, x1 + grow, y1 + grow);
-        let (cw, ch) = (self.width as f32, self.height as f32);
-        if x1 < 0.0 || y1 < 0.0 || x0 > cw || y0 > ch {
+        if x1 + grow < 0.0 || y1 + grow < 0.0 || x0 - grow > cw || y0 - grow > ch {
             return;
         }
-        let mut mask = Mask::new(commands);
-        mask.style(style);
-        // A shape that sticks out of the picture is drawn at the size of the
-        // picture, so that it cannot ask for more memory than the picture.
-        let inside = x0 >= -2.0 && y0 >= -2.0 && x1 <= cw + 2.0 && y1 <= ch + 2.0;
-        if !inside {
-            mask.size(self.width as u32, self.height as u32);
+        // The shape is drawn at the corner of a sheet of its own size and
+        // then laid onto the picture where it belongs. The move is by whole
+        // pixels, so the edges come out the same.
+        let (tx, ty) = ((x0 - grow).floor(), (y0 - grow).floor());
+        if tame(commands, lo, hi, Some(Vector::new(tx, ty))).is_none() {
+            return;
         }
+        let mut mask = Mask::new(&*commands);
+        mask.style(style);
         let (alpha, place) = mask.render();
         let (mw, mh) = (place.width as usize, place.height as usize);
         if mw == 0 || mh == 0 || alpha.len() < mw * mh {
             return;
         }
+        let (left, top) = (
+            i64::from(place.left) + tx as i64,
+            i64::from(place.top) + ty as i64,
+        );
         for row in 0..mh {
-            let y = i64::from(place.top) + row as i64;
+            let y = top + row as i64;
             if y < 0 || y >= self.height as i64 {
                 continue;
             }
@@ -236,7 +263,7 @@ impl Canvas {
                 if *cover == 0 {
                     continue;
                 }
-                let x = i64::from(place.left) + col as i64;
+                let x = left + col as i64;
                 if x < 0 || x >= self.width as i64 {
                     continue;
                 }
@@ -251,37 +278,38 @@ impl Canvas {
             scale: self.scale,
             turn: None,
         };
-        let commands = commands_of(&s.geom, &map);
+        let mut commands = commands_of(&s.geom, &map);
         let open = matches!(s.geom, Geom::Line { .. });
         if let (Some(fill), false) = (s.fill, open) {
-            self.paint(&commands, Style::Fill(Fill::NonZero), 1.0, fill);
+            self.paint(&mut commands.clone(), Style::Fill(Fill::NonZero), 1.0, fill);
         }
         if let Some(st) = &s.stroke
             && st.thickness.is_finite()
             && st.thickness > 0.0
         {
-            let width = ((st.thickness * self.scale) as f32).min(10_000.0);
+            let width = ((st.thickness * self.scale) as f32).min(MAX_PEN);
             let mut pen = PenStroke::new(width);
             if st.round {
                 pen.cap(Cap::Round);
                 pen.join(Join::Round);
             }
+            // A pattern shorter than half a pixel would show as a grey line
+            // at best; it is drawn solid.
             let mut dash: Vec<f32> = Vec::new();
-            if st.dash.len() >= 2
-                && st.dash.len() <= 64
-                && st.dash.iter().all(|d| d.is_finite() && *d >= 0.0)
-                && st.dash.iter().sum::<f64>() * self.scale >= 0.5
-            {
-                dash = st.dash.iter().map(|v| (*v * self.scale) as f32).collect();
-                if dash.len() % 2 == 1 {
-                    dash.extend_from_within(..);
-                }
+            let pattern = st.pattern();
+            if pattern.iter().sum::<f64>() * self.scale >= 0.5 {
+                dash = pattern.iter().map(|v| (*v * self.scale) as f32).collect();
             }
             if !dash.is_empty() {
                 pen.dash(&dash, 0.0);
             }
             // A mitred corner reaches out up to the mitre limit of 4 half widths.
-            self.paint(&commands, Style::Stroke(pen), width * 2.0 + 1.0, st.paint);
+            self.paint(
+                &mut commands,
+                Style::Stroke(pen),
+                width * 2.0 + 1.0,
+                st.paint,
+            );
         }
     }
 
@@ -315,17 +343,22 @@ impl Canvas {
                 sink.dy = t.y - p.y;
                 fonts.outline(g, run.bold, &mut sink);
             }
-            self.paint(&sink.commands, Style::Fill(Fill::NonZero), 1.0, run.color);
+            self.paint(
+                &mut sink.commands,
+                Style::Fill(Fill::NonZero),
+                1.0,
+                run.color,
+            );
             let th = (t.size / 16.0).max(0.5);
             let mut bar = |y: f64| {
-                let c = [
+                let mut c = [
                     Command::MoveTo(map.apply(x, y - th / 2.0)),
                     Command::LineTo(map.apply(x + width, y - th / 2.0)),
                     Command::LineTo(map.apply(x + width, y + th / 2.0)),
                     Command::LineTo(map.apply(x, y + th / 2.0)),
                     Command::Close,
                 ];
-                self.paint(&c, Style::Fill(Fill::NonZero), 1.0, run.color);
+                self.paint(&mut c, Style::Fill(Fill::NonZero), 1.0, run.color);
             };
             if run.underline {
                 bar(t.y + t.size * 0.12);
@@ -425,12 +458,18 @@ pub fn to_png(scene: &Scene, scale: f64, limits: &Limits) -> Result<Vec<u8>> {
     if !(w.is_finite() && h.is_finite()) || w < 1.0 || h < 1.0 {
         return Err(Error::Output("the picture has no size".into()));
     }
-    if w > limits.max_dimension || h > limits.max_dimension {
+    let side = limits.max_dimension.min(MAX_SIDE);
+    if w > side || h > side {
         return Err(Error::limit(
             "the width and height of a PNG in pixels",
-            limits.max_dimension,
+            side,
         ));
     }
+    Limits::check(
+        "the number of shapes in the picture",
+        scene.count(),
+        limits.max_scene_items,
+    )?;
     if (w * h) as u64 > limits.max_pixels {
         return Err(Error::limit(
             "the number of pixels of a PNG",

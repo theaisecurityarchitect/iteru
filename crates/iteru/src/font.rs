@@ -5,7 +5,8 @@
 //! Arial, so an SVG shown with Arial or Helvetica fits the boxes drawn here.
 //! Italic text is the upright face slanted.
 
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use harfrust::font::glyph::outline::{DrawMemory, DrawOptions};
 use harfrust::{Buffer, Font, GlyphId, ShapeOptions, ShaperFont};
@@ -29,16 +30,28 @@ pub const SLANT: f64 = 0.2;
 /// shaped in pieces; labels are far shorter than this.
 const MAX_SHAPE_CHARS: usize = 4096;
 
+/// How many measured words are remembered, and how long a word may be to
+/// be remembered. Diagrams repeat their words, and layout measures every
+/// word more than once.
+const REMEMBERED: usize = 20_000;
+const REMEMBERED_BYTES: usize = 48;
+
 struct Loaded {
     font: Font,
     upem: f64,
+    /// Widths in em of words measured before.
+    widths: Mutex<HashMap<String, f64>>,
 }
 
 impl Loaded {
     fn new(data: &'static [u8]) -> Option<Self> {
         let font = Font::new(data, 0)?;
         let upem = f64::from(font.units_per_em());
-        (upem > 0.0).then_some(Self { font, upem })
+        (upem > 0.0).then(|| Self {
+            font,
+            upem,
+            widths: Mutex::new(HashMap::new()),
+        })
     }
 }
 
@@ -103,7 +116,27 @@ impl Fonts {
 
     /// The width of `text` set in one line.
     pub fn width(&self, text: &str, size: f64, bold: bool) -> f64 {
-        self.place(text, size, bold).1
+        if text.is_empty() {
+            return 0.0;
+        }
+        if text.len() > REMEMBERED_BYTES {
+            return self.place(text, size, bold).1;
+        }
+        let f = self.loaded(bold);
+        // A width grows with the size, so one em is remembered.
+        if let Ok(known) = f.widths.lock()
+            && let Some(w) = known.get(text)
+        {
+            return w * size;
+        }
+        let w = self.place(text, 1.0, bold).1;
+        if let Ok(mut known) = f.widths.lock() {
+            if known.len() >= REMEMBERED {
+                known.clear();
+            }
+            known.insert(text.to_string(), w);
+        }
+        w * size
     }
 
     /// The size of the font's design grid.

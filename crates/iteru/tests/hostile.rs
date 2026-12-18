@@ -38,11 +38,22 @@ fn survive(src: &str, limits: &Limits) -> Option<String> {
             assert!(scene.width.is_finite() && scene.height.is_finite());
             Some(svg)
         }
-        Err(e) => {
-            // An error is fine; it must have something to say.
-            assert!(!e.to_string().is_empty());
+        Err(Error::Input(problems)) => {
+            // An error is fine; it must say what is wrong, and where if it
+            // names a place.
+            assert!(!problems.is_empty(), "an error without a problem");
+            for p in &problems {
+                assert!(!p.message.trim().is_empty(), "an empty message for {src:?}");
+                assert_eq!(p.line == 0, p.column == 0, "half a place: {p:?}");
+            }
             None
         }
+        Err(Error::Limit(m)) => {
+            assert!(m.contains("limited to"), "{m}");
+            None
+        }
+        // Reading and drawing write nothing, so nothing can fail to be written.
+        Err(e) => panic!("an error of the wrong kind: {e}\ninput: {src:?}"),
     }
 }
 
@@ -443,11 +454,11 @@ fn large_diagrams_finish_in_time() {
     let limits = Limits::default();
     // A long chain, a wide fan and a dense tangle.
     let mut chain = String::from("flowchart TB\n");
-    for i in 0..400 {
+    for i in 0..300 {
         chain.push_str(&format!("  n{i} --> n{}\n", i + 1));
     }
     let mut fan = String::from("flowchart LR\n");
-    for i in 0..400 {
+    for i in 0..250 {
         fan.push_str(&format!("  root --> leaf{i}[Leaf number {i}]\n"));
     }
     let mut tangle = String::from("flowchart TB\n");
@@ -478,20 +489,12 @@ fn large_diagrams_finish_in_time() {
         let start = Instant::now();
         let result = draw(&src, &limits);
         let took = start.elapsed();
-        // Either a picture or a clean limit, and never much longer than the
-        // time limit.
-        assert!(
-            took < limits.max_time + Duration::from_secs(10),
-            "{name} took {took:?}"
-        );
-        match result {
-            Ok(scene) => {
-                let xml = read_xml(&scene.to_svg()).unwrap();
-                check_svg_is_harmless(&xml).unwrap();
-            }
-            Err(Error::Limit(_)) => {}
-            Err(e) => panic!("{name}: {e}"),
-        }
+        // Each of these is drawn, and well inside the time limit, even in a
+        // build without optimisation on a busy machine.
+        assert!(took < limits.max_time, "{name} took {took:?}");
+        let scene = result.unwrap_or_else(|e| panic!("{name}: {e}"));
+        let xml = read_xml(&scene.to_svg()).unwrap();
+        check_svg_is_harmless(&xml).unwrap();
     }
 }
 
@@ -638,7 +641,7 @@ fn mutated_diagrams_do_no_harm() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let mut pictures = 0;
     let mut errors = 0;
-    for (fi, fixture) in FIXTURES.iter().enumerate() {
+    for fixture in FIXTURES {
         for round in 0..70 {
             let mut text: Vec<char> = fixture.chars().collect();
             for _ in 0..1 + rng.below(4) {
@@ -691,7 +694,6 @@ fn mutated_diagrams_do_no_harm() {
                 read_png(&png);
             }
         }
-        let _ = fi;
     }
     // The test is only worth something if both paths were taken.
     assert!(pictures > 20, "only {pictures} pictures");

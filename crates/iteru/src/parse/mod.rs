@@ -20,11 +20,18 @@ mod sequence;
 pub(crate) struct Cursor<'a> {
     src: &'a str,
     pos: usize,
+    /// A place whose line is known: (byte position, line counted from 0).
+    /// Asking for the line of a later place counts on from here.
+    known: std::cell::Cell<(usize, usize)>,
 }
 
 impl<'a> Cursor<'a> {
     pub(crate) fn new(src: &'a str) -> Self {
-        Self { src, pos: 0 }
+        Self {
+            src,
+            pos: 0,
+            known: std::cell::Cell::new((0, 0)),
+        }
     }
 
     pub(crate) fn rest(&self) -> &'a str {
@@ -128,10 +135,19 @@ impl<'a> Cursor<'a> {
     /// Line and column of a byte position, both counted from 1.
     pub(crate) fn line_col(&self, pos: usize) -> (usize, usize) {
         let pos = pos.min(self.src.len());
-        let before = &self.src[..pos];
-        let line = before.bytes().filter(|b| *b == b'\n').count() + 1;
-        let start = before.rfind('\n').map_or(0, |i| i + 1);
-        (line, before[start..].chars().count() + 1)
+        let bytes = self.src.as_bytes();
+        let (mut at, mut line) = self.known.get();
+        if at > pos {
+            (at, line) = (0, 0);
+        }
+        line += bytes[at..pos].iter().filter(|b| **b == b'\n').count();
+        self.known.set((pos, line));
+        let start = bytes[..pos]
+            .iter()
+            .rposition(|b| *b == b'\n')
+            .map_or(0, |i| i + 1);
+        let column = self.src.get(start..pos).map_or(0, |s| s.chars().count());
+        (line + 1, column + 1)
     }
 
     /// A problem at the current place.
@@ -463,61 +479,155 @@ pub(crate) fn prepare(src: &str) -> Result<Prepared> {
     for l in lines.iter_mut().take(blank_until) {
         *l = "";
     }
-    let mut text = lines.join("\n");
+    let text = lines.join("\n");
 
-    // Settings: %%{init: {...}}%% anywhere, possibly over several lines.
-    let mut search = 0;
-    while let Some(found) = text[search..].find("%%{") {
-        let start = search + found;
-        let Some(len) = text[start..].find("}%%") else {
-            let c = Cursor::new(&text);
-            return Err(Error::input(
-                c.problem_at(start, "the settings that start with %%{ are not closed")
-                    .hint("end them with }%%"),
-            ));
-        };
-        let end = start + len + 3;
-        let inner = text[start + 3..start + len].trim().to_string();
-        if let Some((name, value)) = inner.split_once(':') {
-            let name = name.trim();
-            if name == "init" || name == "initialize" {
-                match loose_value(value.trim()) {
-                    Some(Value::Object(o)) => merge(&mut meta.config, o),
-                    _ => {
-                        let c = Cursor::new(&text);
-                        return Err(Error::input(
-                            c.problem_at(start, "cannot read these settings")
-                                .hint("write them like %%{init: {\"theme\": \"forest\"}}%%"),
-                        ));
+    // Comments are lines that start with %%. Settings are written as
+    // %%{init: {...}}%% at the start of a line and may run over several
+    // lines. Both are replaced by spaces, so that every other character
+    // keeps its line and column.
+    let mut out = String::with_capacity(text.len());
+    let mut pos = 0;
+    while pos < text.len() {
+        let line_end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
+        let line = &text[pos..line_end];
+        let lead = line.len() - line.trim_start().len();
+        if line[lead..].starts_with("%%{") {
+            let start = pos + lead;
+            let Some(len) = text[start..].find("}%%") else {
+                let c = Cursor::new(&text);
+                return Err(Error::input(
+                    c.problem_at(start, "the settings that start with %%{ are not closed")
+                        .hint("end them with }%%"),
+                ));
+            };
+            let end = start + len + 3;
+            let inner = text[start + 3..start + len].trim();
+            if let Some((name, value)) = inner.split_once(':') {
+                let name = name.trim();
+                if name == "init" || name == "initialize" {
+                    match loose_value(value.trim()) {
+                        Some(Value::Object(o)) => merge(&mut meta.config, o),
+                        _ => {
+                            let c = Cursor::new(&text);
+                            return Err(Error::input(
+                                c.problem_at(start, "cannot read these settings")
+                                    .hint("write them like %%{init: {\"theme\": \"forest\"}}%%"),
+                            ));
+                        }
                     }
                 }
+            } else if inner == "wrap" {
+                meta.config.insert("wrap".into(), Value::Bool(true));
             }
-        } else if inner == "wrap" {
-            meta.config.insert("wrap".into(), Value::Bool(true));
+            out.extend(
+                text[pos..end]
+                    .chars()
+                    .map(|c| if c == '\n' { '\n' } else { ' ' }),
+            );
+            // What follows on the line is read as a line of its own.
+            pos = end;
+            continue;
         }
-        let blanked: String = text[start..end]
-            .chars()
-            .map(|c| if c == '\n' { '\n' } else { ' ' })
-            .collect();
-        text.replace_range(start..end, &blanked);
-        search = end;
-    }
-
-    // Comments: lines that start with %%.
-    let cleaned: Vec<&str> = text
-        .split('\n')
-        .map(|l| {
-            if l.trim_start().starts_with("%%") {
-                ""
-            } else {
-                l
+        if !line[lead..].starts_with("%%") {
+            match trailing_comment(line) {
+                Some(at) => {
+                    out.push_str(&line[..at]);
+                    out.extend(line[at..].chars().map(|_| ' '));
+                }
+                None => out.push_str(line),
             }
-        })
-        .collect();
-    Ok(Prepared {
-        text: cleaned.join("\n"),
-        meta,
-    })
+        }
+        if line_end < text.len() {
+            out.push('\n');
+        }
+        pos = line_end + 1;
+    }
+    Ok(Prepared { text: out, meta })
+}
+
+/// Where a comment starts that follows a statement on the same line: `%%`
+/// after white space, outside quotes and outside brackets, and not the start
+/// of settings (`%%{`). Inside a label the two signs stay text.
+fn trailing_comment(line: &str) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let mut quoted = false;
+    let mut open = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => quoted = !quoted,
+            b'[' | b'(' | b'{' if !quoted => open += 1,
+            b']' | b')' | b'}' if !quoted => open = open.saturating_sub(1),
+            b'%' if !quoted
+                && open == 0
+                && bytes.get(i + 1) == Some(&b'%')
+                && bytes.get(i + 2) != Some(&b'{')
+                && i > 0
+                && matches!(bytes[i - 1], b' ' | b'\t') =>
+            {
+                return Some(i);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Says where a value of the diagram is in words, for a place that the checks
+/// give as a JSON Pointer. Someone who wrote Mermaid text never saw the JSON.
+fn in_words(path: &str, doc: &Document) -> String {
+    let mut value = serde_json::from_str(&crate::json::to_json(doc)).unwrap_or(Value::Null);
+    let mut words: Vec<String> = Vec::new();
+    let mut list: Option<String> = None;
+    for seg in path.split('/').skip(1).take(16) {
+        let seg = seg.replace("~1", "/").replace("~0", "~");
+        let next = match (&mut value, seg.parse::<usize>()) {
+            (Value::Array(a), Ok(i)) if i < a.len() => a.swap_remove(i),
+            (Value::Object(o), _) => o.remove(&seg).unwrap_or(Value::Null),
+            _ => Value::Null,
+        };
+        match (seg.parse::<usize>(), list.take()) {
+            (Ok(i), Some(name)) => {
+                let one = match name.strip_suffix("ies") {
+                    Some(stem) => format!("{stem}y"),
+                    None => name.strip_suffix('s').unwrap_or(&name).to_string(),
+                };
+                let named = ["id", "name"]
+                    .iter()
+                    .find_map(|k| next.get(*k).and_then(Value::as_str));
+                let ends = (
+                    next.get("from").and_then(Value::as_str),
+                    next.get("to").and_then(Value::as_str),
+                );
+                words.push(match (named, ends) {
+                    (Some(id), _) => format!("{one} \"{}\"", excerpt(id)),
+                    (None, (Some(a), Some(b))) => format!(
+                        "{one} {} (from \"{}\" to \"{}\")",
+                        i + 1,
+                        excerpt(a),
+                        excerpt(b)
+                    ),
+                    _ => format!("{one} {}", i + 1),
+                });
+            }
+            (_, pending) => {
+                if let Some(name) = pending {
+                    words.push(name);
+                }
+                if next.is_array() {
+                    list = Some(seg);
+                } else {
+                    words.push(format!("\"{seg}\""));
+                }
+            }
+        }
+        value = next;
+    }
+    if let Some(name) = list {
+        words.push(name);
+    }
+    words.join(", ")
 }
 
 /// The words a Mermaid diagram can start with, and the kind they mean.
@@ -616,7 +726,27 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         }
     };
     let doc = Document { meta, diagram };
-    validate::check(&doc, limits)?;
+    if let Err(e) = validate::check(&doc, limits) {
+        // The checks name places as in JSON; say them in words here.
+        return Err(match e {
+            Error::Input(problems) => Error::Input(
+                problems
+                    .into_iter()
+                    .map(|mut p| {
+                        if p.line == 0 && !p.path.is_empty() {
+                            let place = in_words(&p.path, &doc);
+                            if !place.is_empty() {
+                                p.message = format!("{place}: {}", p.message);
+                            }
+                            p.path.clear();
+                        }
+                        p
+                    })
+                    .collect(),
+            ),
+            other => other,
+        });
+    }
     Ok(doc)
 }
 

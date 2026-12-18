@@ -267,7 +267,13 @@ impl Theme {
         let note_bkg = get("noteBkgColor").unwrap_or(c(0xfff5ad));
         Self {
             dark,
-            background: Color::WHITE,
+            // The page behind the diagram: white unless the diagram is dark
+            // or names a colour.
+            background: if dark || vars.contains_key("background") {
+                background
+            } else {
+                Color::WHITE
+            },
             font_size: 16.0,
             text,
             main_bkg: primary,
@@ -324,13 +330,30 @@ impl Theme {
             "base" => Self::base(vars),
             _ => Self::default_theme(),
         };
-        for (k, v) in vars {
-            let text = match v {
-                Value::String(s) => s.clone(),
-                Value::Number(n) => n.to_string(),
-                _ => continue,
-            };
-            t.set(k, &text);
+        // The few colours that others follow from come first, so that a
+        // variable for one part wins over them whatever the order of names.
+        const GENERAL: &[&str] = &[
+            "background",
+            "primaryColor",
+            "primaryTextColor",
+            "primaryBorderColor",
+            "secondaryColor",
+            "tertiaryColor",
+            "lineColor",
+            "textColor",
+        ];
+        for general in [true, false] {
+            for (k, v) in vars {
+                if GENERAL.contains(&k.as_str()) != general {
+                    continue;
+                }
+                let text = match v {
+                    Value::String(s) => s.clone(),
+                    Value::Number(n) => n.to_string(),
+                    _ => continue,
+                };
+                t.set(k, &text);
+            }
         }
         t
     }
@@ -659,5 +682,23 @@ mod tests {
         assert_eq!(c.rank_spacing, 1.0);
         assert_eq!(c.curve, Curve::Linear);
         assert_eq!(c.theme.font_size, 96.0);
+    }
+
+    #[test]
+    fn a_variable_for_one_part_wins_over_a_general_one() {
+        let map = json!({"themeVariables": {
+            "primaryColor": "#ff0000", "mainBkg": "#00ff00", "actorBkg": "#0000ff"
+        }});
+        let cfg = Config::from_map(map.as_object().unwrap());
+        assert_eq!(cfg.theme.main_bkg, Color::rgb(0, 255, 0));
+        assert_eq!(cfg.theme.actor_bkg, Color::rgb(0, 0, 255));
+        assert_eq!(cfg.theme.label_box_bkg, Color::rgb(255, 0, 0));
+        let dark = json!({"theme": "base", "themeVariables": {"darkMode": true}});
+        assert!(
+            Config::from_map(dark.as_object().unwrap())
+                .theme
+                .background
+                .is_dark()
+        );
     }
 }

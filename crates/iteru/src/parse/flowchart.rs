@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use super::{Cursor, accessibility, excerpt, loose_value, unquote};
+use super::{Cursor, accessibility, excerpt, loose_value};
 use crate::error::{Error, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
@@ -16,6 +16,8 @@ struct Frame {
     sub: usize,
     start: usize,
     mentioned: Vec<String>,
+    /// The same names, to find one fast.
+    seen: HashSet<String>,
 }
 
 struct EdgeSpec {
@@ -41,11 +43,18 @@ struct Parser<'a, 'c> {
     pending_class: Vec<(String, String)>,
     pending_style: Vec<(String, Style)>,
     pending_link: Vec<(usize, Option<usize>, Style)>,
+    /// Clicks: (node, link, tooltip).
+    pending_click: Vec<(String, Option<String>, Option<String>)>,
 }
 
 /// Reads a text that may be quoted, and may be Markdown in backticks.
 fn label_of(raw: &str) -> (String, bool) {
-    let t = unquote(raw);
+    // Only double quotes are marks; a text in single quotes keeps them.
+    let t = raw.trim();
+    let t = t
+        .strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .unwrap_or(t);
     if t.len() >= 2 && t.starts_with('`') && t.ends_with('`') {
         (t[1..t.len() - 1].to_string(), true)
     } else {
@@ -81,8 +90,9 @@ impl<'a> Parser<'a, '_> {
 
     fn mention(&mut self, id: &str) {
         if let Some(f) = self.stack.last_mut()
-            && !f.mentioned.iter().any(|m| m == id)
+            && !f.seen.contains(id)
         {
+            f.seen.insert(id.to_string());
             f.mentioned.push(id.to_string());
         }
     }
@@ -622,7 +632,27 @@ impl<'a> Parser<'a, '_> {
 
     /// Takes the rest of the line for statements whose own text holds `;`.
     fn rest_of_line(&mut self) -> &'a str {
-        self.c.take_line().trim().trim_end_matches(';').trim()
+        // The statement ends at the line end or at a semicolon that is not
+        // inside double quotes.
+        let rest = self.c.rest();
+        let mut quoted = false;
+        let mut end = rest.len();
+        for (i, b) in rest.bytes().enumerate() {
+            match b {
+                b'"' => quoted = !quoted,
+                b'\n' => {
+                    end = i;
+                    break;
+                }
+                b';' if !quoted => {
+                    end = i;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        self.c.set_pos(self.c.pos() + end);
+        rest[..end].trim()
     }
 
     fn subgraph(&mut self, start: usize) -> Result<()> {
@@ -690,6 +720,7 @@ impl<'a> Parser<'a, '_> {
             sub: self.chart.subgraphs.len() - 1,
             start,
             mentioned: Vec::new(),
+            seen: HashSet::new(),
         });
         Ok(())
     }
@@ -733,21 +764,17 @@ impl<'a> Parser<'a, '_> {
         }
         let head = line.split('"').next().unwrap_or("").trim();
         let is_link = head == "href" || (head.is_empty() && !quoted.is_empty());
-        let node = self.node_mut(&id)?;
-        if is_link {
-            node.link = quoted.first().map(|s| (*s).to_string());
-            node.tooltip = quoted
-                .get(1)
-                .map(|s| (*s).to_string())
-                .or(node.tooltip.take());
+        // A callback names a script function. Iteru runs nothing; only the
+        // tooltip is kept. The node may be defined further down, so this is
+        // applied at the end, and a click on a name that is no node does
+        // nothing.
+        let text = |i: usize| quoted.get(i).map(|s| (*s).to_string());
+        let (link, tooltip) = if is_link {
+            (text(0), text(1))
         } else {
-            // A callback names a script function. Iteru runs nothing; only
-            // the tooltip is kept.
-            node.tooltip = quoted
-                .first()
-                .map(|s| (*s).to_string())
-                .or(node.tooltip.take());
-        }
+            (None, text(0))
+        };
+        self.pending_click.push((id, link, tooltip));
         Ok(())
     }
 
@@ -926,6 +953,17 @@ impl<'a> Parser<'a, '_> {
                 self.chart.nodes[i].style.apply(&style);
             }
         }
+        for (target, link, tooltip) in std::mem::take(&mut self.pending_click) {
+            if let Some(&i) = self.nodes.get(&target) {
+                let n = &mut self.chart.nodes[i];
+                if link.is_some() {
+                    n.link = link;
+                }
+                if tooltip.is_some() {
+                    n.tooltip = tooltip;
+                }
+            }
+        }
         for (at, index, style) in std::mem::take(&mut self.pending_link) {
             match index {
                 None => self.chart.edge_style.apply(&style),
@@ -974,13 +1012,8 @@ pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Res
                 }
             },
         };
+        // Nodes and edges may follow on the same line.
         c.skip_space();
-        if !(c.at_line_end() || c.starts_with(";")) {
-            return c.fail(
-                format!("cannot read \"{}\" after the direction", excerpt(c.rest())),
-                Some("start the nodes and edges on the next line"),
-            );
-        }
     }
     let mut p = Parser {
         c,
@@ -995,6 +1028,7 @@ pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Res
         pending_class: Vec::new(),
         pending_style: Vec::new(),
         pending_link: Vec::new(),
+        pending_click: Vec::new(),
     };
     loop {
         // Statements end at line ends and semicolons.

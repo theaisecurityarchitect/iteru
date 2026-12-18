@@ -453,6 +453,8 @@ pub fn solve(n: usize, edges: &[Edge], max_pivots: usize, deadline: &Deadline) -
     };
     s.init_rank()?;
     if total > 1 {
+        // Once at the start, so that no work begins when the time is over.
+        deadline.check()?;
         s.in_tree = s.feasible_tree()?;
         for (ei, in_tree) in s.in_tree.iter().enumerate() {
             if *in_tree {
@@ -463,6 +465,10 @@ pub fn solve(n: usize, edges: &[Edge], max_pivots: usize, deadline: &Deadline) -
         s.number_subtree(0, 1);
         s.cut_values();
         for pivot in 0..max_pivots {
+            // The clock is read every 256 pivots only: reading it costs more
+            // than a pivot on small problems. One pivot is linear in the size
+            // of the problem, which the limit on layout points bounds, so the
+            // overshoot stays small against the time limit.
             if pivot % 256 == 255 {
                 deadline.check()?;
             }
@@ -697,8 +703,17 @@ mod tests {
             .collect();
         let d = Deadline::start(Duration::ZERO);
         std::thread::sleep(Duration::from_millis(2));
-        // Either the tree or the improvement runs into the limit.
+        // The clock is read before any work starts, and the time is over.
         let r = solve(2001, &edges, 1_000_000, &d);
-        assert!(r.is_err() || r.is_ok_and(|v| v.len() == 2001));
+        assert!(matches!(r, Err(crate::error::Error::Limit(_))));
+        // With time, the same problem is solved.
+        let d = Deadline::start(Duration::from_secs(60));
+        let ranks = solve(2001, &edges, 1_000_000, &d).unwrap();
+        assert_eq!(ranks.len(), 2001);
+        assert!(
+            edges
+                .iter()
+                .all(|e| ranks[e.head] - ranks[e.tail] >= e.minlen)
+        );
     }
 }

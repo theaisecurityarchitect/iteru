@@ -185,7 +185,11 @@ impl RichText {
             let clen = c.len_utf8();
             if let Some(close) = skip_until {
                 // Inside <script> or <style>: nothing is kept.
-                if rest.len() >= close.len() && rest[..close.len()].eq_ignore_ascii_case(close) {
+                if rest
+                    .as_bytes()
+                    .get(..close.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(close.as_bytes()))
+                {
                     skip_until = None;
                     rest = &rest[close.len()..];
                 } else {
@@ -195,7 +199,11 @@ impl RichText {
             }
             match c {
                 '<' => {
-                    if let Some((tag, closing, used)) = read_tag(rest) {
+                    // Something in angle brackets that is no HTML tag is
+                    // text, such as the <String> of List<String>.
+                    if let Some((tag, closing, used)) =
+                        read_tag(rest).filter(|(tag, _, _)| HTML_TAGS.contains(&tag.as_str()))
+                    {
                         rest = &rest[used..];
                         let step = |v: &mut u8| {
                             if closing {
@@ -252,7 +260,7 @@ impl RichText {
                     if double && (md_bold && closing || !md_bold && opening) {
                         md_bold = !md_bold;
                         b.look.bold = if md_bold {
-                            b.look.bold + 1
+                            b.look.bold.saturating_add(1)
                         } else {
                             b.look.bold.saturating_sub(1)
                         };
@@ -262,7 +270,7 @@ impl RichText {
                     if !double && (md_italic_star && closing || !md_italic_star && opening) {
                         md_italic_star = !md_italic_star;
                         b.look.italic = if md_italic_star {
-                            b.look.italic + 1
+                            b.look.italic.saturating_add(1)
                         } else {
                             b.look.italic.saturating_sub(1)
                         };
@@ -284,14 +292,14 @@ impl RichText {
                         if double {
                             md_bold = !md_bold;
                             b.look.bold = if md_bold {
-                                b.look.bold + 1
+                                b.look.bold.saturating_add(1)
                             } else {
                                 b.look.bold.saturating_sub(1)
                             };
                         } else {
                             md_italic_under = !md_italic_under;
                             b.look.italic = if md_italic_under {
-                                b.look.italic + 1
+                                b.look.italic.saturating_add(1)
                             } else {
                                 b.look.italic.saturating_sub(1)
                             };
@@ -304,7 +312,7 @@ impl RichText {
                 '~' if markdown && rest[1..].starts_with('~') => {
                     md_strike = !md_strike;
                     b.look.strike = if md_strike {
-                        b.look.strike + 1
+                        b.look.strike.saturating_add(1)
                     } else {
                         b.look.strike.saturating_sub(1)
                     };
@@ -333,6 +341,71 @@ impl RichText {
         self.lines.iter().all(|l| line_is_blank(l))
     }
 }
+
+/// The HTML tags that are understood or dropped. The list is sorted.
+const HTML_TAGS: &[&str] = &[
+    "a",
+    "abbr",
+    "audio",
+    "b",
+    "big",
+    "blockquote",
+    "body",
+    "br",
+    "button",
+    "canvas",
+    "center",
+    "code",
+    "del",
+    "div",
+    "em",
+    "embed",
+    "font",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "hr",
+    "html",
+    "i",
+    "iframe",
+    "img",
+    "input",
+    "ins",
+    "kbd",
+    "li",
+    "link",
+    "mark",
+    "meta",
+    "object",
+    "ol",
+    "p",
+    "pre",
+    "s",
+    "script",
+    "small",
+    "span",
+    "strike",
+    "strong",
+    "style",
+    "sub",
+    "sup",
+    "svg",
+    "table",
+    "tbody",
+    "td",
+    "th",
+    "thead",
+    "tr",
+    "tt",
+    "u",
+    "ul",
+    "video",
+];
 
 /// Reads an HTML-like tag at the start of `s`. Returns its lower-case name,
 /// whether it is a closing tag, and its length in bytes.
@@ -540,15 +613,34 @@ impl TextBlock {
                     // A single word wider than the line is cut into pieces.
                     while line.is_empty() && w.width > max && w.text.chars().count() > 1 {
                         let bold = look(w.span).0;
-                        let mut cut = 0;
-                        let mut acc = String::new();
-                        for ch in w.text.chars() {
-                            acc.push(ch);
-                            if fonts.width(&acc, size, bold) > max && cut > 0 {
-                                break;
-                            }
-                            cut += ch.len_utf8();
+                        // The longest start of the word that fits: found by
+                        // doubling and then halving, so that a long word is
+                        // not measured once for each of its characters.
+                        let ends: Vec<usize> = w
+                            .text
+                            .char_indices()
+                            .map(|(i, c)| i + c.len_utf8())
+                            .collect();
+                        let fits =
+                            |k: usize| fonts.width(&w.text[..ends[k - 1]], size, bold) <= max;
+                        let n = ends.len();
+                        let mut over = 2;
+                        while over < n && fits(over) {
+                            over *= 2;
                         }
+                        // `under` characters fit (or it is the single first
+                        // one), `over` do not (or it is past the end).
+                        let mut under = over / 2;
+                        let mut over = over.min(n + 1);
+                        while under + 1 < over {
+                            let mid = under + (over - under) / 2;
+                            if mid <= n && fits(mid) {
+                                under = mid;
+                            } else {
+                                over = mid;
+                            }
+                        }
+                        let cut = ends[under - 1];
                         if cut == 0 || cut >= w.text.len() {
                             break;
                         }

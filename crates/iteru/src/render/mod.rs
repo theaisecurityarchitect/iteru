@@ -18,9 +18,9 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
     let cfg = Config::from_map(&doc.meta.config);
     let deadline = Deadline::start(limits.max_time);
     let mut items = match &doc.diagram {
-        Diagram::Flowchart(f) => flowchart::draw(f, &cfg, &deadline)?,
+        Diagram::Flowchart(f) => flowchart::draw(f, &cfg, limits, &deadline)?,
         Diagram::Sequence(s) => sequence::draw(s, &cfg, &deadline)?,
-        Diagram::Er(e) => er::draw(e, &cfg, &deadline)?,
+        Diagram::Er(e) => er::draw(e, &cfg, limits, &deadline)?,
     };
     // The title stands above the diagram, centred.
     if let Some(title) = doc.meta.title.as_deref().filter(|t| !t.trim().is_empty()) {

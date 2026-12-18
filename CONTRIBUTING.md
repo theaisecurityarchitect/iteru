@@ -10,7 +10,8 @@ cargo deny check
 - No C or C++ dependencies. A new dependency needs a reason.
 - Every feature has a test that looks at the result: the file is read
   back, and shown as a picture where that is possible.
-- Every limit has a test that reaches it.
+- Every limit has a test that reaches it, and every fault a review finds
+  gets a test with the input that showed it (`tests/review.rs`).
 - Code adapted from another project keeps its licence notice and is listed in
   `NOTICE`.
 - A roadmap item is ticked when it works, is tested and is documented.

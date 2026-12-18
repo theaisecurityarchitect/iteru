@@ -51,11 +51,10 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
 /// Reads a diagram in either form: text that starts with `{` is JSON,
 /// everything else is the Mermaid notation.
 pub fn read(text: &str, limits: &Limits) -> Result<Document> {
-    if text
-        .trim_start_matches('\u{feff}')
-        .trim_start()
-        .starts_with('{')
-    {
+    // A byte order mark in front of the text is not part of it; both
+    // readers drop it the same way.
+    let start = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if start.trim_start().starts_with('{') {
         from_json(text, limits)
     } else {
         from_mermaid(text, limits)

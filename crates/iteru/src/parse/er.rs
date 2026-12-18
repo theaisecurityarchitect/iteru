@@ -167,7 +167,18 @@ impl<'a> Parser<'a, '_> {
             }
             let at = self.c.pos();
             let line = self.c.rest();
-            let line = &line[..line.find(['\n', '}']).unwrap_or(line.len())];
+            // The row ends at the line end or at a } that is not in quotes.
+            let mut quoted = false;
+            let end = line
+                .bytes()
+                .position(|b| {
+                    if b == b'"' {
+                        quoted = !quoted;
+                    }
+                    b == b'\n' || (b == b'}' && !quoted)
+                })
+                .unwrap_or(line.len());
+            let line = &line[..end];
             self.c.set_pos(at + line.len());
             // A remark in quotes ends the row.
             let (head, comment) = match line.find('"') {
@@ -270,6 +281,14 @@ impl<'a> Parser<'a, '_> {
                     || self.c.starts_with("}")
                 {
                     // An entity may be called "class" or "style".
+                    self.c.set_pos(start);
+                    break;
+                }
+                // And then it may be the start of a relationship.
+                let line = self.c.rest();
+                let line = &line[..line.find('\n').unwrap_or(line.len())];
+                let head = &line[..line.find(':').unwrap_or(line.len())];
+                if ["--", "..", " to "].iter().any(|mark| head.contains(mark)) {
                     self.c.set_pos(start);
                     break;
                 }

@@ -215,6 +215,9 @@ pub fn line_path(points: &[Point], curve: Curve) -> Geom {
         return pb.build();
     };
     pb.move_to(first.x, first.y);
+    if points.len() < 2 {
+        return pb.build();
+    }
     if points.len() == 2 {
         pb.line_to(points[1].x, points[1].y);
         return pb.build();
@@ -381,7 +384,11 @@ pub fn safe_link(link: Option<&String>) -> Option<String> {
         .iter()
         .any(|s| lower.starts_with(s))
         && l.len() <= 2048
-        && !l.chars().any(char::is_control))
+        // Nothing that could end an attribute or a tag where a program
+        // writes the link into markup without care.
+        && !l
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || "\"'<>`\\".contains(c)))
     .then(|| l.to_string())
 }
 

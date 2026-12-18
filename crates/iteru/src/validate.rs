@@ -34,19 +34,20 @@ impl Checker<'_> {
                 None,
             );
         }
-        self.text_chars += id.len();
+        self.text_chars += id.chars().count();
     }
 
     fn label(&mut self, path: &str, text: &str) -> Result<()> {
         let n = text.chars().count();
         if n > self.limits.max_label_chars {
-            return Err(Error::limit(
-                "the length of a label in characters",
-                self.limits.max_label_chars,
-            ));
+            let what = if path.is_empty() {
+                "the length of a label in characters".to_string()
+            } else {
+                format!("the length of the text at {path} in characters")
+            };
+            return Err(Error::limit(&what, self.limits.max_label_chars));
         }
         self.text_chars += n;
-        let _ = path;
         Ok(())
     }
 
@@ -129,6 +130,7 @@ impl Checker<'_> {
             }
             self.opt_label(&format!("/subgraphs/{i}/label"), s.label.as_ref())?;
             self.style(&format!("/subgraphs/{i}/style"), &s.style);
+            Limits::check("the number of classes of a subgraph", s.classes.len(), 32)?;
             Limits::check(
                 "the number of members of a subgraph",
                 s.members.len(),
@@ -153,11 +155,14 @@ impl Checker<'_> {
                     None,
                 );
             }
+            if let Some(id) = &e.id {
+                self.id(&format!("/edges/{i}/id"), id);
+            }
             self.opt_label(&format!("/edges/{i}/label"), e.label.as_ref())?;
             self.style(&format!("/edges/{i}/style"), &e.style);
         }
         for (name, st) in &f.classes {
-            self.id("/classes", name);
+            self.id(&format!("/classes/{name}"), name);
             self.style(&format!("/classes/{name}"), st);
         }
         self.style("/edge_style", &f.edge_style);
@@ -194,12 +199,6 @@ impl Checker<'_> {
                 }
             }
         }
-        let index: HashMap<&str, usize> = f
-            .subgraphs
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.id.as_str(), i))
-            .collect();
         for (i, s) in f.subgraphs.iter().enumerate() {
             let mut depth = 1;
             let mut cur = s.id.as_str();
@@ -215,9 +214,37 @@ impl Checker<'_> {
                 }
                 cur = f.subgraphs[p].id.as_str();
             }
-            let _ = index;
             if depth <= f.subgraphs.len() + 1 {
                 Limits::check("the nesting of subgraphs", depth, l.max_depth)?;
+            }
+        }
+        // An edge cannot join a subgraph with something inside it: there is
+        // no way to draw that.
+        let inside = |inner: &str, outer: &str| {
+            let mut cur = inner;
+            for _ in 0..=f.subgraphs.len() {
+                match parent.get(cur) {
+                    Some(&p) if f.subgraphs[p].id == outer => return true,
+                    Some(&p) => cur = f.subgraphs[p].id.as_str(),
+                    None => return false,
+                }
+            }
+            false
+        };
+        for (i, e) in f.edges.iter().enumerate() {
+            if e.from != e.to && (inside(&e.from, &e.to) || inside(&e.to, &e.from)) {
+                self.problem(
+                    format!("/edges/{i}"),
+                    format!(
+                        "an edge cannot join \"{}\" and \"{}\": one is inside the other",
+                        short(&e.from),
+                        short(&e.to)
+                    ),
+                    Some(
+                        "join the subgraph with something outside it, or two things inside it"
+                            .into(),
+                    ),
+                );
             }
         }
         Ok(())
@@ -408,6 +435,7 @@ impl Checker<'_> {
             }
             self.opt_label(&format!("/entities/{i}/label"), en.label.as_ref())?;
             self.style(&format!("/entities/{i}/style"), &en.style);
+            Limits::check("the number of classes of an entity", en.classes.len(), 32)?;
             rows += en.attributes.len();
             Limits::check(
                 "the number of attributes",
@@ -436,7 +464,7 @@ impl Checker<'_> {
             self.label(&format!("/relationships/{i}/label"), &r.label)?;
         }
         for (name, st) in &e.classes {
-            self.id("/classes", name);
+            self.id(&format!("/classes/{name}"), name);
             self.style(&format!("/classes/{name}"), st);
         }
         Ok(())

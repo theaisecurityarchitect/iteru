@@ -167,7 +167,6 @@ impl Walk<'_> {
             *n = n.saturating_add(*step);
         }
         let text_top = self.cursor + 10.0;
-        let mut items_from = a;
         let line_y;
         if a == b {
             // A loop to the right and back.
@@ -238,11 +237,7 @@ impl Walk<'_> {
                 x_from.max(x_to).max(mid + tb.width / 2.0),
             );
             self.number(number, Point::new(x_from, line_y));
-            if self.centers[b] < self.centers[a] {
-                items_from = b;
-            }
         }
-        let _ = items_from;
         self.last_line = line_y;
         self.cursor = line_y + 10.0;
         if let Some(top) = self.born[b] {

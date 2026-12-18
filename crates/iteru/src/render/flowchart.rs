@@ -9,7 +9,7 @@ use super::draw::{
 use crate::error::Result;
 use crate::geom::{Point, Rect};
 use crate::layout::layered::{self, Dir, Graph};
-use crate::limits::Deadline;
+use crate::limits::{Deadline, Limits};
 use crate::model::{ArrowHead, Direction, EdgeLine, Flowchart, NodeShape, Style};
 use crate::scene::{Geom, Group, Item, PathBuilder, Role, Shape, Stroke};
 use crate::text::{RichText, TextBlock, TextStyle};
@@ -341,7 +341,12 @@ fn draw_mark(
 }
 
 /// Draws a flowchart as items anywhere on the plane.
-pub(crate) fn draw(f: &Flowchart, cfg: &Config, deadline: &Deadline) -> Result<Vec<Item>> {
+pub(crate) fn draw(
+    f: &Flowchart,
+    cfg: &Config,
+    limits: &Limits,
+    deadline: &Deadline,
+) -> Result<Vec<Item>> {
     let theme = &cfg.theme;
     let n = f.nodes.len();
     let class_style = |classes: &[String], own: &Style, with_default: bool| -> Style {
@@ -368,6 +373,7 @@ pub(crate) fn draw(f: &Flowchart, cfg: &Config, deadline: &Deadline) -> Result<V
         rank_sep: cfg.rank_spacing,
         edge_sep: 20.0,
         cluster_pad: 20.0,
+        max_points: limits.max_layout_points,
         ..Graph::default()
     };
     for (i, node) in f.nodes.iter().enumerate() {

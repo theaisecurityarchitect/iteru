@@ -68,8 +68,14 @@ line 3, column 10: the text that starts with [ is not closed (end it with ])
   missing.
 - Links in a diagram are kept as data and are not written into the SVG.
 - [Limits](crates/iteru/src/limits.rs) bound the size of the input, the
-  number of parts, the nesting, the size of the picture and the time. They
-  can be changed by the caller.
+  number of parts, the nesting, the points the layout places, the size of
+  the picture and the time. They can be changed by the caller. The time limit
+  holds for each step on its own: reading and drawing a diagram is one step,
+  writing a PNG is another. A picture is at most 32000 units wide and high,
+  and a PNG at most 32000 pixels, so a chain of several hundred nodes ends in
+  that limit and not in a picture.
+- A comment is a line that starts with `%%`, or `%%` after a statement and a
+  space. Inside quotes and brackets the two signs are text.
 
 Design decisions are in [docs/DESIGN.md](docs/DESIGN.md), licences of
 included material in [NOTICE](NOTICE).

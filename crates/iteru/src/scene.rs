@@ -192,6 +192,26 @@ pub struct Stroke {
 }
 
 impl Stroke {
+    /// The dashes and gaps as they are drawn, the same in every output: an
+    /// even number of lengths, or none for a solid line. A list that is
+    /// longer than 16, holds a length that is not a number or is negative,
+    /// or adds up to nothing gives a solid line; an odd list is taken twice.
+    pub fn pattern(&self) -> Vec<f64> {
+        let d = &self.dash;
+        if d.is_empty()
+            || d.len() > 16
+            || d.iter().any(|v| !v.is_finite() || *v < 0.0)
+            || d.iter().sum::<f64>() <= 0.0
+        {
+            return Vec::new();
+        }
+        if d.len() % 2 == 1 {
+            d.iter().chain(d.iter()).copied().collect()
+        } else {
+            d.clone()
+        }
+    }
+
     /// A solid line.
     pub fn new(paint: Color, thickness: f64) -> Self {
         Self {

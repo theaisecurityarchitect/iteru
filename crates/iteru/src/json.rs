@@ -83,6 +83,76 @@ fn decode<T: DeserializeOwned>(value: Value) -> Result<T> {
     })
 }
 
+/// How the message about a key that is written twice starts.
+const TWICE: &str = "the key ";
+
+/// A JSON value read strictly: an object that holds a key twice is an error.
+/// The plain reader would silently keep the last one, and two readers of the
+/// same text could then see two different diagrams.
+struct Tree(Value);
+
+impl<'de> serde::Deserialize<'de> for Tree {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Tree;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_bool<E>(self, v: bool) -> std::result::Result<Tree, E> {
+                Ok(Tree(Value::Bool(v)))
+            }
+            fn visit_i64<E>(self, v: i64) -> std::result::Result<Tree, E> {
+                Ok(Tree(Value::from(v)))
+            }
+            fn visit_u64<E>(self, v: u64) -> std::result::Result<Tree, E> {
+                Ok(Tree(Value::from(v)))
+            }
+            fn visit_f64<E>(self, v: f64) -> std::result::Result<Tree, E> {
+                Ok(Tree(Value::from(v)))
+            }
+            fn visit_str<E>(self, v: &str) -> std::result::Result<Tree, E> {
+                Ok(Tree(Value::String(v.to_string())))
+            }
+            fn visit_string<E>(self, v: String) -> std::result::Result<Tree, E> {
+                Ok(Tree(Value::String(v)))
+            }
+            fn visit_unit<E>(self) -> std::result::Result<Tree, E> {
+                Ok(Tree(Value::Null))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut a: A,
+            ) -> std::result::Result<Tree, A::Error> {
+                let mut out = Vec::new();
+                while let Some(Tree(v)) = a.next_element()? {
+                    out.push(v);
+                }
+                Ok(Tree(Value::Array(out)))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut a: A,
+            ) -> std::result::Result<Tree, A::Error> {
+                let mut out = Map::new();
+                while let Some(key) = a.next_key::<String>()? {
+                    if out.contains_key(&key) {
+                        let shown: String = key.chars().take(40).collect();
+                        return Err(serde::de::Error::custom(format!(
+                            "{TWICE}\"{shown}\" is written twice in one object"
+                        )));
+                    }
+                    let Tree(v) = a.next_value()?;
+                    out.insert(key, v);
+                }
+                Ok(Tree(Value::Object(out)))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
 /// How deep arrays and objects are nested.
 fn depth(v: &Value) -> usize {
     // serde_json itself refuses text nested deeper than 128, so this cannot
@@ -101,20 +171,31 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         text.len(),
         limits.max_input_bytes,
     )?;
-    let value: Value = serde_json::from_str(text).map_err(|e| {
-        // The JSON reader has a nesting limit of its own, far above ours.
-        if e.to_string().starts_with("recursion limit exceeded") {
-            return Error::limit("the nesting of the input", limits.max_depth * 3 + 8);
-        }
-        let mut p = Problem::at(e.line(), e.column(), format!("this is not valid JSON: {e}"));
-        p.message = p
-            .message
-            .split(" at line ")
-            .next()
-            .unwrap_or_default()
-            .to_string();
-        Error::input(p)
-    })?;
+    // A byte order mark in front of the text is not part of it.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let value = serde_json::from_str::<Tree>(text)
+        .map_err(|e| {
+            // The JSON reader has a nesting limit of its own, far above ours.
+            let said = e.to_string();
+            if said.starts_with("recursion limit exceeded") {
+                return Error::limit("the nesting of the input", limits.max_depth * 3 + 8);
+            }
+            let said = match said.rfind(" at line ") {
+                Some(i) => &said[..i],
+                None => said.as_str(),
+            };
+            let message = if said.starts_with(TWICE) {
+                said.to_string()
+            } else {
+                format!("this is not valid JSON: {said}")
+            };
+            let mut p = Problem::at(e.line(), e.column(), message);
+            if said.starts_with(TWICE) {
+                p = p.hint("write every key of an object once");
+            }
+            Error::input(p)
+        })?
+        .0;
     // Sequence blocks nest three JSON levels for each level of the diagram.
     Limits::check(
         "the nesting of the input",

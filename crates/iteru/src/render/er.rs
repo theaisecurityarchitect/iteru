@@ -7,7 +7,7 @@ use super::flowchart::dir_of;
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
 use crate::layout::layered::{self, Graph};
-use crate::limits::Deadline;
+use crate::limits::{Deadline, Limits};
 use crate::model::{Cardinality, Direction, Er, Style};
 use crate::scene::{Anchor, Geom, Group, Item, PathBuilder, Role, Shape, Stroke};
 use crate::text::{RichText, TextBlock, TextStyle};
@@ -89,7 +89,12 @@ fn mark(
 }
 
 /// Draws an entity relationship diagram as items anywhere on the plane.
-pub(crate) fn draw(er: &Er, cfg: &Config, deadline: &Deadline) -> Result<Vec<Item>> {
+pub(crate) fn draw(
+    er: &Er,
+    cfg: &Config,
+    limits: &Limits,
+    deadline: &Deadline,
+) -> Result<Vec<Item>> {
     let theme = &cfg.theme;
     let dir = er
         .direction
@@ -101,6 +106,7 @@ pub(crate) fn draw(er: &Er, cfg: &Config, deadline: &Deadline) -> Result<Vec<Ite
         rank_sep: 90.0,
         edge_sep: 30.0,
         cluster_pad: 20.0,
+        max_points: limits.max_layout_points,
         ..Graph::default()
     };
     let mut index: HashMap<&str, usize> = HashMap::new();

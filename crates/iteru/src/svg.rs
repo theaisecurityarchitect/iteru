@@ -68,9 +68,10 @@ fn paint(out: &mut String, fill: Option<Color>, stroke: Option<&Stroke>) {
     if let Some(s) = stroke {
         color_attr(out, "stroke", s.paint);
         attr(out, "stroke-width", s.thickness);
-        if !s.dash.is_empty() {
+        let pattern = s.pattern();
+        if !pattern.is_empty() {
             out.push_str(" stroke-dasharray=\"");
-            for (i, d) in s.dash.iter().enumerate() {
+            for (i, d) in pattern.iter().enumerate() {
                 if i > 0 {
                     out.push(' ');
                 }

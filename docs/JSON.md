@@ -10,11 +10,17 @@ The rules are the same everywhere:
   `"kind"` says what follows: `flowchart`, `sequence` or `er`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
+- A key is written once in an object. A key that is there twice is an error,
+  so that no two readers of one file can see two different diagrams.
 - Every name that is used must be declared: an edge can only join nodes that
   are in `nodes`.
+- In a flowchart an edge may start or end at a subgraph, but not join a
+  subgraph with something inside it.
 - Whatever has a default can be left out.
 - Labels are text. `<br>` breaks the line, `<b>`, `<i>`, `<u>` and `<s>` are
-  understood, every other tag is dropped. With `"markdown": true` a label
+  understood, every other HTML tag is dropped, and `<script>` and `<style>`
+  go with what they hold. Angle brackets around anything else, as in
+  `List<String>`, stay as they are. With `"markdown": true` a label
   takes `**bold**`, `*italic*` and `~~struck~~` and is broken into lines to
   fit.
 - Colours are CSS colours: `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `hsl()` or

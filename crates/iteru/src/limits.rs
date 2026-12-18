@@ -19,6 +19,9 @@ pub struct Limits {
     pub max_label_chars: usize,
     /// The most characters of text in the whole diagram.
     pub max_text_chars: usize,
+    /// The most points the layout may place: nodes, the points where long
+    /// edges pass a rank, and the sides of subgraphs on each rank.
+    pub max_layout_points: usize,
     /// The most shapes and lines of text in the finished scene.
     pub max_scene_items: usize,
     /// The largest width or height of the finished picture in pixels, and the
@@ -26,7 +29,8 @@ pub struct Limits {
     pub max_dimension: f64,
     /// The most pixels a PNG may have in total.
     pub max_pixels: u64,
-    /// How long layout may take.
+    /// How long one step may take. Reading and drawing a diagram is one
+    /// step and writing a PNG is another: each starts its own clock.
     pub max_time: Duration,
 }
 
@@ -39,6 +43,7 @@ impl Default for Limits {
             max_depth: 32,
             max_label_chars: 4_000,
             max_text_chars: 400_000,
+            max_layout_points: 100_000,
             max_scene_items: 400_000,
             max_dimension: 32_000.0,
             max_pixels: 64_000_000,

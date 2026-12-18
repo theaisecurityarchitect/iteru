@@ -43,6 +43,11 @@ struct Parser<'l> {
     root: Vec<SeqEvent>,
     stack: Vec<Open>,
     in_box: Option<(ParticipantBox, usize, usize)>,
+    /// How many blocks were open when the box was opened.
+    box_depth: usize,
+    /// Participants that have a line of their own, as opposed to those that
+    /// only appear in messages.
+    declared: std::collections::HashSet<String>,
     events: usize,
 }
 
@@ -172,8 +177,12 @@ impl Parser<'_> {
             ));
         }
         let id = self.participant(name)?;
+        // The first line that declares a participant says what it is.
+        let first = self.declared.insert(id.clone());
         let p = &mut self.seq.participants[self.index[&id]];
-        p.kind = kind;
+        if first {
+            p.kind = kind;
+        }
         if label.is_some() {
             p.label = label.map(|l| unquote(&l).to_string());
         }
@@ -362,8 +371,12 @@ impl Parser<'_> {
     }
 
     fn close(&mut self, at: (usize, usize)) -> Result<()> {
-        if let Some((b, _, _)) = self.in_box.take() {
-            self.seq.boxes.push(b);
+        // A box is closed by the "end" that comes when every block opened
+        // after it is closed.
+        if self.in_box.is_some() && self.stack.len() <= self.box_depth {
+            if let Some((b, _, _)) = self.in_box.take() {
+                self.seq.boxes.push(b);
+            }
             return Ok(());
         }
         let Some(open) = self.stack.pop() else {
@@ -508,6 +521,7 @@ impl Parser<'_> {
                     b.label = Some(rest.to_string());
                 }
                 self.in_box = Some((b, at.0, at.1));
+                self.box_depth = self.stack.len();
                 return Ok(());
             }
             "end" if rest.is_empty() => return self.close(at),
@@ -528,7 +542,10 @@ impl Parser<'_> {
                 return Ok(());
             }
             // Menus of links on participants: data that is not drawn.
-            "link" | "links" | "properties" | "details" => return Ok(()),
+            "link" | "links" | "properties" | "details" => {
+                // Unless it is a message from a participant of that name.
+                return self.message(text, at).map(|_| ());
+            }
             _ => {}
         }
         if lower == "note" {
@@ -593,6 +610,8 @@ pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Res
         root: Vec::new(),
         stack: Vec::new(),
         in_box: None,
+        box_depth: 0,
+        declared: std::collections::HashSet::new(),
         events: 0,
     };
     while !c.at_end() {

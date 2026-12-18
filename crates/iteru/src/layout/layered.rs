@@ -78,7 +78,7 @@ pub struct Edge {
 }
 
 /// What to lay out.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Graph {
     /// Nodes and clusters.
     pub nodes: Vec<Node>,
@@ -94,6 +94,8 @@ pub struct Graph {
     pub edge_sep: f64,
     /// Room between a cluster's frame and what is in it.
     pub cluster_pad: f64,
+    /// The most points the layout may place; see `Limits::max_layout_points`.
+    pub max_points: usize,
 }
 
 /// The course of an edge.
@@ -160,6 +162,9 @@ struct State<'a> {
     succs: Vec<Vec<(usize, i64)>>,
     /// Clusters that frame at least one node, with their rank span.
     span: HashMap<usize, (usize, usize)>,
+    /// Scratch for sorting a rank: the weighted place of each node's
+    /// neighbours on the rank that stays fixed.
+    bary: Vec<Option<(f64, f64)>>,
     deadline: &'a Deadline,
 }
 
@@ -330,7 +335,13 @@ impl State<'_> {
         seq: &mut HashMap<Option<usize>, Vec<usize>>,
     ) {
         let layer = std::mem::take(&mut self.layers[r]);
-        let mut bary: Vec<Option<(f64, f64)>> = vec![None; self.vs.len()];
+        // One scratch list for all ranks: only the entries of this rank are
+        // used, and they are cleared first.
+        let mut bary = std::mem::take(&mut self.bary);
+        bary.resize(self.vs.len(), None);
+        for &v in &layer {
+            bary[v] = None;
+        }
         if let Some(f) = fixed {
             for &v in &layer {
                 let near = if f < r {
@@ -359,6 +370,7 @@ impl State<'_> {
             pos[v] = i;
         }
         self.layers[r] = out;
+        self.bary = bary;
     }
 
     /// How many pairs of edges cross between neighbouring ranks.
@@ -435,11 +447,17 @@ impl State<'_> {
             if round % 2 == 0 {
                 self.sort_layer(0, None, &mut pos, &mut seq);
                 for r in 1..ranks {
+                    if r % 64 == 0 {
+                        self.deadline.check()?;
+                    }
                     self.sort_layer(r, Some(r - 1), &mut pos, &mut seq);
                 }
             } else {
                 self.sort_layer(ranks - 1, None, &mut pos, &mut seq);
                 for r in (0..ranks - 1).rev() {
+                    if r % 64 == 0 {
+                        self.deadline.check()?;
+                    }
                     self.sort_layer(r, Some(r + 1), &mut pos, &mut seq);
                 }
             }
@@ -683,6 +701,28 @@ impl State<'_> {
         }
         Ok((x, borders))
     }
+}
+
+impl Default for Graph {
+    fn default() -> Self {
+        Self {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            dir: Dir::default(),
+            node_sep: 50.0,
+            rank_sep: 50.0,
+            edge_sep: 20.0,
+            cluster_pad: 15.0,
+            max_points: crate::limits::Limits::default().max_layout_points,
+        }
+    }
+}
+
+fn too_many_points(g: &Graph) -> crate::error::Error {
+    crate::error::Error::limit(
+        "the number of points the layout places (nodes, long edges and subgraphs on every rank they pass)",
+        g.max_points,
+    )
 }
 
 /// Lays out a graph. Parents that are not clusters, or that form a ring, are
@@ -935,6 +975,9 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
                 (Kind::Dummy, 0.0, 0.0)
             };
             let d = vs.len();
+            if vs.len() >= g.max_points {
+                return Err(too_many_points(g));
+            }
             vs.push(V {
                 kind,
                 w,
@@ -1012,6 +1055,9 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
         let (lo, hi) = span[&c];
         for r in lo..=hi {
             for kind in [Kind::BorderL(c), Kind::BorderR(c)] {
+                if vs.len() >= g.max_points {
+                    return Err(too_many_points(g));
+                }
                 vs.push(V {
                     kind,
                     w: 0.0,
@@ -1062,6 +1108,7 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
         preds,
         succs,
         span,
+        bary: Vec::new(),
         deadline,
     };
     let first_order = st.layers.clone();
@@ -1311,8 +1358,7 @@ mod tests {
             dir,
             node_sep: 50.0,
             rank_sep: 50.0,
-            edge_sep: 20.0,
-            cluster_pad: 15.0,
+            ..Graph::default()
         }
     }
 
