@@ -17,7 +17,7 @@ JSON.
   files beyond those handed over, and limits everywhere.
 
 Iteru draws flowcharts, sequence diagrams, entity relationship diagrams,
-class diagrams, state diagrams and pie charts.
+class diagrams, state diagrams, pie charts and Gantt charts.
 The other kinds follow; what works is ticked in the
 [roadmap](docs/ROADMAP.md).
 

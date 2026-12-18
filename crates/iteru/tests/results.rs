@@ -14,6 +14,7 @@ const ER: &str = include_str!("fixtures/er.mmd");
 const CLASS: &str = include_str!("fixtures/class.mmd");
 const STATE: &str = include_str!("fixtures/state.mmd");
 const PIE: &str = include_str!("fixtures/pie.mmd");
+const GANTT: &str = include_str!("fixtures/gantt.mmd");
 
 const ALL: &[(&str, &str)] = &[
     ("flowchart", FLOWCHART),
@@ -23,6 +24,7 @@ const ALL: &[(&str, &str)] = &[
     ("class", CLASS),
     ("state", STATE),
     ("pie", PIE),
+    ("gantt", GANTT),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -722,4 +724,196 @@ fn pie_charts_at_the_edges() {
     let svg = scene.to_svg();
     assert!(svg.contains("#ff0000") && svg.contains("#00ff00"), "{svg}");
     assert!(scene.width < 700.0 && scene.height < 700.0);
+}
+
+/// The bar or diamond of each task, by the name of the task.
+fn bars(scene: &Scene) -> Vec<(String, iteru::geom::Rect)> {
+    let mut nodes = Vec::new();
+    groups(&scene.items, Role::Node, &mut nodes);
+    nodes
+        .iter()
+        .map(|g| {
+            let Some(Item::Shape(shape)) = g.items.first() else {
+                panic!("a task without a shape")
+            };
+            (g.id.clone().unwrap(), shape.geom.bounds().unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn gantt_chart_shows_what_was_written() {
+    let scene = scene_of(GANTT);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "Opening the new shop",
+        "Design",
+        "Build",
+        "Launch",
+        "Research",
+        "Wireframes",
+        "Signed off",
+        "Backend",
+        "Frontend",
+        "and texts",
+        "Integration",
+        "Testing",
+        "Go live",
+        "Freeze",
+        // Mondays, written as the chart asks.
+        "04.03.",
+        "11.03.",
+        "08.04.",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    assert!(!xml.text.contains("builders"));
+    assert!(!xml.text.contains("03.03."));
+    assert!(!svg.contains("alert"));
+    // A link is kept in the scene, for whoever embeds the picture.
+    assert!(scene.to_json().contains("https://example.com/backend"));
+    assert_eq!(scene.title.as_deref(), Some("Plan for the shop"));
+
+    let bars = bars(&scene);
+    let names: Vec<&str> = bars.iter().map(|(n, _)| n.as_str()).collect();
+    // Tasks in the order written; the line down the chart comes last.
+    assert_eq!(
+        names,
+        ["des1", "des2", "m1", "b1", "b2", "b3", "t1", "live", "v1"]
+    );
+    let bar = |name: &str| bars.iter().find(|(n, _)| n == name).unwrap().1;
+    let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    // The chart runs from the 1st of March to the 10th of April, 40 days.
+    let day = 860.0 / 40.0;
+    let left = bar("des1").x;
+    // Five working days from a Friday end a week later.
+    assert!(near(bar("des1").w, 7.0 * day), "{:?}", bar("des1"));
+    // Each task begins where the one it follows ends.
+    assert!(near(bar("des2").x, left + 7.0 * day));
+    assert!(near(bar("des2").w, 6.0 * day));
+    assert!(near(bar("b1").x, bar("des2").x + bar("des2").w));
+    // Ten working days, two weekends and the day the builders are away.
+    assert!(near(bar("b1").w, 15.0 * day), "{:?}", bar("b1"));
+    // "until" ends a task where the named one begins.
+    assert!(near(bar("b2").x + bar("b2").w, bar("b3").x));
+    assert!(near(bar("t1").x, bar("b3").x + bar("b3").w));
+    assert!(near(bar("t1").x + bar("t1").w, left + 860.0));
+    // A milestone is a diamond as high as a bar, on its moment.
+    let m = bar("m1");
+    assert!(near(m.w, m.h) && near(m.x + m.w / 2.0, bar("b1").x));
+    // Every task has a row of its own, top to bottom.
+    for pair in bars[..8].windows(2) {
+        assert!(pair[1].1.y >= pair[0].1.y + pair[0].1.h, "{pair:?}");
+    }
+    // The line down the chart stands on its day, over all rows.
+    let v = bar("v1");
+    assert!(near(v.x + v.w / 2.0, left + 24.0 * day), "{v:?}");
+    assert!(v.h > bar("live").y - bar("des1").y);
+    // Three sections, each around its tasks.
+    let mut sections = Vec::new();
+    groups(&scene.items, Role::Cluster, &mut sections);
+    assert_eq!(sections.len(), 3);
+    let build = iteru::scene::bounds_of(&sections[1].items).unwrap();
+    for name in ["b1", "b2", "b3"] {
+        let b = bar(name);
+        assert!(build.y <= b.y && b.y + b.h <= build.y + build.h);
+    }
+    assert!(bar("t1").y >= build.y + build.h);
+
+    // The same picture comes from the JSON form, which holds plain dates.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(GANTT, &limits).unwrap();
+    let json = doc.to_json();
+    assert!(json.contains("\"start\": \"2024-03-01\"") && json.contains("\"2024-03-20\""));
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+
+    let png = read_png(&scene.to_png(1.0, &limits).unwrap());
+    assert!(png.width > 860 && png.height > 200);
+}
+
+#[test]
+fn gantt_charts_at_the_edges() {
+    let limits = Limits::default();
+    let draw = |body: &str| {
+        let src = format!(r#"{{"iteru":1,"kind":"gantt",{body}}}"#);
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        let xml = read_xml(&svg).unwrap();
+        check_svg_is_harmless(&xml).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
+        assert!(scene.width < 2000.0, "{}: {src}", scene.width);
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+        (scene, xml)
+    };
+    // Nothing at all, and sections without tasks.
+    draw(r#""sections":[]"#);
+    draw(r#""title":"Empty","sections":[{"label":"A","tasks":[]},{"label":"B","tasks":[]}]"#);
+    // One moment and nothing else.
+    let (scene, xml) = draw(
+        r#""sections":[{"tasks":[{"label":"Now","start":"2024-05-05T12:00","duration":"0d","milestone":true}]}]"#,
+    );
+    assert_eq!(bars(&scene).len(), 1);
+    assert!(xml.text.contains("Now") && xml.text.contains("12:00"));
+    // All of time, and a thousandth of a second.
+    let (_, xml) = draw(
+        r#""sections":[{"tasks":[{"label":"Ages","start":"0001-01-01","end":"9999-12-31"},{"label":"Blink","start":"5000-01-01","duration":"1ms"}]}]"#,
+    );
+    assert!(xml.text.contains("Ages") && xml.text.contains("5000-01-01"));
+    let (_, xml) = draw(
+        r#""axis_format":"%S.%L","sections":[{"tasks":[{"label":"Blink","start":"2024-01-01T00:00:00.250","duration":"500ms"}]}]"#,
+    );
+    assert!(xml.text.contains("00.500"), "{}", xml.text);
+    // A distance between marks that would give too many is replaced by one
+    // that fits.
+    let (scene, _) = draw(
+        r#""tick_interval":"1millisecond","sections":[{"tasks":[{"label":"Year","start":"2024-01-01","duration":"1y"}]}]"#,
+    );
+    assert!(scene.count() < 200, "{}", scene.count());
+    // Today is marked only when the chart says when that is.
+    let today = |svg: &str| svg.matches("#ff0000").count();
+    let body = r#""sections":[{"tasks":[{"label":"A","start":"2024-01-01","duration":"10d"}]}]"#;
+    let (plain, _) = draw(body);
+    let (marked, _) = draw(&format!(r#""today":"2024-01-04",{body}"#));
+    let (outside, _) = draw(&format!(r#""today":"2025-01-04",{body}"#));
+    assert_eq!(today(&plain.to_svg()), 0);
+    assert_eq!(today(&marked.to_svg()), 1);
+    assert_eq!(today(&outside.to_svg()), 0);
+    // In a compact chart tasks that do not meet share a row; a text beside
+    // a bar counts as part of it.
+    let body = r#""sections":[{"label":"S","tasks":[
+        {"label":"One","start":"2024-01-01","duration":"10d"},
+        {"label":"A text far too long for its bar","start":"2024-01-11","duration":"1d"},
+        {"label":"Three","start":"2024-01-13","duration":"10d"},
+        {"label":"Four","start":"2024-02-20","duration":"10d"}]}]"#;
+    let (wide, _) = draw(body);
+    let (compact, _) = draw(&format!(r#""compact":true,{body}"#));
+    let rows = |scene: &Scene| {
+        let mut ys: Vec<i64> = bars(scene).iter().map(|(_, b)| b.y as i64).collect();
+        ys.dedup();
+        ys
+    };
+    assert_eq!(rows(&wide).len(), 4);
+    let ys = rows(&compact);
+    assert_eq!(ys.len(), 3, "{ys:?}");
+    assert_eq!(ys[0], ys[2]);
+    assert!(compact.height < wide.height);
+    // What a label holds is text.
+    let (_, xml) = draw(
+        r#""sections":[{"label":"<script>alert(1)</script>S","tasks":[{"label":"<img src=x onerror=alert(2)>Safe & <b>sound</b>","start":"2024-01-01","duration":"1d","link":"javascript:alert(3)"}]}]"#,
+    );
+    assert!(xml.text.contains("Safe & ") && !xml.text.contains("alert"));
+    // Settings and theme variables are taken and kept in bounds.
+    let (scene, _) = draw(
+        r##""config":{"theme":"forest","gantt":{"barHeight":9999,"barGap":-5,"leftPadding":1e9,"fontSize":"x","topAxis":true,"axisFormat":"%A %e","tickInterval":"2day"},"themeVariables":{"taskBkgColor":"#123456","gridColor":"nonsense"}},"sections":[{"label":"S","tasks":[{"label":"A","start":"2024-01-01","duration":"10d"}]}]"##,
+    );
+    let svg = scene.to_svg();
+    assert!(
+        svg.contains("#123456") && svg.contains("Wednesday"),
+        "{svg}"
+    );
+    assert!(scene.height < 400.0 && scene.width < 2000.0);
 }

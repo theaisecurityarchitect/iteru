@@ -11,8 +11,8 @@ use serde_json::{Map, Value, json};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    ClassDiagram, Diagram, Document, Er, FORMAT_VERSION, Flowchart, KINDS, Meta, Pie, Sequence,
-    StateDiagram,
+    ClassDiagram, Diagram, Document, Er, FORMAT_VERSION, Flowchart, Gantt, KINDS, Meta, Pie,
+    Sequence, StateDiagram,
 };
 use crate::validate;
 
@@ -284,6 +284,7 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         "class" => Diagram::Class(decode::<ClassDiagram>(rest)?),
         "state" => Diagram::State(decode::<StateDiagram>(rest)?),
         "pie" => Diagram::Pie(decode::<Pie>(rest)?),
+        "gantt" => Diagram::Gantt(decode::<Gantt>(rest)?),
         other => {
             let shown: String = other.chars().take(40).collect();
             return Err(Error::input(
@@ -331,6 +332,7 @@ pub fn to_json(doc: &Document) -> String {
         Diagram::Class(d) => write(doc, d),
         Diagram::State(d) => write(doc, d),
         Diagram::Pie(d) => write(doc, d),
+        Diagram::Gantt(d) => write(doc, d),
     }
 }
 
@@ -384,6 +386,7 @@ pub fn schema() -> String {
         kind_schema::<ClassDiagram>("class", &mut defs),
         kind_schema::<StateDiagram>("state", &mut defs),
         kind_schema::<Pie>("pie", &mut defs),
+        kind_schema::<Gantt>("gantt", &mut defs),
     ];
     let root = json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",

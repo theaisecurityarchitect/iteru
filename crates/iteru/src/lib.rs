@@ -20,6 +20,7 @@
 pub mod date;
 pub mod error;
 pub mod font;
+pub mod gantt;
 pub mod geom;
 pub mod json;
 pub mod layout;

@@ -16,6 +16,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/class.mmd"),
     include_str!("fixtures/state.mmd"),
     include_str!("fixtures/pie.mmd"),
+    include_str!("fixtures/gantt.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -649,6 +650,20 @@ fn mutated_diagrams_do_no_harm() {
         "erDiagram\n",
         "stateDiagram-v2\n",
         "pie ",
+        "gantt\n",
+        "dateFormat ",
+        "axisFormat %",
+        "tickInterval 1",
+        "excludes ",
+        "weekends",
+        "after ",
+        "until ",
+        ":milestone, ",
+        ":vert, ",
+        ", 9999-12-31",
+        ", 0001-01-01, 99999w",
+        "YYYY",
+        "section ",
         "showData",
         "\"x\" : -1\n",
         " : ",
@@ -1243,4 +1258,217 @@ fn pie_charts_are_checked_and_bounded() {
     }
     let scene = draw(&src, &d).unwrap();
     read_png(&scene.to_png(0.25, &d).unwrap());
+}
+
+#[test]
+fn gantt_charts_are_checked_and_bounded() {
+    let few = Limits {
+        max_nodes: 3,
+        max_label_chars: 30,
+        ..Limits::default()
+    };
+    let read = |src: &str| iteru::read(src, &few).map(|_| ());
+    is_limit_of(
+        read("gantt\n A : 2024-01-01, 1d\n B : 1d\n C : 1d\n D : 1d"),
+        "tasks",
+    );
+    is_limit_of(
+        read("gantt\n section a\n section b\n section c\n section d"),
+        "sections",
+    );
+    let long = "x".repeat(31);
+    is_limit_of(
+        read(&format!("gantt\n {long} : 2024-01-01, 1d")),
+        "length of",
+    );
+    is_limit_of(read(&format!("gantt\n section {long}")), "length of");
+    let json = |body: &str| {
+        iteru::read(&format!(r#"{{"iteru":1,"kind":"gantt",{body}}}"#), &few).map(|_| ())
+    };
+    let task = r#"{"label":"a","start":"2024-01-01","duration":"1d"}"#;
+    is_limit_of(
+        json(&format!(
+            r#""sections":[{{"tasks":[{task},{task}]}},{{"tasks":[{task},{task}]}}]"#
+        )),
+        "tasks",
+    );
+    is_limit_of(
+        json(&format!(
+            r#""sections":[{{"tasks":[{{"label":"{long}","start":"2024-01-01","duration":"1d"}}]}}]"#
+        )),
+        "length of",
+    );
+
+    let d = Limits::default();
+    let problem = |body: &str| {
+        let src = format!(r#"{{"iteru":1,"kind":"gantt",{body}}}"#);
+        match iteru::read(&src, &d) {
+            Err(Error::Input(p)) => p[0].clone(),
+            Err(e) => panic!("{e}"),
+            Ok(_) => panic!("read: {src}"),
+        }
+    };
+    let tasks = |list: &str| format!(r#""sections":[{{"tasks":[{list}]}}]"#);
+    let first = r#"{"label":"a","id":"a","start":"2024-01-01","duration":"1d"}"#;
+    for (list, path) in [
+        (
+            r#"{"label":"a","duration":"1d"}"#.to_string(),
+            "/sections/0/tasks/0",
+        ),
+        (
+            r#"{"label":"a","start":"2024-01-01"}"#.to_string(),
+            "/sections/0/tasks/0",
+        ),
+        (
+            r#"{"label":"a","start":"01.03.2024","duration":"1d"}"#.to_string(),
+            "/sections/0/tasks/0/start",
+        ),
+        (
+            r#"{"label":"a","start":"2024-02-30","duration":"1d"}"#.to_string(),
+            "/sections/0/tasks/0/start",
+        ),
+        (
+            r#"{"label":"a","start":"10000-01-01","duration":"1d"}"#.to_string(),
+            "/sections/0/tasks/0/start",
+        ),
+        (
+            r#"{"label":"a","start":"2024-01-01","duration":"1 fortnight"}"#.to_string(),
+            "/sections/0/tasks/0/duration",
+        ),
+        (
+            r#"{"label":"a","start":"2024-01-01","duration":"-1d"}"#.to_string(),
+            "/sections/0/tasks/0/duration",
+        ),
+        (
+            r#"{"label":"a","start":"2024-01-01","duration":"1e400d"}"#.to_string(),
+            "/sections/0/tasks/0/duration",
+        ),
+        (
+            r#"{"label":"a","start":"9999-12-30","duration":"1w"}"#.to_string(),
+            "/sections/0/tasks/0",
+        ),
+        (
+            r#"{"label":"a","start":"2024-01-01","duration":"1d","end":"2024-01-05"}"#.to_string(),
+            "/sections/0/tasks/0",
+        ),
+        (
+            r#"{"label":"a","id":"a","start":"2024-01-01","after":["a"],"duration":"1d"}"#
+                .to_string(),
+            "/sections/0/tasks/0/after",
+        ),
+        (
+            format!(r#"{first},{{"label":"b","after":["zz"],"duration":"1d"}}"#),
+            "/sections/0/tasks/1/after/0",
+        ),
+        (
+            format!(r#"{first},{{"label":"b","until":"zz"}}"#),
+            "/sections/0/tasks/1/until",
+        ),
+        (
+            format!(r#"{first},{{"label":"b","id":"a","duration":"1d"}}"#),
+            "/sections/0/tasks/1/id",
+        ),
+        (
+            format!(
+                r#"{first},{{"label":"b","id":"b","after":["c"],"duration":"1d"}},{{"label":"c","id":"c","after":["b"],"duration":"1d"}}"#
+            ),
+            "/sections/0/tasks/1",
+        ),
+        (
+            format!(r#"{first},{{"label":"b","id":"b","after":["b"],"duration":"1d"}}"#),
+            "/sections/0/tasks/1",
+        ),
+    ] {
+        let p = problem(&tasks(&list));
+        assert_eq!(p.path, path, "{}: {list}", p.message);
+    }
+    for (body, path) in [
+        (r#""excludes":["someday"],"sections":[]"#, "/excludes/0"),
+        (r#""includes":["weekends"],"sections":[]"#, "/includes/0"),
+        (r#""tick_interval":"0day","sections":[]"#, "/tick_interval"),
+        (r#""today":"tomorrow","sections":[]"#, "/today"),
+        (
+            r#""excludes":["monday","tuesday","wednesday","thursday","friday","weekends"],"sections":[]"#,
+            "/excludes",
+        ),
+    ] {
+        let p = problem(body);
+        assert_eq!(p.path, path, "{}: {body}", p.message);
+    }
+    let p = problem(r#""week_start":"Monday","sections":[]"#);
+    assert_eq!(p.path, "/week_start");
+    let p = problem(r#""dateFormat":"YYYY","sections":[]"#);
+    assert!(p.message.contains("unknown field"), "{}", p.message);
+    let p = problem(
+        r#""sections":[{"tasks":[{"label":"a","start":"2024-01-01","duration":"1d","colour":"red"}]}]"#,
+    );
+    assert!(p.message.contains("unknown field"), "{}", p.message);
+
+    // From text the problem is shown where it was written.
+    let at = |src: &str| match iteru::read(src, &d) {
+        Err(Error::Input(p)) => (p[0].line, p[0].column),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        at("gantt\n A : a, 2024-01-01, 1d\n\n  B : after nobody, 1d"),
+        (4, 3)
+    );
+    assert_eq!(
+        at("gantt\n tickInterval soon\n A : a, 2024-01-01, 1d"),
+        (2, 2)
+    );
+    assert_eq!(
+        at("gantt\n A : a, 2024-01-01, 1d\n excludes sometimes"),
+        (3, 2)
+    );
+    assert_eq!(
+        at("gantt\n dateFormat DD.MM.YYYY\n A : a, 2024-13-01, 1d"),
+        (3, 2)
+    );
+    assert_eq!(at("gantt\n A : a, 2024-01-01, 1d\n weekday funday"), (3, 2));
+
+    // A long chain, each task after the one before, and every day but one
+    // left out: worked out in time or refused, and never anything else.
+    let mut src = String::from(
+        "gantt\n excludes monday, tuesday, wednesday, thursday, friday, saturday\n t0 : t0, 2024-01-01, 3d\n",
+    );
+    for i in 1..2000 {
+        src.push_str(&format!(" t{i} : t{i}, after t{}, 1d\n", i - 1));
+    }
+    let started = std::time::Instant::now();
+    match draw(&src, &d) {
+        Ok(scene) => assert!(scene.height <= d.max_dimension),
+        Err(Error::Limit(_) | Error::Input(_)) => {}
+        Err(e) => panic!("{e}"),
+    }
+    assert!(started.elapsed() < d.max_time);
+    // The same chain written backwards, so that each round settles one task.
+    let mut src = String::from("gantt\n");
+    for i in (1..2000).rev() {
+        src.push_str(&format!(" t{i} : t{i}, after t{}, 1h\n", i - 1));
+    }
+    src.push_str(" t0 : t0, 2024-01-01, 1h\n");
+    let started = std::time::Instant::now();
+    match draw(&src, &d) {
+        Ok(scene) => {
+            assert!(scene.height <= d.max_dimension);
+            read_png(&scene.to_png(0.25, &d).unwrap());
+        }
+        Err(Error::Limit(_) | Error::Input(_)) => {}
+        Err(e) => panic!("{e}"),
+    }
+    assert!(started.elapsed() < d.max_time);
+    // Many tasks that each wait for many others.
+    let mut src = String::from("gantt\n a0 : a0, 2024-01-01, 1d\n");
+    for i in 1..2000 {
+        let after: Vec<String> = (1..=32).map(|k| format!("a{}", (i * k * 7) % i)).collect();
+        src.push_str(&format!(" a{i} : a{i}, after {}, 1d\n", after.join(" ")));
+    }
+    let started = std::time::Instant::now();
+    match draw(&src, &d) {
+        Ok(scene) => assert!(scene.height <= d.max_dimension),
+        Err(Error::Limit(_) | Error::Input(_)) => {}
+        Err(e) => panic!("{e}"),
+    }
+    assert!(started.elapsed() < d.max_time);
 }

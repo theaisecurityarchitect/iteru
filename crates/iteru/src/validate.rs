@@ -928,6 +928,30 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::Class(d) => c.class(d)?,
         Diagram::State(d) => c.state(d)?,
         Diagram::Pie(p) => c.pie(p)?,
+        Diagram::Gantt(g) => {
+            let deadline = crate::limits::Deadline::start(limits.max_time);
+            match crate::gantt::schedule(g, limits, &deadline) {
+                Ok(_) => {}
+                Err(Error::Input(problems)) => {
+                    for p in problems {
+                        if c.problems.len() < MAX_PROBLEMS {
+                            c.problems.push(p);
+                        }
+                    }
+                }
+                Err(other) => return Err(other),
+            }
+            for (i, s) in g.sections.iter().enumerate() {
+                c.label(&format!("/sections/{i}/label"), &s.label)?;
+                for (j, t) in s.tasks.iter().enumerate() {
+                    c.label(&format!("/sections/{i}/tasks/{j}/label"), &t.label)?;
+                    c.opt_label(&format!("/sections/{i}/tasks/{j}/link"), t.link.as_ref())?;
+                    if let Some(id) = &t.id {
+                        c.id(&format!("/sections/{i}/tasks/{j}/id"), id);
+                    }
+                }
+            }
+        }
     }
     Limits::check(
         "the amount of text in characters",

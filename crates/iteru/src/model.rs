@@ -1211,6 +1211,149 @@ pub struct Pie {
     pub slices: Vec<Slice>,
 }
 
+// ---------------------------------------------------------------------------
+// Gantt chart
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// A day of the week.
+    pub enum Weekday {
+        /// Sunday.
+        Sunday = "sunday",
+        /// Monday.
+        Monday = "monday",
+        /// Tuesday.
+        Tuesday = "tuesday",
+        /// Wednesday.
+        Wednesday = "wednesday",
+        /// Thursday.
+        Thursday = "thursday",
+        /// Friday.
+        Friday = "friday",
+        /// Saturday.
+        Saturday = "saturday",
+    }
+}
+
+impl Weekday {
+    /// The number of the day, with 0 for Sunday.
+    pub fn number(self) -> usize {
+        match self {
+            Self::Sunday => 0,
+            Self::Monday => 1,
+            Self::Tuesday => 2,
+            Self::Wednesday => 3,
+            Self::Thursday => 4,
+            Self::Friday => 5,
+            Self::Saturday => 6,
+        }
+    }
+}
+
+/// One task of a Gantt chart. It starts at `start`, or after the tasks named
+/// in `after`, or where the task before it ends. It ends at `end`, or after
+/// `duration`, or where the task named in `until` starts.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GanttTask {
+    /// The text on the bar.
+    pub label: String,
+    /// The name other tasks use for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// When the task starts: `2024-03-01` or `2024-03-01T14:30`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    /// Names of tasks this one starts after: when the last of them ends.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<String>,
+    /// When the task ends, written like `start`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<String>,
+    /// How long the task takes: a number and `ms`, `s`, `m`, `h`, `d`, `w`,
+    /// `M` (months) or `y`, such as `3d`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<String>,
+    /// The name of a task this one ends at the start of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    /// The task is finished.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub done: bool,
+    /// The task is being worked on.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub active: bool,
+    /// The task is critical.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub crit: bool,
+    /// The task is a point in time, drawn as a diamond.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub milestone: bool,
+    /// The task is a line down the whole chart at its start, and takes no
+    /// row.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub vert: bool,
+    /// A link. It is kept as data; nothing follows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+}
+
+/// A group of tasks under one heading.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GanttSection {
+    /// The heading. Empty for tasks that stand before the first heading.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// The tasks.
+    #[serde(default)]
+    pub tasks: Vec<GanttTask>,
+}
+
+/// A Gantt chart.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Gantt {
+    /// How the dates on the axis are written, in `%` letters such as
+    /// `%Y-%m-%d`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis_format: Option<String>,
+    /// How far the marks on the axis are apart: a number and `millisecond`,
+    /// `second`, `minute`, `hour`, `day`, `week`, `month` or `year`, such as
+    /// `1week`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tick_interval: Option<String>,
+    /// The day that marks of whole weeks fall on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub week_start: Option<Weekday>,
+    /// The first of the two days of the weekend: `friday` or `saturday`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekend: Option<Weekday>,
+    /// Days that do not count towards a duration: `weekends`, days of the
+    /// week and dates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excludes: Vec<String>,
+    /// Dates that count although `excludes` covers them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub includes: Vec<String>,
+    /// Whether an end written as a date means the end of that day.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub inclusive_end_dates: bool,
+    /// Whether the dates are written above the chart as well as below.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub top_axis: bool,
+    /// Whether tasks of a section that do not overlap share a row.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub compact: bool,
+    /// The day or moment to mark as today. Without it nothing is marked:
+    /// Iteru does not ask the computer for the date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub today: Option<String>,
+    /// The sections with their tasks.
+    #[serde(default)]
+    pub sections: Vec<GanttSection>,
+}
+
 /// The content of a diagram, by kind.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Diagram {
@@ -1226,10 +1369,20 @@ pub enum Diagram {
     State(StateDiagram),
     /// A pie chart.
     Pie(Pie),
+    /// A Gantt chart.
+    Gantt(Gantt),
 }
 
 /// The kinds of diagram as named in JSON.
-pub const KINDS: &[&str] = &["flowchart", "sequence", "er", "class", "state", "pie"];
+pub const KINDS: &[&str] = &[
+    "flowchart",
+    "sequence",
+    "er",
+    "class",
+    "state",
+    "pie",
+    "gantt",
+];
 
 impl Diagram {
     /// The kind as named in JSON.
@@ -1241,6 +1394,7 @@ impl Diagram {
             Self::Class(_) => "class",
             Self::State(_) => "state",
             Self::Pie(_) => "pie",
+            Self::Gantt(_) => "gantt",
         }
     }
 }

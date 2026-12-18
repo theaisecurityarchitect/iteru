@@ -7,7 +7,7 @@ prints the JSON Schema, and `iteru check` says what is wrong with a file.
 The rules are the same everywhere:
 
 - A diagram is one object. `"iteru": 1` is the version of the format and
-  `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state` or `pie`.
+  `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie` or `gantt`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -33,7 +33,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class` and `pie`. Numbers are kept within sensible bounds. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie` and `gantt`. Numbers are kept within sensible bounds. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -263,6 +263,79 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   `pieTitleTextColor`, `pieSectionTextSize`, `pieSectionTextColor`,
   `pieLegendTextSize` and `pieLegendTextColor` do what their names say.
 - From Mermaid text, the `title` after `pie` is the `title` of the diagram.
+
+## Gantt chart
+
+```json
+{
+  "iteru": 1,
+  "kind": "gantt",
+  "title": "Opening the new shop",
+  "excludes": ["weekends", "2024-03-20"],
+  "tick_interval": "1week",
+  "week_start": "monday",
+  "sections": [
+    {"label": "Design", "tasks": [
+      {"label": "Research", "id": "des1", "start": "2024-03-01", "duration": "5d", "done": true},
+      {"label": "Wireframes", "id": "des2", "after": ["des1"], "duration": "4d", "active": true},
+      {"label": "Signed off", "after": ["des2"], "duration": "0d", "milestone": true}
+    ]},
+    {"label": "Build", "tasks": [
+      {"label": "Backend", "id": "b1", "after": ["des2"], "duration": "10d", "crit": true},
+      {"label": "Frontend", "after": ["des2"], "until": "b3"},
+      {"label": "Integration", "id": "b3", "after": ["b1"], "end": "2024-04-03"}
+    ]}
+  ]
+}
+```
+
+- A date is written `2024-03-01`, with a time `2024-03-01T14:30`, and down to
+  `2024-03-01T14:30:15.250`. Dates have no time zone and run from the year 1
+  to the year 9999.
+- A task begins at its `start`, or when the last of the tasks named in
+  `after` ends (up to 32 names), or, with neither, when the task written
+  before it ends. The first task of a chart needs a `start` or an `after`.
+- A task ends at its `end`, or after its `duration`, or where the task named
+  in `until` begins. Exactly one of the three is given. A `duration` is a
+  number and a unit: `ms`, `s`, `m`, `h`, `d`, `w`, `M` (months) or `y`, as in
+  `36h` or `1.5d`.
+- `excludes` names days that do not count: `weekends`, a day of the week such
+  as `friday`, or a date. A task with a `duration` grows by a day for each
+  such day it runs over, and the days are shaded. `includes` names dates that
+  count all the same. `weekend` says on which day the weekend starts,
+  `friday` or `saturday` (the default).
+- `inclusive_end_dates` makes an `end` that is a plain date mean the end of
+  that day.
+- `done`, `active` and `crit` colour the bar. `milestone` draws a diamond on
+  the middle of the task's time. `vert` draws a line down the whole chart at
+  the task's start, with its text under the axis, and takes no row.
+- A `link` (`http`, `https` or `mailto`) is kept with the task in the scene.
+- `axis_format` says how the marks on the axis are written, with the letters
+  of `strftime`: `%Y-%m-%d` (the default for a chart of days), `%d.%m.`,
+  `%H:%M`, `%b %e`, `%a` and so on. `tick_interval` says how far apart they
+  stand: a number and `millisecond`, `second`, `minute`, `hour`, `day`,
+  `week`, `month` or `year`. Weeks begin on `week_start` (`sunday` by
+  default). Without `tick_interval`, or when it would give more than 500
+  marks, Iteru picks a distance that has room. `top_axis` writes the marks
+  above the chart too.
+- `compact` lets tasks of one section that do not meet share a row.
+- `today` is a date at which a line is drawn. Without it no line is drawn:
+  Iteru does not ask the clock, so the same file always gives the same
+  picture. For the same reason `todayMarker` in Mermaid text is ignored.
+- The settings in the group `gantt` are `barHeight`, `barGap`, `leftPadding`,
+  `fontSize`, `sectionFontSize`, `axisFormat`, `tickInterval`, `topAxis` and
+  `displayMode` (`compact`). The theme variables are `sectionBkgColor`,
+  `altSectionBkgColor`, `sectionBkgColor2`, `excludeBkgColor`,
+  `taskBkgColor`, `taskBorderColor`, `taskTextColor`, `taskTextDarkColor`,
+  `taskTextOutsideColor`, `activeTaskBkgColor`, `activeTaskBorderColor`,
+  `doneTaskBkgColor`, `doneTaskBorderColor`, `critBkgColor`,
+  `critBorderColor`, `gridColor`, `todayLineColor` and `vertLineColor`.
+- From Mermaid text, `dateFormat` says how the dates in the text are written
+  (`YYYY-MM-DD`, `DD.MM.YYYY`, `HH:mm` and so on); in the JSON they are always
+  in the one form above. `click name href "address"` gives a task its link;
+  a `click` that asks for a script to be called is ignored. The chart is
+  always as wide as it needs to be for a time axis of 860 units; the
+  tasks are not ordered or coloured by the date of today.
 
 ## The scene
 

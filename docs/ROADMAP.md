@@ -47,7 +47,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] State diagram: states with texts, start and end, choices, forks and joins, states inside states, regions that run side by side, transitions with labels and to the state itself, notes, direction, styles and classes
 - [ ] State diagram: a direction of its own inside a state; notes to the left and right in diagrams that run sideways; a state with notes or loops on one side that does not keep the same room on the other
 - [ ] Class diagram: texts at the ends of many relations that meet on one side of a class keep clear of one another
-- [ ] Gantt chart
+- [x] Gantt chart: sections, tasks with a start, an end, a length, "after" and "until", done, active, critical, milestones and lines down the chart; days that do not count; date and axis formats, distance between marks, the start of the week, an axis on top, the compact form, links, and the Gantt theme variables
+- [ ] Gantt chart: a line for today from text (it needs the clock; today it is drawn only from a date in the JSON), `click` with a callback (never: nothing is executed)
 - [x] Pie chart: slices with shares, legend, values in the legend, title, text position and the pie theme variables
 - [ ] XY chart
 - [ ] Quadrant chart

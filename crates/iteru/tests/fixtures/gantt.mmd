@@ -1,0 +1,24 @@
+gantt
+    title Opening the new shop
+    accTitle: Plan for the shop
+    accDescr: Three parts, done one after another
+    dateFormat DD.MM.YYYY
+    axisFormat %d.%m.
+    tickInterval 1week
+    weekday monday
+    excludes weekends, 20.03.2024
+    %% the builders are away on the 20th
+    section Design
+    Research           :done, des1, 01.03.2024, 5d
+    Wireframes         :active, des2, after des1, 4d
+    Signed off         :milestone, m1, after des2, 0d
+    section Build
+    Backend            :crit, b1, after des2, 10d
+    Frontend<br>and texts :b2, after des2, until b3
+    Integration        :crit, active, b3, after b1, 3d
+    section Launch
+    Testing            :t1, after b3 b2, 5d
+    Go live            :milestone, crit, live, after t1, 0d
+    Freeze             :vert, v1, 25.03.2024, 0d
+    click b1 href "https://example.com/backend"
+    click t1 call alert("x")

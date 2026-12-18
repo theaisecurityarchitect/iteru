@@ -12,6 +12,7 @@ mod class;
 pub mod draw;
 mod er;
 mod flowchart;
+mod gantt;
 mod pie;
 mod sequence;
 mod state;
@@ -27,6 +28,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Class(c) => class::draw(c, &cfg, limits, &deadline)?,
         Diagram::State(s) => state::draw(s, &cfg, limits, &deadline)?,
         Diagram::Pie(p) => pie::draw(p, &cfg, &deadline)?,
+        Diagram::Gantt(g) => gantt::draw(g, &cfg, limits, &deadline)?,
     };
     // The title stands above the diagram, centred.
     if let Some(title) = doc.meta.title.as_deref().filter(|t| !t.trim().is_empty()) {

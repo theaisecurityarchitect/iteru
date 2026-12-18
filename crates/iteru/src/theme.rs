@@ -54,6 +54,72 @@ impl Default for PieTheme {
     }
 }
 
+/// What only Gantt charts use.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GanttTheme {
+    /// Behind the first, fifth, ... section.
+    pub section: Color,
+    /// Behind every second section.
+    pub section_alt: Color,
+    /// Behind the third, seventh, ... section.
+    pub section2: Color,
+    /// Days that do not count.
+    pub exclude: Color,
+    /// A task.
+    pub task: Color,
+    /// The border of a task.
+    pub task_border: Color,
+    /// Text on a task.
+    pub task_text: Color,
+    /// Text on a light task: one that is done or being worked on.
+    pub task_text_dark: Color,
+    /// Text beside a task.
+    pub task_text_outside: Color,
+    /// A task that is being worked on.
+    pub active: Color,
+    /// The border of a task that is being worked on.
+    pub active_border: Color,
+    /// A task that is done.
+    pub done: Color,
+    /// The border of a task that is done.
+    pub done_border: Color,
+    /// A critical task.
+    pub crit: Color,
+    /// The border of a critical task.
+    pub crit_border: Color,
+    /// The lines of the grid.
+    pub grid: Color,
+    /// The line that marks today.
+    pub today: Color,
+    /// A line down the chart.
+    pub vert: Color,
+}
+
+impl Default for GanttTheme {
+    fn default() -> Self {
+        Self {
+            section: Color::rgba(102, 102, 255, 125),
+            section_alt: Color::WHITE,
+            section2: c(0xfff400),
+            exclude: c(0xeeeeee),
+            task: c(0x8a90dd),
+            task_border: c(0x534fbc),
+            task_text: Color::WHITE,
+            task_text_dark: Color::BLACK,
+            task_text_outside: Color::BLACK,
+            active: c(0xbfc7ff),
+            active_border: c(0x534fbc),
+            done: c(0xd3d3d3),
+            done_border: c(0x808080),
+            crit: c(0xff0000),
+            crit_border: c(0xff8888),
+            grid: c(0xd3d3d3),
+            today: c(0xff0000),
+            vert: c(0x000080),
+        }
+    }
+}
+
 /// The colours and the font size of a diagram.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
@@ -125,6 +191,8 @@ pub struct Theme {
     pub palette: Vec<Color>,
     /// What only pie charts use.
     pub pie: PieTheme,
+    /// What only Gantt charts use.
+    pub gantt: GanttTheme,
 }
 
 const fn c(v: u32) -> Color {
@@ -177,11 +245,25 @@ impl Theme {
                 false,
             ),
             pie: PieTheme::default(),
+            gantt: GanttTheme::default(),
         }
     }
 
     fn neutral() -> Self {
         let mut t = Self::default_theme();
+        t.gantt = GanttTheme {
+            section: c(0x999999),
+            section2: c(0x666666),
+            task: c(0x707070),
+            task_border: c(0x333333),
+            active: c(0xeeeeee),
+            active_border: c(0x333333),
+            crit: c(0x333333),
+            crit_border: c(0x000000),
+            today: c(0x333333),
+            vert: c(0x333333),
+            ..GanttTheme::default()
+        };
         t.main_bkg = c(0xeeeeee);
         t.node_border = c(0x999999);
         t.line = c(0x666666);
@@ -224,6 +306,26 @@ impl Theme {
     fn dark() -> Self {
         let mut t = Self::default_theme();
         t.dark = true;
+        t.gantt = GanttTheme {
+            section: Color::rgba(255, 255, 255, 77),
+            section_alt: c(0x333333),
+            section2: c(0xeae8d9),
+            exclude: c(0x555555),
+            task: c(0x5c6bc0),
+            task_border: c(0xb0b8e8),
+            task_text: Color::WHITE,
+            task_text_dark: Color::BLACK,
+            task_text_outside: c(0xcccccc),
+            active: c(0x81b1db),
+            active_border: c(0xffffff),
+            done: c(0xd3d3d3),
+            done_border: c(0x808080),
+            crit: c(0xe83737),
+            crit_border: c(0xff8888),
+            grid: c(0x777777),
+            today: c(0xdb5757),
+            vert: c(0xcccccc),
+        };
         t.background = c(0x333333);
         t.text = c(0xcccccc);
         t.main_bkg = c(0x1f2020);
@@ -265,6 +367,16 @@ impl Theme {
 
     fn forest() -> Self {
         let mut t = Self::default_theme();
+        t.gantt = GanttTheme {
+            section: c(0x6eaa49),
+            section2: c(0x6eaa49),
+            task: c(0x487e3a),
+            task_border: c(0x13540c),
+            active: c(0xcde498),
+            active_border: c(0x13540c),
+            vert: c(0x13540c),
+            ..GanttTheme::default()
+        };
         t.main_bkg = c(0xcde498);
         t.node_border = c(0x13540c);
         t.line = Color::BLACK;
@@ -371,6 +483,26 @@ impl Theme {
             },
             palette: palette_from(primary, secondary, tertiary, dark),
             pie: PieTheme::default(),
+            gantt: GanttTheme {
+                section: tertiary,
+                section_alt: if dark { background } else { Color::WHITE },
+                section2: secondary,
+                exclude: if dark { c(0x555555) } else { c(0xeeeeee) },
+                task: primary,
+                task_border: primary_border,
+                task_text: primary_text,
+                task_text_dark: text_of(secondary),
+                task_text_outside: text,
+                active: secondary,
+                active_border: primary_border,
+                done: if dark { c(0x777777) } else { c(0xd3d3d3) },
+                done_border: c(0x808080),
+                crit: c(0xff0000),
+                crit_border: c(0xff8888),
+                grid: if dark { c(0x777777) } else { c(0xd3d3d3) },
+                today: c(0xff0000),
+                vert: line,
+            },
         }
     }
 
@@ -460,6 +592,24 @@ impl Theme {
             return;
         };
         match name {
+            "sectionBkgColor" => self.gantt.section = col,
+            "altSectionBkgColor" => self.gantt.section_alt = col,
+            "sectionBkgColor2" => self.gantt.section2 = col,
+            "excludeBkgColor" => self.gantt.exclude = col,
+            "taskBkgColor" => self.gantt.task = col,
+            "taskBorderColor" => self.gantt.task_border = col,
+            "taskTextColor" | "taskTextLightColor" => self.gantt.task_text = col,
+            "taskTextDarkColor" => self.gantt.task_text_dark = col,
+            "taskTextOutsideColor" => self.gantt.task_text_outside = col,
+            "activeTaskBkgColor" => self.gantt.active = col,
+            "activeTaskBorderColor" => self.gantt.active_border = col,
+            "doneTaskBkgColor" => self.gantt.done = col,
+            "doneTaskBorderColor" => self.gantt.done_border = col,
+            "critBkgColor" => self.gantt.crit = col,
+            "critBorderColor" => self.gantt.crit_border = col,
+            "gridColor" => self.gantt.grid = col,
+            "todayLineColor" => self.gantt.today = col,
+            "vertLineColor" => self.gantt.vert = col,
             "pieStrokeColor" => self.pie.stroke = col,
             "pieOuterStrokeColor" => self.pie.outer_stroke = col,
             "pieSectionTextColor" => self.pie.section_text = Some(col),
@@ -658,6 +808,25 @@ pub struct Config {
     pub class_hide_empty: bool,
     /// Pie chart: how far from the centre the shares stand, from 0 to 1.
     pub pie_text_position: f64,
+    /// Gantt chart: the height of a bar.
+    pub gantt_bar_height: f64,
+    /// Gantt chart: the room between two bars.
+    pub gantt_bar_gap: f64,
+    /// Gantt chart: the least room for the headings of the sections.
+    pub gantt_left_padding: f64,
+    /// Gantt chart: the size of the text on tasks and on the axis.
+    pub gantt_font_size: f64,
+    /// Gantt chart: the size of the headings of the sections.
+    pub gantt_section_font_size: f64,
+    /// Gantt chart: how dates on the axis are written, unless the chart says.
+    pub gantt_axis_format: Option<String>,
+    /// Gantt chart: how far marks on the axis are apart, unless the chart
+    /// says.
+    pub gantt_tick_interval: Option<String>,
+    /// Gantt chart: dates above the chart too.
+    pub gantt_top_axis: bool,
+    /// Gantt chart: tasks that do not overlap share a row.
+    pub gantt_compact: bool,
 }
 
 impl Default for Config {
@@ -675,6 +844,14 @@ fn num(map: Option<&Map<String, Value>>, key: &str, default: f64, min: f64, max:
         })
         .filter(|v| v.is_finite())
         .map_or(default, |v| v.clamp(min, max))
+}
+
+/// A short text setting.
+fn text_of(map: Option<&Map<String, Value>>, key: &str) -> Option<String> {
+    map.and_then(|m| m.get(key))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 100)
+        .map(str::to_string)
 }
 
 fn flag(map: Option<&Map<String, Value>>, key: &str, default: bool) -> bool {
@@ -717,6 +894,7 @@ impl Config {
         let flow = map.get("flowchart").and_then(Value::as_object);
         let seq = map.get("sequence").and_then(Value::as_object);
         let er = map.get("er").and_then(Value::as_object);
+        let gantt = map.get("gantt").and_then(Value::as_object);
         let curve = flow
             .and_then(|m| m.get("curve"))
             .and_then(Value::as_str)
@@ -759,6 +937,19 @@ impl Config {
                 0.0,
                 1.0,
             ),
+            gantt_bar_height: num(gantt, "barHeight", 20.0, 4.0, 200.0),
+            gantt_bar_gap: num(gantt, "barGap", 4.0, 0.0, 100.0),
+            gantt_left_padding: num(gantt, "leftPadding", 75.0, 0.0, 1000.0),
+            gantt_font_size: num(gantt, "fontSize", 11.0, 4.0, 96.0),
+            gantt_section_font_size: num(gantt, "sectionFontSize", 11.0, 4.0, 96.0),
+            gantt_axis_format: text_of(gantt, "axisFormat"),
+            gantt_tick_interval: text_of(gantt, "tickInterval"),
+            gantt_top_axis: flag(gantt, "topAxis", false),
+            gantt_compact: gantt
+                .and_then(|m| m.get("displayMode"))
+                .and_then(Value::as_str)
+                == Some("compact")
+                || map.get("displayMode").and_then(Value::as_str) == Some("compact"),
         }
     }
 }
