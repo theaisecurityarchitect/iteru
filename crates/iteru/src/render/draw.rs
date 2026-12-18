@@ -514,6 +514,29 @@ pub fn text_box(
     block.draw_centered(out, r.center());
 }
 
+/// A text, as large as asked for if it fits into `w` by `h`:
+/// on one line, else broken into lines, else smaller on one line.
+pub fn fitted(text: &str, size: f64, ink: Color, w: f64, h: f64) -> crate::text::TextBlock {
+    let rich = crate::text::RichText::parse(text, false);
+    let style = crate::text::TextStyle::new(size, ink);
+    let one = crate::text::TextBlock::layout(&rich, &style, None);
+    if one.width <= w && one.height <= h {
+        return one;
+    }
+    let broken = crate::text::TextBlock::layout(&rich, &style, Some(w));
+    if broken.width <= w && broken.height <= h {
+        return broken;
+    }
+    let scale = (w / one.width.max(1.0))
+        .min(h / one.height.max(1.0))
+        .min(1.0);
+    crate::text::TextBlock::layout(
+        &rich,
+        &crate::text::TextStyle::new((size * scale).max(4.0), ink),
+        None,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

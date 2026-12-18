@@ -60,12 +60,12 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [ ] Git graph
 - [ ] Requirement diagram
 - [ ] C4 diagrams
-- [ ] Sankey diagram
+- [x] Sankey diagram: flows as bands as wide as their amounts, things in columns by the order of the flows, four ways to align them, names with amounts that keep clear of each other
 - [ ] Block diagram
 - [x] Packet diagram: fields by their bits or by their length, rows of bits with their numbers, texts fitted to their field, sizes and colours from the settings
 - [ ] Architecture diagram
 - [x] Kanban board: columns with tasks, ticket, person and priority of a task, links to tickets as data
-- [ ] Treemap
+- [x] Treemap: tiles with areas by their values, groups in groups with their sums, classes, sizes from the settings
 - [ ] ZenUML
 - [ ] Agent flow
 - [ ] Cynefin

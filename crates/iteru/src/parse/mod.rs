@@ -21,9 +21,11 @@ mod packet;
 mod pie;
 mod quadrant;
 mod radar;
+mod sankey;
 mod sequence;
 mod state;
 mod timeline;
+mod treemap;
 mod xychart;
 
 pub(crate) use state::MAX_REGIONS;
@@ -639,6 +641,13 @@ fn in_words(path: &str, doc: &Document) -> String {
                     }
                 } else if name == "axes" {
                     "axis".to_string()
+                } else if name == "links" {
+                    // A sankey diagram is made of flows, a treemap of parts.
+                    "flow".to_string()
+                } else if name == "children"
+                    || (name == "nodes" && matches!(doc.diagram, crate::model::Diagram::Treemap(_)))
+                {
+                    "part".to_string()
                 } else if let Some(stem) = name.strip_suffix("ies") {
                     format!("{stem}y")
                 } else if let Some(stem) = name.strip_suffix("sses") {
@@ -679,7 +688,11 @@ fn in_words(path: &str, doc: &Document) -> String {
         value = next;
     }
     if let Some(name) = list {
-        words.push(name);
+        words.push(if name == "links" {
+            "the flows".to_string()
+        } else {
+            name
+        });
     }
     words.join(", ")
 }
@@ -713,8 +726,8 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("C4Component", None),
     ("C4Dynamic", None),
     ("C4Deployment", None),
-    ("sankey", None),
-    ("sankey-beta", None),
+    ("sankey", Some("sankey")),
+    ("sankey-beta", Some("sankey")),
     ("block", None),
     ("block-beta", None),
     ("packet", Some("packet")),
@@ -722,8 +735,8 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("architecture", None),
     ("architecture-beta", None),
     ("kanban", Some("kanban")),
-    ("treemap", None),
-    ("treemap-beta", None),
+    ("treemap", Some("treemap")),
+    ("treemap-beta", Some("treemap")),
     ("zenuml", None),
     ("venn-beta", None),
     ("ishikawa", None),
@@ -775,11 +788,13 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("journey"))) => journey::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("packet"))) => packet::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("kanban"))) => kanban::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("treemap"))) => treemap::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("sankey"))) => sankey::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((name, _)) => {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet and kanban",
+                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap and sankey",
                     ),
             ));
         }

@@ -19,9 +19,11 @@ mod packet;
 mod pie;
 mod quadrant;
 mod radar;
+mod sankey;
 mod sequence;
 mod state;
 mod timeline;
+mod treemap;
 mod xychart;
 
 /// Draws a diagram.
@@ -43,6 +45,8 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Journey(j) => journey::draw(j, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Packet(p) => packet::draw(p, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Kanban(k) => kanban::draw(k, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Treemap(t) => treemap::draw(t, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Sankey(s) => sankey::draw(s, &cfg, &doc.meta.config, &deadline)?,
     };
     // The title stands above the diagram, centred.
     if let Some(title) = doc.meta.title.as_deref().filter(|t| !t.trim().is_empty()) {

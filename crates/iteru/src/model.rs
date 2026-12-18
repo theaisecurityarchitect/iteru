@@ -1538,6 +1538,65 @@ pub struct Kanban {
 }
 
 // ---------------------------------------------------------------------------
+// Treemap
+// ---------------------------------------------------------------------------
+
+/// A part of a treemap: a tile with a value, or a group of parts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TreemapNode {
+    /// The text of the part.
+    pub label: String,
+    /// The size of a tile. A group has none: its size is the sum of its parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    /// The parts of a group.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<TreemapNode>,
+    /// Names of classes whose look the part takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+}
+
+/// A treemap: tiles whose areas show their values, grouped inside one another.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Treemap {
+    /// The parts at the top.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<TreemapNode>,
+    /// Looks that parts take by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Style>,
+}
+
+// ---------------------------------------------------------------------------
+// Sankey diagram
+// ---------------------------------------------------------------------------
+
+/// A flow of a sankey diagram.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SankeyLink {
+    /// Where the flow comes from.
+    pub source: String,
+    /// Where it goes.
+    pub target: String,
+    /// How much flows.
+    pub value: f64,
+}
+
+/// A sankey diagram: flows between things, as wide as they are large.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Sankey {
+    /// The flows. The things they join are drawn in the order they are
+    /// first named.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<SankeyLink>,
+}
+
+// ---------------------------------------------------------------------------
 // Timeline
 // ---------------------------------------------------------------------------
 
@@ -1789,6 +1848,10 @@ pub enum Diagram {
     Packet(Packet),
     /// A kanban board.
     Kanban(Kanban),
+    /// A treemap.
+    Treemap(Treemap),
+    /// A sankey diagram.
+    Sankey(Sankey),
 }
 
 /// The kinds of diagram as named in JSON.
@@ -1807,6 +1870,8 @@ pub const KINDS: &[&str] = &[
     "journey",
     "packet",
     "kanban",
+    "treemap",
+    "sankey",
 ];
 
 impl Diagram {
@@ -1827,6 +1892,8 @@ impl Diagram {
             Self::Journey(_) => "journey",
             Self::Packet(_) => "packet",
             Self::Kanban(_) => "kanban",
+            Self::Treemap(_) => "treemap",
+            Self::Sankey(_) => "sankey",
         }
     }
 }

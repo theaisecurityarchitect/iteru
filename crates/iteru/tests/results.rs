@@ -22,6 +22,8 @@ const TIMELINE: &str = include_str!("fixtures/timeline.mmd");
 const JOURNEY: &str = include_str!("fixtures/journey.mmd");
 const PACKET: &str = include_str!("fixtures/packet.mmd");
 const KANBAN: &str = include_str!("fixtures/kanban.mmd");
+const TREEMAP: &str = include_str!("fixtures/treemap.mmd");
+const SANKEY: &str = include_str!("fixtures/sankey.mmd");
 
 const ALL: &[(&str, &str)] = &[
     ("flowchart", FLOWCHART),
@@ -39,6 +41,8 @@ const ALL: &[(&str, &str)] = &[
     ("journey", JOURNEY),
     ("packet", PACKET),
     ("kanban", KANBAN),
+    ("treemap", TREEMAP),
+    ("sankey", SANKEY),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -1669,6 +1673,205 @@ fn kanban_shows_what_was_written() {
         r#""columns":[{"label":"Supercalifragilisticexpialidocious-and-more-and-more","tasks":[{"label":"Supercalifragilisticexpialidocious-and-more-and-more-and-more","ticket":"TICKET-123456789012345678901234567890","assigned":"somebody-with-a-very-long-name-indeed"}]}]"#,
     ] {
         let src = format!(r#"{{"iteru":1,"kind":"kanban",{body}}}"#).replace(",}", "}");
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+    }
+}
+
+#[test]
+fn treemap_shows_what_was_written() {
+    let scene = scene_of(TREEMAP);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "Budget by department",
+        "Products",
+        "Electronics",
+        "Phones",
+        "Women's",
+        "Training",
+        "Research",
+        // The sums of the groups stand in their headings.
+        "180",
+        "100",
+        "70",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    let groups = boxes_of(&scene, Role::Cluster);
+    let tiles = boxes_of(&scene, Role::Node);
+    assert_eq!((groups.len(), tiles.len()), (4, 10));
+    let tile = |name: &str| tiles.iter().find(|(n, _)| n == name).unwrap().1;
+    let group = |name: &str| groups.iter().find(|(n, _)| n == name).unwrap().1;
+    let area = |r: iteru::geom::Rect| r.w * r.h;
+    // A tile lies inside its group, a group inside the group around it.
+    let inside = |a: iteru::geom::Rect, b: iteru::geom::Rect| {
+        a.x >= b.x - 0.01
+            && a.y >= b.y - 0.01
+            && a.x + a.w <= b.x + b.w + 0.01
+            && a.y + a.h <= b.y + b.h + 0.01
+    };
+    assert!(inside(tile("Phones"), group("Electronics")));
+    assert!(inside(group("Electronics"), group("Products")));
+    assert!(inside(tile("Support"), group("Services")));
+    assert!(!inside(tile("Other"), group("Services")));
+    // Areas follow the values: among the tiles of one group exactly, and
+    // the top parts share the whole picture by their sums.
+    let ratio = area(tile("Phones")) / area(tile("Accessories"));
+    assert!((ratio - 2.5).abs() < 0.05, "{ratio}");
+    let ratio = area(tile("Men's")) / area(tile("Women's"));
+    assert!((ratio - 1.0).abs() < 0.01, "{ratio}");
+    let ratio = area(group("Products")) / area(group("Services"));
+    assert!((ratio - 180.0 / 70.0).abs() < 0.05, "{ratio}");
+    let ratio = area(tile("Other")) / area(tile("Research"));
+    assert!((ratio - 1.5).abs() < 0.05, "{ratio}");
+    // No two tiles overlap.
+    for (i, a) in tiles.iter().enumerate() {
+        for b in &tiles[i + 1..] {
+            let (a, b) = (a.1, b.1);
+            let apart = a.x + a.w <= b.x + 0.01
+                || b.x + b.w <= a.x + 0.01
+                || a.y + a.h <= b.y + 0.01
+                || b.y + b.h <= a.y + 0.01;
+            assert!(apart, "{a:?} and {b:?} overlap");
+        }
+    }
+    // The class gives its tile the colours.
+    assert!(svg.contains("#d32f2f") && svg.contains("#ffffff"));
+
+    // The same picture comes from the JSON form.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(TREEMAP, &limits).unwrap();
+    let json = doc.to_json();
+    assert!(json.contains("\"children\"") && json.contains("\"classes\""));
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+    let png = read_png(&scene.to_png(1.0, &limits).unwrap());
+    assert!(png.width > 900 && png.height > 500);
+
+    // The edges: nothing, nothing with a size, one tile, names that do not
+    // fit, sizes far apart.
+    for body in [
+        "",
+        r#""nodes":[]"#,
+        r#""nodes":[{"label":"a"},{"label":"b","value":0}]"#,
+        r#""nodes":[{"label":"","value":1}]"#,
+        r#""nodes":[{"label":"a","children":[{"label":"b","children":[{"label":"c","children":[]}]}]}]"#,
+        r#""nodes":[{"label":"big","value":1e15},{"label":"small","value":1e-300},{"label":"Supercalifragilisticexpialidocious-and-more","value":1}]"#,
+        r#""nodes":[{"label":"a","value":1,"classes":["none"]}],"config":{"treemap":{"width":100,"height":100,"padding":100,"labelFontSize":96}}"#,
+    ] {
+        let src = format!(r#"{{"iteru":1,"kind":"treemap",{body}}}"#).replace(",}", "}");
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+    }
+}
+
+#[test]
+fn sankey_shows_what_was_written() {
+    let scene = scene_of(SANKEY);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "Where the money goes",
+        "Wages 3000 EUR",
+        "Side job, weekends 450.5 EUR",
+        // What flows through: the larger of what comes in and what goes out.
+        "Budget 4450.5 EUR",
+        "Savings 700 EUR",
+        "Cash 300 EUR",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    let bars = boxes_of(&scene, Role::Node);
+    let mut flows = Vec::new();
+    groups(&scene.items, Role::Edge, &mut flows);
+    assert_eq!((bars.len(), flows.len()), (10, 9));
+    let bar = |name: &str| bars.iter().find(|(n, _)| n == name).unwrap().1;
+    // The columns: starts on the left, ends on the right, the rest between
+    // in the order of the flows.
+    let (wages, budget, savings, cash, rent) = (
+        bar("Wages"),
+        bar("Budget"),
+        bar("Savings"),
+        bar("Cash"),
+        bar("Rent"),
+    );
+    assert!(near(wages.x, bar("Side job, weekends").x));
+    assert!(wages.x < budget.x && budget.x < savings.x && savings.x < cash.x);
+    assert!(near(cash.x, rent.x) && near(cash.x, bar("Shares").x));
+    // Heights follow the amounts, on one scale for the whole picture.
+    let per = budget.h / 4450.5;
+    for (name, value) in [
+        ("Wages", 3000.0),
+        ("Rent", 1200.0),
+        ("Savings", 700.0),
+        ("Cash", 300.0),
+    ] {
+        let h = bar(name).h;
+        assert!((h / value - per).abs() < per * 0.01, "{name}: {h}");
+    }
+    // The bars of one column do not overlap.
+    for (i, a) in bars.iter().enumerate() {
+        for b in &bars[i + 1..] {
+            if near(a.1.x, b.1.x) {
+                let apart = a.1.y + a.1.h <= b.1.y + 0.01 || b.1.y + b.1.h <= a.1.y + 0.01;
+                assert!(apart, "{} and {} overlap", a.0, b.0);
+            }
+        }
+    }
+    // A flow says in the scene where it comes from and where it goes.
+    assert!(
+        flows
+            .iter()
+            .any(|g| g.from.as_deref() == Some("Savings") && g.to.as_deref() == Some("Cash"))
+    );
+
+    // The same picture comes from the JSON form.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(SANKEY, &limits).unwrap();
+    let json = doc.to_json();
+    assert!(json.contains("\"source\": \"Side job, weekends\"") && json.contains("450.5"));
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+    let png = read_png(&scene.to_png(1.0, &limits).unwrap());
+    assert!(png.width > 700 && png.height > 500);
+
+    // A wide band is as wide in the PNG as in the SVG: the middle of the
+    // only flow is covered from top to bottom.
+    let one = scene_of("sankey\na,b,5\n");
+    let png = read_png(&one.to_png(1.0, &limits).unwrap());
+    let x = png.width / 2;
+    let white = (0..png.height)
+        .filter(|&y| png.pixel(x, y)[..3] == [255, 255, 255])
+        .count();
+    assert!(
+        (white as f64) < png.height as f64 * 0.1,
+        "{white} of {} rows are empty",
+        png.height
+    );
+
+    // The edges: nothing, flows of nothing, every alignment and colouring.
+    for body in [
+        "",
+        r#""links":[]"#,
+        r#""links":[{"source":"a","target":"b","value":0}]"#,
+        r#""links":[{"source":"a","target":"b","value":1e15},{"source":"a","target":"c","value":1e-300}]"#,
+        r#""links":[{"source":"a","target":"b","value":1},{"source":"a","target":"b","value":2},{"source":"b","target":"c","value":1}],"config":{"sankey":{"nodeAlignment":"left","linkColor":"source","showValues":false}}"#,
+        r#""links":[{"source":"a","target":"b","value":1},{"source":"x","target":"b","value":2},{"source":"b","target":"c","value":1}],"config":{"sankey":{"nodeAlignment":"right","linkColor":"target","width":100,"height":100,"nodeWidth":200,"nodePadding":200}}"#,
+        r#""links":[{"source":"a","target":"b","value":1},{"source":"x","target":"c","value":2},{"source":"b","target":"c","value":1}],"config":{"sankey":{"nodeAlignment":"center","linkColor":"red","prefix":"<b>","suffix":"&\""}}"#,
+        r#""links":[{"source":"Supercalifragilisticexpialidocious-and-more-and-more-and-more-and-more-and-more-and-more","target":"b","value":1}]"#,
+    ] {
+        let src = format!(r#"{{"iteru":1,"kind":"sankey",{body}}}"#).replace(",}", "}");
         let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
         let scene = iteru::render(&doc, &limits).unwrap();
         let svg = scene.to_svg();

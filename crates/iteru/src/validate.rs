@@ -7,8 +7,8 @@ use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
     ClassDiagram, Diagram, Direction, Document, Er, Flowchart, Journey, Kanban, NotePosition,
-    Packet, Pie, Quadrant, Radar, SeqEvent, Sequence, StateDiagram, StateKind, Style, Timeline,
-    XyChart,
+    Packet, Pie, Quadrant, Radar, Sankey, SeqEvent, Sequence, StateDiagram, StateKind, Style,
+    Timeline, Treemap, TreemapNode, XyChart,
 };
 
 /// The longest name a node, participant or class may have, in characters.
@@ -906,6 +906,127 @@ impl Checker<'_> {
 pub const MAX_PACKET_BITS: u64 = 65_536;
 
 impl Checker<'_> {
+    fn treemap(&mut self, t: &Treemap) -> Result<()> {
+        Limits::check(
+            "the number of classes",
+            t.classes.len(),
+            self.limits.max_nodes,
+        )?;
+        for (name, style) in &t.classes {
+            self.id(&format!("/classes/{name}"), name);
+            self.style(&format!("/classes/{name}"), style);
+        }
+        // Walked with a list of what is still to do, not by calling itself:
+        // the nesting is checked before it can use up the stack.
+        let mut count = 0usize;
+        let mut todo: Vec<(&TreemapNode, String, usize)> = t
+            .nodes
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, n)| (n, format!("/nodes/{i}"), 1))
+            .collect();
+        while let Some((node, path, depth)) = todo.pop() {
+            Limits::check("the nesting of parts", depth, self.limits.max_depth)?;
+            count += 1;
+            Limits::check("the number of parts", count, self.limits.max_nodes)?;
+            self.label(&format!("{path}/label"), &node.label)?;
+            Limits::check("the number of classes of a part", node.classes.len(), 32)?;
+            for (j, class) in node.classes.iter().enumerate() {
+                self.id(&format!("{path}/classes/{j}"), class);
+            }
+            match node.value {
+                Some(_) if !node.children.is_empty() => self.problem(
+                    format!("{path}/value"),
+                    "a group has no value of its own: its size is the sum of its parts".into(),
+                    Some("leave the value out, or the parts".into()),
+                ),
+                Some(v) if !(0.0..=MAX_SLICE_VALUE).contains(&v) => self.problem(
+                    format!("{path}/value"),
+                    "a value is a number from 0 to 1e15".into(),
+                    None,
+                ),
+                _ => {}
+            }
+            for (i, child) in node.children.iter().enumerate().rev() {
+                todo.push((child, format!("{path}/children/{i}"), depth + 1));
+            }
+        }
+        Ok(())
+    }
+
+    fn sankey(&mut self, s: &Sankey) -> Result<()> {
+        Limits::check("the number of flows", s.links.len(), self.limits.max_edges)?;
+        let mut names: Vec<&str> = Vec::new();
+        for (i, link) in s.links.iter().enumerate() {
+            let path = format!("/links/{i}");
+            for (end, name) in [("source", &link.source), ("target", &link.target)] {
+                self.label(&format!("{path}/{end}"), name)?;
+                if name.trim().is_empty() {
+                    self.problem(
+                        format!("{path}/{end}"),
+                        "a name must not be empty".into(),
+                        None,
+                    );
+                }
+                names.push(name);
+            }
+            if link.source == link.target {
+                self.problem(
+                    path.clone(),
+                    "a flow cannot run from a thing to itself".into(),
+                    None,
+                );
+            }
+            if !(0.0..=MAX_SLICE_VALUE).contains(&link.value) {
+                self.problem(
+                    format!("{path}/value"),
+                    "a value is a number from 0 to 1e15".into(),
+                    None,
+                );
+            }
+        }
+        names.sort_unstable();
+        names.dedup();
+        Limits::check("the number of things", names.len(), self.limits.max_nodes)?;
+        // The flows must not run in a circle: things are taken away one by
+        // one once nothing flows into them any more.
+        let index = |name: &str| names.binary_search(&name).unwrap_or(0);
+        let mut incoming = vec![0usize; names.len()];
+        let mut out: Vec<Vec<usize>> = vec![Vec::new(); names.len()];
+        for link in s.links.iter().filter(|l| l.source != l.target) {
+            let (a, b) = (index(&link.source), index(&link.target));
+            incoming[b] += 1;
+            out[a].push(b);
+        }
+        let mut free: Vec<usize> = (0..names.len()).filter(|&i| incoming[i] == 0).collect();
+        let mut done = 0usize;
+        while let Some(i) = free.pop() {
+            done += 1;
+            for &b in &out[i] {
+                incoming[b] -= 1;
+                if incoming[b] == 0 {
+                    free.push(b);
+                }
+            }
+        }
+        if done < names.len() {
+            let stuck = (0..names.len())
+                .find(|&i| incoming[i] > 0)
+                .map(|i| names[i])
+                .unwrap_or_default();
+            self.problem(
+                "/links".into(),
+                format!(
+                    "the flows run in a circle through \"{}\"",
+                    stuck.chars().take(40).collect::<String>()
+                ),
+                Some("a sankey diagram runs one way: take out the flow that leads back".into()),
+            );
+        }
+        Ok(())
+    }
+
     fn packet(&mut self, p: &Packet) -> Result<()> {
         Limits::check(
             "the number of fields",
@@ -1332,6 +1453,8 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::Journey(j) => c.journey(j)?,
         Diagram::Packet(p) => c.packet(p)?,
         Diagram::Kanban(k) => c.kanban(k)?,
+        Diagram::Treemap(t) => c.treemap(t)?,
+        Diagram::Sankey(s) => c.sankey(s)?,
         Diagram::Gantt(g) => {
             let deadline = crate::limits::Deadline::start(limits.max_time);
             match crate::gantt::schedule(g, limits, &deadline) {

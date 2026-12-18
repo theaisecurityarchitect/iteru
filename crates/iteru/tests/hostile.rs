@@ -24,6 +24,8 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/journey.mmd"),
     include_str!("fixtures/packet.mmd"),
     include_str!("fixtures/kanban.mmd"),
+    include_str!("fixtures/treemap.mmd"),
+    include_str!("fixtures/sankey.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -664,6 +666,12 @@ fn mutated_diagrams_do_no_harm() {
         "0-15: \"a\"\n",
         "+4294967295: \"b\"\n",
         "kanban\n",
+        "treemap-beta\n",
+        "sankey-beta\n",
+        "\"a\": 10:::c\n",
+        "classDef c fill:#f96;\n",
+        "a,b,1\n",
+        "\"a,\"\"b\",",
         "@{ ticket: X-1, assigned: 'a', priority: 'High' }",
         "@{",
         "    [task]\n",
@@ -2004,4 +2012,100 @@ fn packets_and_kanban_boards_keep_to_the_limits() {
     }
     let src = r#"{"iteru":1,"kind":"kanban","config":{"kanban":{"ticketBaseUrl":"https://example.org/#TICKET#"}},"columns":[{"label":"a","tasks":[{"label":"b","ticket":"T 1\" onload=\"x"}]}]}"#;
     assert!(!draw(src, &limits).unwrap().to_json().contains("\"link\""));
+}
+
+#[test]
+fn treemaps_and_sankey_diagrams_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 3,
+        max_edges: 2,
+        max_depth: 2,
+        max_label_chars: 10,
+        ..Limits::default()
+    };
+    let read = |src: &str| draw(src, &few);
+    is_limit(read("treemap\na: 1\nb: 1\nc: 1\nd: 1"), "parts");
+    is_limit(read("treemap\na\n b\n  c: 1"), "nesting");
+    let long = "x".repeat(11);
+    is_limit(read(&format!("treemap\n\"{long}\": 1")), "length of");
+    is_limit(read("sankey\na,b,1\na,b,1\na,b,1"), "flows");
+    is_limit(read("sankey\na,b,1\nc,d,1"), "things");
+    is_limit(read(&format!("sankey\n{long},b,1")), "length of");
+    is_limit(
+        read(
+            r#"{"iteru":1,"kind":"treemap","nodes":[{"label":"a","children":[{"label":"b","children":[{"label":"c","value":1}]}]}]}"#,
+        ),
+        "nesting",
+    );
+
+    let limits = Limits::default();
+    let refused = |src: &str, word: &str| {
+        let e = iteru::read(src, &limits).map(|_| ()).expect_err(src);
+        assert!(e.to_string().contains(word), "{src}: {e}");
+    };
+    refused("sankey\na,b,1\nb,c,1\nc,a,1", "in a circle");
+    refused("sankey\na,b,1\nb,b,1", "line 3");
+    refused("sankey\na,b,1\nb,b,1", "to itself");
+    refused("sankey\na,b,-1", "from 0 to 1e15");
+    refused("sankey\na,b,1e16", "from 0 to 1e15");
+    refused("sankey\na,b,NaN", "not a number");
+    refused("sankey\na,b,inf", "not a number");
+    refused("sankey\na,b", "three parts");
+    refused("sankey\na,b,1,2", "three parts");
+    refused("sankey\n,b,1", "must not be empty");
+    refused("sankey\n\"a,b,1", "line 2");
+    refused(
+        r#"{"iteru":1,"kind":"sankey","links":[{"source":"a","target":"b"}]}"#,
+        "value",
+    );
+    refused(
+        r#"{"iteru":1,"kind":"sankey","links":[{"source":"a","target":"b","value":"1"}]}"#,
+        "/links/0/value",
+    );
+    refused("treemap\n\"a\": 1\n  \"b\": 2", "a group has no value");
+    refused("treemap\n\"a\": -1", "from 0 to 1e15");
+    refused("treemap\n\"a\": 1e16", "from 0 to 1e15");
+    refused("treemap\n\"a\": x", "not a number");
+    refused("treemap\n\"a", "line 2");
+    refused("treemap\n\"a\":::b: 1", "class comes last");
+    refused(
+        r#"{"iteru":1,"kind":"treemap","nodes":[{"label":"a","value":"1"}]}"#,
+        "/nodes/0/value",
+    );
+    refused(
+        r#"{"iteru":1,"kind":"treemap","nodes":[{"label":"a","child":[]}]}"#,
+        "children",
+    );
+
+    // As large as the limits allow: many tiles in one group, tiles nested as
+    // deep as may be, a long chain of flows, many flows side by side, and
+    // every thing joined with many others.
+    let mut src = String::from("treemap\n");
+    for i in 0..1990 {
+        src.push_str(&format!("\"t{i}\": {}\n", (i * 7919) % 1000));
+    }
+    survive(&src, &limits).expect("many tiles are a picture");
+    let mut src = String::from("treemap\n");
+    for i in 0..31 {
+        src.push_str(&format!("{}\"g{i}\"\n", " ".repeat(i)));
+    }
+    src.push_str(&format!("{}\"leaf\": 1\n", " ".repeat(31)));
+    survive(&src, &limits).expect("deep nesting is a picture");
+    let mut src = String::from("sankey\n");
+    for i in 0..1999 {
+        src.push_str(&format!("n{i},n{},{}\n", i + 1, 1 + i % 5));
+    }
+    survive(&src, &limits).expect("a long chain is a picture or an honest error");
+    let mut src = String::from("sankey\n");
+    for i in 0..1000 {
+        src.push_str(&format!("a{i},b{i},{}\n", 1 + i % 9));
+    }
+    survive(&src, &limits).expect("many flows side by side are a picture");
+    let mut src = String::from("sankey\n");
+    for i in 0..60 {
+        for j in 0..60 {
+            src.push_str(&format!("a{i},b{j},{}\n", 1 + (i * j) % 13));
+        }
+    }
+    survive(&src, &limits).expect("a dense picture is a picture");
 }

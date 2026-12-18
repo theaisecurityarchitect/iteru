@@ -8,8 +8,8 @@ The rules are the same everywhere:
 
 - A diagram is one object. `"iteru": 1` is the version of the format and
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
-  `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet` or
-  `kanban`.
+  `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
+  `kanban`, `treemap` or `sankey`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -35,7 +35,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet` and `kanban`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap` and `sankey`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -672,6 +672,78 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   of its own, its tasks under it and further in: `id[Text]`, `[Text]` or
   just the text. After a task, `@{ ticket: MC-2037, assigned: 'knsv',
   priority: 'High' }` gives what belongs to it; other keys are ignored.
+
+## Treemap
+
+```json
+{
+  "iteru": 1,
+  "kind": "treemap",
+  "title": "Budget",
+  "nodes": [
+    {
+      "label": "Products",
+      "children": [
+        {"label": "Phones", "value": 50},
+        {"label": "Computers", "value": 30, "classes": ["hot"]}
+      ]
+    },
+    {"label": "Other", "value": 12}
+  ],
+  "classes": {"hot": {"fill": "#d32f2f", "color": "#ffffff"}}
+}
+```
+
+- A part of `nodes` is a tile with a `label` and a `value`, or a group with
+  a `label` and `children`, which are tiles and groups again. A group has no
+  value of its own: its size is the sum of its parts.
+- The area of a tile follows its value. A value is a number from 0 to 1e15.
+  A tile with the value 0 and a group without anything of size are not
+  drawn.
+- A group is drawn as a frame with its name and its sum in the heading; a
+  tile shows its name and its value where they fit.
+- Every top part has its own colour, and what lies in it keeps that colour.
+  `classes` of the diagram are styles by name; `classes` of a part names the
+  ones it takes.
+- The settings in the group `treemap` are `width` (960), `height` (500),
+  `padding` (6), `borderWidth` (1), `showValues` (true), `labelFontSize`
+  (14) and `valueFontSize` (12).
+- From Mermaid text, `treemap` or `treemap-beta` starts the diagram. A group
+  is `"Name"` on a line of its own, a tile under it and further in is
+  `"Name": 10`, with a class `"Name": 10:::hot`. `classDef hot
+  fill:#d32f2f,color:#ffffff` gives a class its style.
+
+## Sankey diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "sankey",
+  "links": [
+    {"source": "Wages", "target": "Budget", "value": 3000},
+    {"source": "Budget", "target": "Rent", "value": 1200},
+    {"source": "Budget", "target": "Food", "value": 600}
+  ]
+}
+```
+
+- A flow in `links` runs from its `source` to its `target` and is as wide
+  as its `value`, a number from 0 to 1e15. The things are named by the
+  flows; there is no list of them.
+- A thing is a bar as tall as what flows through it: the larger of what
+  comes in and what goes out. Its name and that amount stand beside it. A
+  text that would run into another one loses its amount first and is left
+  out if it still does not fit.
+- The flows must run one way. A flow from a thing to itself and flows that
+  lead back in a circle are refused.
+- The settings in the group `sankey` are `width` (800), `height` (500),
+  `nodeWidth` (12), `nodePadding`, `showValues` (true), `prefix` and
+  `suffix` for the amounts, `nodeAlignment` (`justify`, `left`, `right` or
+  `center`) and `linkColor` (`gradient`, `source`, `target` or a colour).
+- From Mermaid text, `sankey` or `sankey-beta` starts the diagram. Every
+  line after it is one flow: `Source,Target,10`. A name with a comma stands
+  in `"quotes"`, and a quote inside such a name is written twice. A title
+  comes from the front matter.
 
 ## The scene
 

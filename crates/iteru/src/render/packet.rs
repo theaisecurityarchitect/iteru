@@ -2,32 +2,14 @@
 
 use serde_json::{Map, Value};
 
+use super::draw::fitted;
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
 use crate::limits::Deadline;
 use crate::model::Packet;
 use crate::scene::{Anchor, Group, Item, Role, Shape, Stroke};
-use crate::text::{RichText, TextBlock, TextStyle};
+use crate::text::{TextBlock, TextStyle};
 use crate::theme::{Config, flag, num};
-
-/// The text of a field, as large as asked for if it fits into `w` by `h`:
-/// on one line, else broken into lines, else smaller on one line.
-fn fitted(text: &str, size: f64, ink: Color, w: f64, h: f64) -> TextBlock {
-    let rich = RichText::parse(text, false);
-    let style = TextStyle::new(size, ink);
-    let one = TextBlock::layout(&rich, &style, None);
-    if one.width <= w && one.height <= h {
-        return one;
-    }
-    let broken = TextBlock::layout(&rich, &style, Some(w));
-    if broken.width <= w && broken.height <= h {
-        return broken;
-    }
-    let scale = (w / one.width.max(1.0))
-        .min(h / one.height.max(1.0))
-        .min(1.0);
-    TextBlock::layout(&rich, &TextStyle::new((size * scale).max(4.0), ink), None)
-}
 
 pub(super) fn draw(
     p: &Packet,
