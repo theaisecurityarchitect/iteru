@@ -15,6 +15,7 @@ mod class;
 mod er;
 mod flowchart;
 mod sequence;
+mod state;
 
 /// A place in the text that is read character by character.
 #[derive(Debug, Clone)]
@@ -529,14 +530,10 @@ pub(crate) fn prepare(src: &str) -> Result<Prepared> {
             pos = end;
             continue;
         }
+        // A comment is a whole line, as in Mermaid. Two percent signs after
+        // other text on a line are text: "50 %% of the price".
         if !line[lead..].starts_with("%%") {
-            match trailing_comment(line) {
-                Some(at) => {
-                    out.push_str(&line[..at]);
-                    out.extend(line[at..].chars().map(|_| ' '));
-                }
-                None => out.push_str(line),
-            }
+            out.push_str(line);
         }
         if line_end < text.len() {
             out.push('\n');
@@ -544,35 +541,6 @@ pub(crate) fn prepare(src: &str) -> Result<Prepared> {
         pos = line_end + 1;
     }
     Ok(Prepared { text: out, meta })
-}
-
-/// Where a comment starts that follows a statement on the same line: `%%`
-/// after white space, outside quotes and outside brackets, and not the start
-/// of settings (`%%{`). Inside a label the two signs stay text.
-fn trailing_comment(line: &str) -> Option<usize> {
-    let bytes = line.as_bytes();
-    let mut quoted = false;
-    let mut open = 0usize;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'"' => quoted = !quoted,
-            b'[' | b'(' | b'{' if !quoted => open += 1,
-            b']' | b')' | b'}' if !quoted => open = open.saturating_sub(1),
-            b'%' if !quoted
-                && open == 0
-                && bytes.get(i + 1) == Some(&b'%')
-                && bytes.get(i + 2) != Some(&b'{')
-                && i > 0
-                && matches!(bytes[i - 1], b' ' | b'\t') =>
-            {
-                return Some(i);
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    None
 }
 
 /// Says where a value of the diagram is in words, for a place that the checks
@@ -645,8 +613,8 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("erDiagram", Some("er")),
     ("classDiagram", Some("class")),
     ("classDiagram-v2", Some("class")),
-    ("stateDiagram", None),
-    ("stateDiagram-v2", None),
+    ("stateDiagram", Some("state")),
+    ("stateDiagram-v2", Some("state")),
     ("gantt", None),
     ("pie", None),
     ("xychart", None),
@@ -714,11 +682,12 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("sequence"))) => sequence::parse(&mut c, &mut meta, limits)?,
         Some((_, Some("er"))) => er::parse(&mut c, &mut meta, limits)?,
         Some((_, Some("class"))) => class::parse(&mut c, &mut meta, limits)?,
+        Some((_, Some("state"))) => state::parse(&mut c, &mut meta, limits)?,
         Some((name, _)) => {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram and classDiagram",
+                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram and stateDiagram",
                     ),
             ));
         }

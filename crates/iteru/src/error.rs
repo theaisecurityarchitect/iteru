@@ -136,15 +136,20 @@ pub fn suggest<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) ->
     if word_l.chars().count() > 64 {
         return None;
     }
+    let len = word_l.chars().count();
+    let allowed = len.div_ceil(3).max(1);
     let mut best: Option<(usize, &str)> = None;
     for c in candidates {
+        // A name whose length alone is too far off cannot be close enough.
+        if c.len() > 4 * (len + allowed) || c.chars().count().abs_diff(len) > allowed {
+            continue;
+        }
         let d = distance(&word_l, &c.to_lowercase());
         if best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, c));
         }
     }
     let (d, c) = best?;
-    let allowed = ((word_l.chars().count() + 1) / 3).max(1);
     (d <= allowed).then(|| format!("did you mean \"{c}\"?"))
 }
 

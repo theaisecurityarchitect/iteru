@@ -16,8 +16,8 @@ JSON.
 - **Safe with hostile input.** Nothing in the input is executed. No network, no
   files beyond those handed over, and limits everywhere.
 
-Iteru draws flowcharts, sequence diagrams, entity relationship diagrams and
-class diagrams.
+Iteru draws flowcharts, sequence diagrams, entity relationship diagrams,
+class diagrams and state diagrams.
 The other kinds follow; what works is ticked in the
 [roadmap](docs/ROADMAP.md).
 
@@ -75,8 +75,8 @@ line 3, column 10: the text that starts with [ is not closed (end it with ])
   writing a PNG is another. A picture is at most 32000 units wide and high,
   and a PNG at most 32000 pixels, so a chain of several hundred nodes ends in
   that limit and not in a picture.
-- A comment is a line that starts with `%%`, or `%%` after a statement and a
-  space. Inside quotes and brackets the two signs are text.
+- A comment is a whole line that starts with `%%`, as in Mermaid. After
+  other text on a line the two signs are text.
 
 Design decisions are in [docs/DESIGN.md](docs/DESIGN.md), licences of
 included material in [NOTICE](NOTICE).

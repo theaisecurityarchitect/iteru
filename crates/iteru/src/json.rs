@@ -12,37 +12,61 @@ use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
     ClassDiagram, Diagram, Document, Er, FORMAT_VERSION, Flowchart, KINDS, Meta, Sequence,
+    StateDiagram,
 };
 use crate::validate;
 
 const ENVELOPE: &[&str] = &["iteru", "kind", "title", "acc_title", "acc_descr", "config"];
 
-/// Turns serde's wording into a problem with a hint.
+/// Shortens a text from the input for an error message.
+fn shown(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max).collect();
+    out.push('…');
+    out
+}
+
+/// The names serde lists after "expected": every second piece between
+/// backticks.
+fn listed(tail: &str) -> Vec<&str> {
+    tail.split('`').skip(1).step_by(2).collect()
+}
+
+/// Splits serde's "unknown field `x`, expected ..." into the name and the
+/// rest. The name is from the input and may hold backticks itself, so the
+/// end is looked for from the back.
+fn unknown_name<'a>(message: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
+    let rest = message.strip_prefix(prefix)?;
+    let end = ["`, expected ", "`, there are no "]
+        .iter()
+        .filter_map(|mark| rest.rfind(mark))
+        .max()?;
+    Some((&rest[..end], &rest[end + 1..]))
+}
+
+/// Turns serde's wording into a problem with a hint. Whatever comes from the
+/// input is shortened: an error is never as long as the input.
 fn problem_from(path: &str, message: &str) -> Problem {
-    // serde appends " at line 1 column 2" to messages from text.
-    let message = match message.rfind(" at line ") {
-        Some(i) if message[i..].contains(" column ") => &message[..i],
-        _ => message,
-    };
-    let mut p = Problem::at_path(path, message);
-    // "unknown field `x`, expected one of `a`, `b`" or "... expected `a` or `b`"
-    if let Some(rest) = message.strip_prefix("unknown field `") {
-        if let Some((name, tail)) = rest.split_once('`') {
-            let names: Vec<&str> = tail.split('`').skip(1).step_by(2).collect();
-            p.message = format!("unknown field \"{name}\"");
-            p.hint = suggest(name, names.iter().copied()).or_else(|| {
-                (!names.is_empty()).then(|| format!("the fields here are: {}", names.join(", ")))
-            });
+    let mut p = Problem::at_path(shown(path, 200), shown(message, 300));
+    if let Some((name, tail)) = unknown_name(message, "unknown field `") {
+        let mut names = listed(tail);
+        // At the top the fields every kind has are known too.
+        if path.matches('/').count() <= 1 {
+            names.extend(ENVELOPE);
         }
-    } else if let Some(rest) = message.strip_prefix("unknown variant `") {
-        if let Some((name, tail)) = rest.split_once('`') {
-            let names: Vec<&str> = tail.split('`').skip(1).step_by(2).collect();
-            p.message = format!("\"{name}\" is not known here");
-            p.hint = suggest(name, names.iter().copied())
-                .or_else(|| (!names.is_empty()).then(|| format!("one of: {}", names.join(", "))));
-        }
+        p.message = format!("unknown field \"{}\"", shown(name, 40));
+        p.hint = suggest(name, names.iter().copied()).or_else(|| {
+            (!names.is_empty()).then(|| format!("the fields here are: {}", names.join(", ")))
+        });
+    } else if let Some((name, tail)) = unknown_name(message, "unknown variant `") {
+        let names = listed(tail);
+        p.message = format!("\"{}\" is not known here", shown(name, 40));
+        p.hint = suggest(name, names.iter().copied())
+            .or_else(|| (!names.is_empty()).then(|| format!("one of: {}", names.join(", "))));
     } else if let Some((head, hint)) = message.rsplit_once(" (did you mean ") {
-        p.message = head.to_string();
+        p.message = shown(head, 300);
         p.hint = Some(
             format!("did you mean {hint}")
                 .trim_end_matches(')')
@@ -182,10 +206,12 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
             if said.starts_with("recursion limit exceeded") {
                 return Error::limit("the nesting of the input", limits.max_depth * 3 + 8);
             }
-            let said = match said.rfind(" at line ") {
-                Some(i) => &said[..i],
-                None => said.as_str(),
-            };
+            // The reader ends its message with the place, which is given
+            // apart here. Exactly that ending is cut, nothing that only
+            // looks like it.
+            let place = format!(" at line {} column {}", e.line(), e.column());
+            let said = shown(said.strip_suffix(place.as_str()).unwrap_or(&said), 300);
+            let said = said.as_str();
             let message = if said.starts_with(TWICE) {
                 said.to_string()
             } else {
@@ -256,6 +282,7 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         "sequence" => Diagram::Sequence(decode::<Sequence>(rest)?),
         "er" => Diagram::Er(decode::<Er>(rest)?),
         "class" => Diagram::Class(decode::<ClassDiagram>(rest)?),
+        "state" => Diagram::State(decode::<StateDiagram>(rest)?),
         other => {
             let shown: String = other.chars().take(40).collect();
             return Err(Error::input(
@@ -301,6 +328,7 @@ pub fn to_json(doc: &Document) -> String {
         Diagram::Sequence(d) => write(doc, d),
         Diagram::Er(d) => write(doc, d),
         Diagram::Class(d) => write(doc, d),
+        Diagram::State(d) => write(doc, d),
     }
 }
 
@@ -352,6 +380,7 @@ pub fn schema() -> String {
         kind_schema::<Sequence>("sequence", &mut defs),
         kind_schema::<Er>("er", &mut defs),
         kind_schema::<ClassDiagram>("class", &mut defs),
+        kind_schema::<StateDiagram>("state", &mut defs),
     ];
     let root = json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",

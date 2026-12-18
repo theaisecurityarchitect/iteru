@@ -1,0 +1,45 @@
+---
+title: Order life cycle
+---
+stateDiagram-v2
+  %% from the first click to the door
+  [*] --> New
+  New --> Checking : submit
+  state check <<choice>>
+  Checking --> check
+  check --> Paid : payment ok
+  check --> Rejected : payment failed
+  Rejected --> [*]
+  state Paid {
+    [*] --> Packing
+    Packing --> Shipped : hand over
+    Shipped --> [*]
+  }
+  state split <<fork>>
+  state meet <<join>>
+  Paid --> split
+  split --> Invoice
+  split --> Tracking
+  Invoice --> meet
+  Tracking --> meet
+  meet --> Done
+  state Tracking {
+    [*] --> Road
+    Road --> Door : arrives
+    --
+    [*] --> Quiet
+    Quiet --> Mailed : every evening
+  }
+  Done --> Done : rate
+  Done --> [*]
+  state "Waiting for the bank" as Checking
+  Invoice : Sent as PDF
+  note right of Checking : Takes up to a minute
+  note left of New
+    Created by
+    the web shop
+  end note
+  note right of Paid : Money is in
+  classDef bad fill:#ffdddd,stroke:#cc0000
+  class Rejected bad
+  Done:::bad

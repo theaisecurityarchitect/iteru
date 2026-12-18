@@ -346,7 +346,7 @@ fn text_in_angle_brackets_that_is_no_tag_stays() {
 #[test]
 fn comments_and_settings_in_any_order() {
     let m = model(
-        "%% first a remark\n%%{init: {\"theme\": \"forest\"}}%%\n%% and one more\nflowchart TB\n  A-->B %% after a statement\n  B[\"50 %% done\"] --> C[x %% y]\n  %% C-->D\n",
+        "%% first a remark\n%%{init: {\"theme\": \"forest\"}}%%\n%% and one more\nflowchart TB\n  A-->B\n  B[\"50 %% done\"] --> C[x %% y]\n  %% C-->D\n",
     );
     assert_eq!(m["config"]["theme"], "forest");
     assert_eq!(m["nodes"].as_array().unwrap().len(), 3, "{m}");
@@ -357,8 +357,42 @@ fn comments_and_settings_in_any_order() {
     let m = model("sequenceDiagram\n  A->>B: see %%{init: {\"theme\":\"dark\"}}%% here");
     assert!(m.get("config").is_none(), "{m}");
     // A place after a comment is still the place in the file.
-    let said = input_error("%% remark\n%%{init: {}}%%\nflowchart TB\n  A --> %% nothing\n");
+    let said = input_error("%% remark\n%%{init: {}}%%\nflowchart TB\n  A --> \n");
     assert!(said.starts_with("line 4,"), "{said}");
+}
+
+#[test]
+fn percent_signs_after_other_text_are_text() {
+    // A comment is a whole line. A second review found that cutting the
+    // rest of a line at " %%" lost text that Mermaid keeps.
+    let m = model(
+        "sequenceDiagram\n  title Save 20 %% today\n  A->>B: discount is 50 %% of the price\n  Note over A,B: 100 %% sure\n  A->>B: %%%%\n  %% a real comment",
+    );
+    let text = m.to_string();
+    for kept in [
+        "Save 20 %% today",
+        "discount is 50 %% of the price",
+        "100 %% sure",
+        "%%%%",
+    ] {
+        assert!(text.contains(kept), "{kept:?} is missing in {text}");
+    }
+    assert!(!text.contains("a real comment"));
+    let m = model(
+        "flowchart TB\n  A -->|50 %% done| B\n  C[\"first line\n second %% line\"]\n  accDescr {\n    growth of 5 %% per year\n  }",
+    );
+    assert_eq!(m["edges"][0]["label"], "50 %% done", "{m}");
+    assert!(
+        m["nodes"][2]["label"]
+            .as_str()
+            .unwrap()
+            .contains("second %% line"),
+        "{m}"
+    );
+    assert!(
+        m["acc_descr"].as_str().unwrap().contains("5 %% per year"),
+        "{m}"
+    );
 }
 
 #[test]
@@ -608,4 +642,220 @@ fn limit_on_the_nesting_of_the_front_matter() {
         Err(e) => panic!("{e}"),
         Ok(_) => panic!("settings nested 60 deep were read"),
     }
+}
+
+// --- Found by the second review ------------------------------------------------
+
+#[test]
+fn many_unknown_names_are_refused_quickly() {
+    // The closest name was looked up for every unknown one, also for those
+    // that are never reported.
+    let pad = "b".repeat(56);
+    let nodes: Vec<String> = (0..2000)
+        .map(|i| format!(r#"{{"id":"n{i:04}{pad}"}}"#))
+        .collect();
+    let edges: Vec<String> = (0..4000)
+        .map(|i| format!(r#"{{"from":"x{i:04}{pad}","to":"y{i:04}{pad}"}}"#))
+        .collect();
+    let json = format!(
+        r#"{{"iteru":1,"kind":"flowchart","nodes":[{}],"edges":[{}]}}"#,
+        nodes.join(","),
+        edges.join(",")
+    );
+    let start = Instant::now();
+    let r = iteru::read(&json, &Limits::default());
+    let took = start.elapsed();
+    let Err(Error::Input(problems)) = r else {
+        panic!("expected problems")
+    };
+    assert_eq!(problems.len(), 20);
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    // A name that is close is still suggested.
+    let said = input_error(
+        r#"{"iteru":1,"kind":"flowchart","nodes":[{"id":"Start"}],"edges":[{"from":"Start","to":"Strat"}]}"#,
+    );
+    assert!(said.contains("did you mean \"Start\"?"), "{said}");
+}
+
+#[test]
+fn long_words_in_narrow_big_text_are_cut_quickly() {
+    // One character fits on a line: cutting measured the rest of the word
+    // again for every line.
+    let mut src = String::from(
+        "%%{init: {\"flowchart\": {\"wrappingWidth\": 20}, \"themeVariables\": {\"fontSize\": \"96px\"}}}%%\nflowchart TB\n",
+    );
+    for i in 0..100 {
+        src.push_str(&format!("  n{i}[\"`{}`\"]\n", "x".repeat(3900)));
+    }
+    let start = Instant::now();
+    let r = draw(&src, &Limits::default());
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    // The picture would be far too tall, and says so.
+    assert!(matches!(r, Err(Error::Limit(_))));
+    // What is cut is all there, in order.
+    let scene = draw(
+        "%%{init: {\"flowchart\": {\"wrappingWidth\": 60}}}%%\nflowchart TB\n  A[\"`abcdefghijklmnopqrstuvwxyz0123456789`\"]",
+        &Limits::default(),
+    )
+    .unwrap();
+    let xml = read_xml(&scene.to_svg()).unwrap();
+    let joined: String = xml.text.split_whitespace().collect();
+    assert!(
+        joined.contains("abcdefghijklmnopqrstuvwxyz0123456789"),
+        "{}",
+        xml.text
+    );
+    assert!(xml.count("text") > 3, "the word was not cut");
+    // An ER diagram measures its cells the same way.
+    let mut er = String::from("erDiagram\n  E {\n");
+    for i in 0..60 {
+        er.push_str(&format!("    {} a{i}\n", "y".repeat(3900)));
+    }
+    er.push_str("  }\n  style E font-size:200px\n");
+    let start = Instant::now();
+    let _ = draw(&er, &Limits::default());
+    assert!(
+        start.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn many_statements_on_one_line_are_read_quickly() {
+    let mut src = String::from("sequenceDiagram\n  participant A\n  ");
+    src.push_str(&"A->>A: x;".repeat(3000));
+    src.push_str(" A->>");
+    let start = Instant::now();
+    let said = input_error(&src);
+    assert!(
+        start.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        start.elapsed()
+    );
+    // The column counts every statement before the one that is wrong.
+    assert!(
+        said.starts_with("line 3, column 27004:"),
+        "{}",
+        &said[..said.len().min(80)]
+    );
+    let mut src = String::from("sequenceDiagram\n");
+    src.push_str(&"link;".repeat(200_000));
+    let start = Instant::now();
+    let _ = iteru::read(&src, &Limits::default());
+    assert!(
+        start.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn a_long_line_of_small_text_is_all_painted() {
+    // A run with more outline points than one path may have was dropped
+    // from the PNG without a word.
+    let text = "@".repeat(3900);
+    let json = format!(
+        r##"{{"width": 4000, "height": 12, "background": "#ffffff", "kind": "flowchart",
+        "items": [{{"type":"text","x":2,"y":8,"size":1,"width":3960,"runs":[{{"text":"{text}","color":"#000000","width":3960}}]}}]}}"##
+    );
+    let scene: iteru::Scene = serde_json::from_str(&json).unwrap();
+    let pic = read_png(&scene.to_png(4.0, &Limits::default()).unwrap());
+    let ink = |from: u32, to: u32| {
+        (from..to)
+            .flat_map(|x| (0..pic.height).map(move |y| (x, y)))
+            .filter(|&(x, y)| pic.pixel(x, y)[0] < 200)
+            .count()
+    };
+    // There is ink at the start, in the middle and near the end of the run.
+    assert!(ink(8, 400) > 20, "no ink at the start");
+    assert!(ink(7800, 8200) > 20, "no ink in the middle");
+    assert!(ink(15000, 15600) > 20, "no ink near the end");
+}
+
+#[test]
+fn an_edge_from_a_frame_to_itself_is_refused() {
+    let said = input_error("flowchart TB\n  subgraph S\n    A\n  end\n  S --> S");
+    assert!(said.contains("with itself"), "{said}");
+    let said = input_error("stateDiagram-v2\n  state S {\n    A --> B\n  }\n  S --> S");
+    assert!(said.contains("with itself"), "{said}");
+    // A node, and a state without states inside, may lead to itself.
+    picture("flowchart TB\n  A --> A");
+    picture("stateDiagram-v2\n  A --> A : again");
+}
+
+#[test]
+fn errors_are_short_and_name_what_is_known() {
+    let long = "z".repeat(200_000);
+    for json in [
+        format!(
+            r#"{{"iteru":1,"kind":"flowchart","nodes":[{{"id":"a","style":{{"fill":"{long}"}}}}]}}"#
+        ),
+        format!(r#"{{"iteru":1,"kind":"flowchart","{long}":1}}"#),
+        format!(r#"{{"iteru":1,"kind":"flowchart","nodes":[{{"id":"a","shape":"{long}"}}]}}"#),
+        format!(r#"{{"iteru":1,"kind":"flowchart","nodes":"{long}"}}"#),
+        format!(r#"{{"iteru":1,"kind":"{long}"}}"#),
+        format!(
+            r#"{{"iteru":1,"kind":"flowchart","nodes":[{{"id":"a"}}],"edges":[{{"from":"a","to":"{long}"}}]}}"#
+        ),
+        format!(r#"{{"iteru":1,"kind":"flowchart","nodes":[{{"id":"{long}"}}]}}"#),
+        format!(r#"{{"iteru":1,"kind":"flowchart" {long}"#),
+    ] {
+        let said = input_error(&json);
+        assert!(said.len() < 2000, "an error of {} bytes", said.len());
+    }
+    for src in [
+        format!("flowchart TB\n  A --> B\n  {long} ==== |"),
+        format!("{long}\n"),
+        format!("sequenceDiagram\n  A->>B: hi\n  {long}"),
+        format!("classDiagram\n  A {long} B"),
+        format!("stateDiagram-v2\n  A {long} B"),
+        format!("erDiagram\n  A {long} B"),
+    ] {
+        if let Err(e) = iteru::read(&src, &Limits::default()) {
+            let n = e.to_string().len();
+            assert!(n < 2000, "an error of {n} bytes");
+        }
+    }
+    // A key with backticks does not confuse the list of known fields.
+    let said =
+        input_error(r#"{"iteru":1,"kind":"flowchart","nodes":[{"id":"a","la`bel`, `x`":1}]}"#);
+    assert!(said.contains("the fields here are: id, label,"), "{said}");
+    // At the top, the fields every kind has are suggested too.
+    let said = input_error(r#"{"iteru":1,"kind":"flowchart","titel":"x"}"#);
+    assert!(said.contains("did you mean \"title\"?"), "{said}");
+    let said = input_error(r#"{"iteru":1,"kind":"er","acc_desc":"x"}"#);
+    assert!(said.contains("did you mean \"acc_descr\"?"), "{said}");
+    // Text that looks like the reader's own ending stays in the message.
+    let said = input_error(
+        r#"{"iteru":1,"kind":"flowchart","nodes":[{"id":"a","shape":"x at line 9 column 9"}]}"#,
+    );
+    assert!(said.contains("x at line 9 column 9"), "{said}");
+}
+
+#[test]
+fn numbers_far_out_stay_harmless() {
+    let json = r##"{
+      "width": 100, "height": 100, "background": "#ffffff", "kind": "flowchart",
+      "items": [
+        {"type":"shape","geom":{"kind":"rect","x":-1e306,"y":-1e306,"width":2e306,"height":2e306},"fill":"#ff0000"},
+        {"type":"shape","geom":{"kind":"line","from":[-1e300,50],"to":[1e300,50]},"stroke":{"paint":"#0000ff","thickness":4}},
+        {"type":"shape","geom":{"kind":"polygon","points":[[-1e40,-1e40],[1e40,-1e40],[1e40,1e40],[-1e40,1e40]]},"fill":"#00ff0040"}
+      ]
+    }"##;
+    let scene: iteru::Scene = serde_json::from_str(json).unwrap();
+    let svg = scene.to_svg();
+    check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+    assert!(
+        !svg.contains("inf") && !svg.contains("NaN"),
+        "a number that is none"
+    );
+    assert!(svg.len() < 4000, "{} bytes", svg.len());
+    let pic = read_png(&scene.to_png(1.0, &Limits::default()).unwrap());
+    // The shapes reach across the picture, so they are painted, not dropped.
+    let p = pic.pixel(50, 20);
+    assert!(p[0] > 150 && p[2] < 120, "{p:?}");
+    let p = pic.pixel(50, 50);
+    assert!(p[2] > 150 && p[0] < 120, "{p:?}");
 }

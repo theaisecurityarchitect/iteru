@@ -19,7 +19,10 @@ impl Serialize for Color {
 impl<'de> Deserialize<'de> for Color {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
-        Color::parse(&s).ok_or_else(|| serde::de::Error::custom(format!("\"{s}\" is not a colour")))
+        Color::parse(&s).ok_or_else(|| {
+            let shown: String = s.chars().take(40).collect();
+            serde::de::Error::custom(format!("\"{shown}\" is not a colour"))
+        })
     }
 }
 

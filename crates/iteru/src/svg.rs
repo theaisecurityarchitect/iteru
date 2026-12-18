@@ -15,6 +15,9 @@ fn num(out: &mut String, v: f64) {
         out.push('0');
         return;
     }
+    // Nothing in a picture is this far out; beyond it the digits would only
+    // fill the file.
+    let v = v.clamp(-1.0e12, 1.0e12);
     let r = (v * 1000.0).round() / 1000.0;
     if r == r.trunc() && r.abs() < 1e15 {
         let _ = write!(out, "{}", r as i64);

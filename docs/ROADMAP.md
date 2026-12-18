@@ -43,7 +43,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Entity relationship diagram: entities with attributes, keys and comments, relationships with all cardinalities, aliases, direction, classes and styles
 - [x] Class diagram: classes with attributes, methods, visibility, static and abstract members, type parameters and annotations; all relations with labels and cardinalities, lollipop interfaces; notes; namespaces, also nested; direction, styles and style classes
 - [ ] Class diagram: a layout that keeps diagrams with namespaces compact
-- [ ] State diagram
+- [x] State diagram: states with texts, start and end, choices, forks and joins, states inside states, regions that run side by side, transitions with labels and to the state itself, notes, direction, styles and classes
+- [ ] State diagram: a direction of its own inside a state; notes to the left and right in diagrams that run sideways
 - [ ] Gantt chart
 - [ ] Pie chart
 - [ ] XY chart

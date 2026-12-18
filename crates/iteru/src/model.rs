@@ -475,8 +475,8 @@ pub struct Subgraph {
     /// Whether the title is Markdown.
     #[serde(default, skip_serializing_if = "is_false")]
     pub markdown: bool,
-    /// The direction inside, if it differs. It takes effect when no edge
-    /// joins a member to something outside.
+    /// The direction asked for inside. It is kept; the layout uses the
+    /// direction of the diagram everywhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
     /// The names of the nodes and subgraphs in it.
@@ -1069,6 +1069,119 @@ pub struct ClassDiagram {
 }
 
 // ---------------------------------------------------------------------------
+// State diagram
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// What a state is.
+    #[derive(Default)]
+    pub enum StateKind {
+        /// A state with a name.
+        #[default]
+        State = "state",
+        /// Where things begin: a filled dot.
+        Start = "start",
+        /// Where things end: a dot in a ring.
+        End = "end",
+        /// A decision between ways on: a diamond.
+        Choice = "choice",
+        /// One way in, several ways on at once: a bar.
+        Fork = "fork",
+        /// Several ways in, one way on: a bar.
+        Join = "join",
+        /// One of several parts of a state that run side by side.
+        Region = "region",
+    }
+}
+
+/// A state. With `members` it is a frame around other states.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct State {
+    /// The name transitions use.
+    pub id: String,
+    /// The text shown. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// What the state is.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub kind: StateKind,
+    /// Names of the states inside this one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    /// The direction asked for inside this state. It is kept; the layout
+    /// uses the direction of the diagram everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    /// Names of classes whose style the state takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Style of this state alone.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// A way from one state to another.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Transition {
+    /// The state the transition leaves.
+    pub from: String,
+    /// The state the transition enters.
+    pub to: String,
+    /// The text on the arrow.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+}
+
+string_enum! {
+    /// The side of a state a note stands on.
+    #[derive(Default)]
+    pub enum NoteSide {
+        /// Right of the state.
+        #[default]
+        RightOf = "right-of" | "right",
+        /// Left of the state.
+        LeftOf = "left-of" | "left",
+    }
+}
+
+/// A remark beside a state.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StateNote {
+    /// The text.
+    pub text: String,
+    /// The state the note belongs to.
+    #[serde(rename = "for")]
+    pub target: String,
+    /// The side of the state the note stands on.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub position: NoteSide,
+}
+
+/// A state diagram.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StateDiagram {
+    /// The direction of layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    /// The states.
+    #[serde(default)]
+    pub states: Vec<State>,
+    /// The transitions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transitions: Vec<Transition>,
+    /// The notes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<StateNote>,
+    /// Styles by class name. The class "default" applies to every state.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Style>,
+}
+
+// ---------------------------------------------------------------------------
 // All kinds
 // ---------------------------------------------------------------------------
 
@@ -1083,10 +1196,12 @@ pub enum Diagram {
     Er(Er),
     /// A class diagram.
     Class(ClassDiagram),
+    /// A state diagram.
+    State(StateDiagram),
 }
 
 /// The kinds of diagram as named in JSON.
-pub const KINDS: &[&str] = &["flowchart", "sequence", "er", "class"];
+pub const KINDS: &[&str] = &["flowchart", "sequence", "er", "class", "state"];
 
 impl Diagram {
     /// The kind as named in JSON.
@@ -1096,6 +1211,7 @@ impl Diagram {
             Self::Sequence(_) => "sequence",
             Self::Er(_) => "er",
             Self::Class(_) => "class",
+            Self::State(_) => "state",
         }
     }
 }

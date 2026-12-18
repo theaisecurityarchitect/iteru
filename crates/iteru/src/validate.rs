@@ -6,11 +6,15 @@ use std::collections::{HashMap, HashSet};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    ClassDiagram, Diagram, Document, Er, Flowchart, NotePosition, SeqEvent, Sequence, Style,
+    ClassDiagram, Diagram, Document, Er, Flowchart, NotePosition, SeqEvent, Sequence, StateDiagram,
+    StateKind, Style,
 };
 
 /// The longest name a node, participant or class may have, in characters.
 pub const MAX_ID_CHARS: usize = 256;
+
+/// The most problems that are reported at once.
+const MAX_PROBLEMS: usize = 20;
 
 struct Checker<'a> {
     limits: &'a Limits,
@@ -20,7 +24,7 @@ struct Checker<'a> {
 
 impl Checker<'_> {
     fn problem(&mut self, path: String, message: String, hint: Option<String>) {
-        if self.problems.len() < 20 {
+        if self.problems.len() < MAX_PROBLEMS {
             self.problems
                 .push(Problem::at_path(path, message).hint_opt(hint));
         }
@@ -89,6 +93,11 @@ impl Checker<'_> {
     }
 
     fn unknown(&mut self, path: String, what: &str, name: &str, known: &HashSet<&str>) {
+        // Past the last problem that is reported there is nothing to look
+        // up: finding the closest name costs time for every name there is.
+        if self.problems.len() >= MAX_PROBLEMS {
+            return;
+        }
         let shown: String = name.chars().take(40).collect();
         let mut names: Vec<&str> = known.iter().copied().collect();
         names.sort_unstable();
@@ -246,6 +255,18 @@ impl Checker<'_> {
                         "join the subgraph with something outside it, or two things inside it"
                             .into(),
                     ),
+                );
+            }
+            // Nor a subgraph with itself: the loop would have to hang on one
+            // of the nodes inside.
+            if e.from == e.to && f.subgraphs.iter().any(|s| s.id == e.from) {
+                self.problem(
+                    format!("/edges/{i}"),
+                    format!(
+                        "an edge cannot join the subgraph \"{}\" with itself",
+                        short(&e.from)
+                    ),
+                    Some("join a node inside it with itself".into()),
                 );
             }
         }
@@ -629,6 +650,186 @@ impl Checker<'_> {
         }
         Ok(())
     }
+
+    fn state(&mut self, d: &StateDiagram) -> Result<()> {
+        let l = self.limits;
+        Limits::check("the number of states", d.states.len(), l.max_nodes)?;
+        Limits::check(
+            "the number of transitions",
+            d.transitions.len(),
+            l.max_edges,
+        )?;
+        Limits::check("the number of notes", d.notes.len(), l.max_nodes)?;
+        Limits::check("the number of classes", d.classes.len(), l.max_nodes)?;
+        let mut names: HashSet<&str> = HashSet::new();
+        let mut index: HashMap<&str, usize> = HashMap::new();
+        for (i, s) in d.states.iter().enumerate() {
+            let p = format!("/states/{i}");
+            self.id(&format!("{p}/id"), &s.id);
+            if !names.insert(&s.id) {
+                self.problem(
+                    format!("{p}/id"),
+                    format!("the name \"{}\" is used twice", short(&s.id)),
+                    None,
+                );
+            }
+            index.insert(&s.id, i);
+            self.opt_label(&format!("{p}/label"), s.label.as_ref())?;
+            self.style(&format!("{p}/style"), &s.style);
+            Limits::check("the number of classes of a state", s.classes.len(), 32)?;
+            Limits::check(
+                "the number of members of a state",
+                s.members.len(),
+                l.max_nodes,
+            )?;
+            let frame = matches!(s.kind, StateKind::State | StateKind::Region);
+            if !frame && !s.members.is_empty() {
+                self.problem(
+                    format!("{p}/members"),
+                    format!(
+                        "a state of the kind \"{}\" holds no other states",
+                        s.kind.as_str()
+                    ),
+                    Some("only the kinds \"state\" and \"region\" have members".into()),
+                );
+            }
+        }
+        // Every state is in at most one other state, and none is inside
+        // itself.
+        let mut parent: HashMap<&str, usize> = HashMap::new();
+        for (i, s) in d.states.iter().enumerate() {
+            for (j, m) in s.members.iter().enumerate() {
+                let p = format!("/states/{i}/members/{j}");
+                if !names.contains(m.as_str()) {
+                    self.unknown(p, "state", m, &names);
+                } else if m == &s.id {
+                    self.problem(p, "a state cannot be a member of itself".into(), None);
+                } else if let Some(prev) = parent.insert(m, i)
+                    && prev != i
+                {
+                    self.problem(
+                        p,
+                        format!(
+                            "\"{}\" is already in state \"{}\"",
+                            short(m),
+                            short(&d.states[prev].id)
+                        ),
+                        Some("a state is inside one other state at most".into()),
+                    );
+                }
+            }
+        }
+        for (i, s) in d.states.iter().enumerate() {
+            let mut depth = 1;
+            let mut cur = s.id.as_str();
+            while let Some(&p) = parent.get(cur) {
+                depth += 1;
+                if depth > d.states.len() + 1 {
+                    self.problem(
+                        format!("/states/{i}"),
+                        "states contain one another in a ring".into(),
+                        None,
+                    );
+                    break;
+                }
+                cur = d.states[p].id.as_str();
+            }
+            if depth <= d.states.len() + 1 {
+                Limits::check("the nesting of states", depth, l.max_depth)?;
+            }
+            // A region is a part of a state, so it must be inside one.
+            if s.kind == StateKind::Region && !parent.contains_key(s.id.as_str()) {
+                self.problem(
+                    format!("/states/{i}/kind"),
+                    "a region must be a member of a state".into(),
+                    Some("name it in the \"members\" of the state it is a part of".into()),
+                );
+            }
+        }
+        let inside = |inner: &str, outer: &str| {
+            let mut cur = inner;
+            for _ in 0..=d.states.len() {
+                match parent.get(cur) {
+                    Some(&p) if d.states[p].id == outer => return true,
+                    Some(&p) => cur = d.states[p].id.as_str(),
+                    None => return false,
+                }
+            }
+            false
+        };
+        for (i, t) in d.transitions.iter().enumerate() {
+            let mut known = true;
+            for (field, name) in [("from", &t.from), ("to", &t.to)] {
+                if !names.contains(name.as_str()) {
+                    self.unknown(format!("/transitions/{i}/{field}"), "state", name, &names);
+                    known = false;
+                }
+            }
+            self.label(&format!("/transitions/{i}/label"), &t.label)?;
+            if known && (inside(&t.from, &t.to) || inside(&t.to, &t.from)) {
+                self.problem(
+                    format!("/transitions/{i}"),
+                    format!(
+                        "a transition cannot join \"{}\" and \"{}\": one is inside the other",
+                        short(&t.from),
+                        short(&t.to)
+                    ),
+                    Some(
+                        "join the outer state with a state outside it, or two states inside it"
+                            .into(),
+                    ),
+                );
+            }
+            if known
+                && t.from == t.to
+                && index
+                    .get(t.from.as_str())
+                    .is_some_and(|&k| !d.states[k].members.is_empty())
+            {
+                self.problem(
+                    format!("/transitions/{i}"),
+                    format!(
+                        "a transition cannot join \"{}\" with itself, because it has states inside",
+                        short(&t.from)
+                    ),
+                    Some("join a state inside it with itself".into()),
+                );
+            }
+            if known
+                && index
+                    .get(t.to.as_str())
+                    .is_some_and(|&k| d.states[k].kind == StateKind::Start)
+            {
+                self.problem(
+                    format!("/transitions/{i}/to"),
+                    "a transition cannot end at a start".into(),
+                    Some("use a state of the kind \"end\"".into()),
+                );
+            }
+            if known
+                && index
+                    .get(t.from.as_str())
+                    .is_some_and(|&k| d.states[k].kind == StateKind::End)
+            {
+                self.problem(
+                    format!("/transitions/{i}/from"),
+                    "a transition cannot begin at an end".into(),
+                    Some("use a state of the kind \"start\"".into()),
+                );
+            }
+        }
+        for (i, n) in d.notes.iter().enumerate() {
+            self.label(&format!("/notes/{i}/text"), &n.text)?;
+            if !names.contains(n.target.as_str()) {
+                self.unknown(format!("/notes/{i}/for"), "state", &n.target, &names);
+            }
+        }
+        for (name, st) in &d.classes {
+            self.id(&format!("/classes/{name}"), name);
+            self.style(&format!("/classes/{name}"), st);
+        }
+        Ok(())
+    }
 }
 
 fn short(s: &str) -> String {
@@ -653,6 +854,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::Sequence(s) => c.sequence(s)?,
         Diagram::Er(e) => c.er(e)?,
         Diagram::Class(d) => c.class(d)?,
+        Diagram::State(d) => c.state(d)?,
     }
     Limits::check(
         "the amount of text in characters",

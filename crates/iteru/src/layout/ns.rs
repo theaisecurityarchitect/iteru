@@ -87,7 +87,9 @@ impl Solver<'_> {
             }
         }
         if done != self.n {
-            return Err(Error::Limit("the layout graph has a cycle".into()));
+            return Err(Error::Limit(
+                "the layout could not be solved: what it has to keep apart runs in a ring".into(),
+            ));
         }
         Ok(())
     }

@@ -14,6 +14,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/sequence.mmd"),
     include_str!("fixtures/er.mmd"),
     include_str!("fixtures/class.mmd"),
+    include_str!("fixtures/state.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -645,6 +646,14 @@ fn mutated_diagrams_do_no_harm() {
         "flowchart TB\n",
         "sequenceDiagram\n",
         "erDiagram\n",
+        "stateDiagram-v2\n",
+        "[*]",
+        "<<choice>>",
+        "\n--\n",
+        "state ",
+        "note right of ",
+        "end note\n",
+        "}",
     ];
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let mut pictures = 0;
@@ -900,4 +909,229 @@ fn class_diagram_json_is_checked() {
     }
     assert!(!xml.text.contains("alert"));
     read_png(&scene.to_png(1.0, &d).unwrap());
+}
+
+// --- State diagrams ----------------------------------------------------------
+
+#[test]
+fn limits_on_the_parts_of_a_state_diagram() {
+    let few = Limits {
+        max_nodes: 3,
+        max_edges: 2,
+        max_depth: 2,
+        max_label_chars: 30,
+        ..Limits::default()
+    };
+    let read = |src: &str| iteru::read(src, &few).map(|_| ());
+    is_limit_of(
+        read("stateDiagram-v2\n  state A\n  state B\n  state C\n  state D"),
+        "states",
+    );
+    // The dots of a start and an end are states too.
+    is_limit_of(
+        read("stateDiagram-v2\n  [*] --> A\n  A --> B\n  B --> [*]"),
+        "states",
+    );
+    is_limit_of(
+        read("stateDiagram-v2\n  A --> B\n  B --> A\n  A --> A"),
+        "transitions",
+    );
+    is_limit_of(
+        read(
+            "stateDiagram-v2\n  note right of A : a\n  note right of A : b\n  note right of A : c\n  note right of A : d",
+        ),
+        "notes",
+    );
+    is_limit_of(
+        read("stateDiagram-v2\n  state A {\n  state B {\n  state C {\n  D\n  }\n  }\n  }"),
+        "nesting of states",
+    );
+    is_limit_of(
+        read(
+            "stateDiagram-v2\n  classDef a fill:#fff\n  classDef b fill:#fff\n  classDef c fill:#fff\n  classDef d fill:#fff",
+        ),
+        "classes",
+    );
+    let long = "x".repeat(31);
+    for src in [
+        format!("stateDiagram-v2\n  A : {long}"),
+        format!("stateDiagram-v2\n  state \"{long}\" as A"),
+        format!("stateDiagram-v2\n  A --> B : {long}"),
+        format!("stateDiagram-v2\n  note right of A : {long}"),
+        format!("stateDiagram-v2\n  note left of A\n  {long}\n  end note"),
+    ] {
+        is_limit_of(read(&src), "length of");
+    }
+    // A state has a bounded number of regions, however many states are allowed.
+    let d = Limits::default();
+    let mut src = String::from("stateDiagram-v2\n  state A {\n");
+    for i in 0..70 {
+        src.push_str(&format!("    s{i}\n    --\n"));
+    }
+    src.push_str("    last\n  }\n");
+    is_limit_of(iteru::read(&src, &d).map(|_| ()), "regions");
+
+    // The same limits hold for JSON.
+    let json = |body: &str| {
+        iteru::read(&format!(r#"{{"iteru":1,"kind":"state",{body}}}"#), &few).map(|_| ())
+    };
+    is_limit_of(
+        json(r#""states":[{"id":"A"},{"id":"B"},{"id":"C"},{"id":"D"}]"#),
+        "states",
+    );
+    is_limit_of(
+        json(
+            r#""states":[{"id":"A"}],"transitions":[{"from":"A","to":"A"},{"from":"A","to":"A"},{"from":"A","to":"A"}]"#,
+        ),
+        "transitions",
+    );
+    is_limit_of(
+        json(
+            r#""states":[{"id":"A"}],"notes":[{"text":"a","for":"A"},{"text":"a","for":"A"},{"text":"a","for":"A"},{"text":"a","for":"A"}]"#,
+        ),
+        "notes",
+    );
+    is_limit_of(
+        json(r#""states":[{"id":"A","members":["B","B","B","B"]},{"id":"B"}]"#),
+        "members of a state",
+    );
+    is_limit_of(
+        json(r#""states":[{"id":"A","members":["B"]},{"id":"B","members":["C"]},{"id":"C"}]"#),
+        "nesting of states",
+    );
+    is_limit_of(
+        json(&format!(r#""states":[{{"id":"A","label":"{long}"}}]"#)),
+        "length of",
+    );
+    is_limit_of(
+        json(&format!(
+            r#""states":[{{"id":"A"}}],"notes":[{{"text":"{long}","for":"A"}}]"#
+        )),
+        "length of",
+    );
+    let many = (0..33)
+        .map(|i| format!("\"c{i}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    let r = iteru::read(
+        &format!(r#"{{"iteru":1,"kind":"state","states":[{{"id":"A","classes":[{many}]}}]}}"#),
+        &d,
+    );
+    is_limit_of(r.map(|_| ()), "classes of a state");
+}
+
+#[test]
+fn state_diagram_json_is_checked() {
+    let d = Limits::default();
+    let problem = |body: &str| {
+        let src = format!(r#"{{"iteru":1,"kind":"state",{body}}}"#);
+        match iteru::read(&src, &d) {
+            Err(Error::Input(p)) => p[0].clone(),
+            Err(e) => panic!("{e}"),
+            Ok(_) => panic!("read: {src}"),
+        }
+    };
+    let p = problem(r#""states":[{"id":"Open"}],"transitions":[{"from":"Open","to":"Opn"}]"#);
+    assert_eq!(p.path, "/transitions/0/to");
+    assert_eq!(p.hint.as_deref(), Some("did you mean \"Open\"?"));
+    let p = problem(r#""states":[{"id":"A"},{"id":"A"}]"#);
+    assert_eq!(p.path, "/states/1/id");
+    let p = problem(r#""states":[{"id":""}]"#);
+    assert_eq!(p.path, "/states/0/id");
+    let p = problem(r#""states":[{"id":"A"}],"notes":[{"text":"x","for":"B"}]"#);
+    assert_eq!(p.path, "/notes/0/for");
+    let p = problem(r#""states":[{"id":"A","members":["B"]}]"#);
+    assert_eq!(p.path, "/states/0/members/0");
+    let p = problem(r#""states":[{"id":"A","members":["A"]}]"#);
+    assert!(p.message.contains("member of itself"), "{}", p.message);
+    let p = problem(r#""states":[{"id":"A","members":["B"]},{"id":"B","members":["A"]}]"#);
+    assert!(p.message.contains("ring"), "{}", p.message);
+    let p =
+        problem(r#""states":[{"id":"A","members":["C"]},{"id":"B","members":["C"]},{"id":"C"}]"#);
+    assert!(p.message.contains("already in state"), "{}", p.message);
+    let p = problem(r#""states":[{"id":"A","kind":"region"}]"#);
+    assert_eq!(p.path, "/states/0/kind");
+    let p = problem(r#""states":[{"id":"A","kind":"choice","members":["B"]},{"id":"B"}]"#);
+    assert_eq!(p.path, "/states/0/members");
+    let p = problem(r#""states":[{"id":"A","kind":"choise"}]"#);
+    assert_eq!(p.hint.as_deref(), Some("did you mean \"choice\"?"));
+    let p = problem(
+        r#""states":[{"id":"A","members":["B"]},{"id":"B"}],"transitions":[{"from":"A","to":"B"}]"#,
+    );
+    assert!(p.message.contains("inside the other"), "{}", p.message);
+    let p = problem(
+        r#""states":[{"id":"A","members":["B"]},{"id":"B"}],"transitions":[{"from":"A","to":"A"}]"#,
+    );
+    assert!(p.message.contains("with itself"), "{}", p.message);
+    let p = problem(
+        r#""states":[{"id":"s","kind":"start"},{"id":"A"}],"transitions":[{"from":"A","to":"s"}]"#,
+    );
+    assert_eq!(p.path, "/transitions/0/to");
+    let p = problem(
+        r#""states":[{"id":"e","kind":"end"},{"id":"A"}],"transitions":[{"from":"e","to":"A"}]"#,
+    );
+    assert_eq!(p.path, "/transitions/0/from");
+    let p = problem(r#""states":[{"id":"A"}],"notes":[{"text":"x","for":"A","position":"over"}]"#);
+    assert_eq!(p.path, "/notes/0/position");
+    let p = problem(r#""states":[{"id":"A","style":{"size":1000}}]"#);
+    assert_eq!(p.path, "/states/0/style/size");
+    let p = problem(r#""states":[{"id":"A","text":"x"}]"#);
+    assert!(p.message.contains("unknown field"), "{}", p.message);
+
+    // What is written is what is read, and it draws in every direction.
+    for direction in ["TB", "BT", "LR", "RL"] {
+        let src = format!(
+            r##"{{"iteru":1,"kind":"state","direction":"{direction}",
+      "states":[
+        {{"id":"go","kind":"start"}},
+        {{"id":"Idle","label":"Waiting <script>alert(1)</script>","classes":["calm"]}},
+        {{"id":"Work","members":["one","two"]}},
+        {{"id":"one","kind":"region","members":["Dig","pick"]}},
+        {{"id":"two","kind":"region","members":["Sing"]}},
+        {{"id":"Dig","style":{{"fill":"#ffeeee"}}}},
+        {{"id":"pick","kind":"choice"}},
+        {{"id":"Sing"}},
+        {{"id":"split","kind":"fork"}},
+        {{"id":"meet","kind":"join"}},
+        {{"id":"stop","kind":"end"}}],
+      "transitions":[
+        {{"from":"go","to":"Idle"}},
+        {{"from":"Idle","to":"split","label":"wake"}},
+        {{"from":"split","to":"Work"}},
+        {{"from":"split","to":"meet"}},
+        {{"from":"Dig","to":"pick","label":"hit"}},
+        {{"from":"pick","to":"Dig"}},
+        {{"from":"Sing","to":"Sing","label":"again"}},
+        {{"from":"Work","to":"meet"}},
+        {{"from":"meet","to":"stop"}}],
+      "notes":[
+        {{"text":"Most of the day","for":"Idle","position":"left-of"}},
+        {{"text":"Loud","for":"Sing"}},
+        {{"text":"Two things at once","for":"Work"}}],
+      "classes":{{"calm":{{"stroke":{{"paint":"#0000ff","thickness":3}}}}}}}}"##
+        );
+        let doc = iteru::read(&src, &d).unwrap();
+        let again = iteru::read(&doc.to_json(), &d).unwrap();
+        assert_eq!(doc, again);
+        let scene = iteru::render(&doc, &d).unwrap();
+        let svg = scene.to_svg();
+        let xml = read_xml(&svg).unwrap();
+        check_svg_is_harmless(&xml).unwrap();
+        for text in [
+            "Waiting",
+            "Work",
+            "Dig",
+            "hit",
+            "again",
+            "Loud",
+            "Two things at once",
+        ] {
+            assert!(
+                xml.text.contains(text),
+                "{direction}: the SVG lacks {text:?}"
+            );
+        }
+        assert!(!xml.text.contains("alert"));
+        read_png(&scene.to_png(1.0, &d).unwrap());
+    }
 }

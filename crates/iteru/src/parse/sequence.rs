@@ -626,13 +626,23 @@ pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Res
         let line_start = c.pos();
         let (line_no, col) = c.line_col(line_start);
         let line = c.take_line();
+        // Columns are counted on from the statement before, so that a line
+        // of many statements is not counted from its start for each.
+        let (mut counted_to, mut counted) = (0, 0);
         for (offset, piece) in statements(line) {
             let lead = piece.len() - piece.trim_start().len();
             let text = piece.trim();
             if text.is_empty() {
                 continue;
             }
-            let column = col + line[..offset + lead].chars().count();
+            let at = offset + lead;
+            if at >= counted_to
+                && let Some(between) = line.get(counted_to..at)
+            {
+                counted += between.chars().count();
+                counted_to = at;
+            }
+            let column = col + counted;
             p.statement(text, (line_no, column), meta)?;
         }
     }

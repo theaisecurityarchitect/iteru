@@ -51,7 +51,10 @@ impl Map {
             }
             None => (x, y),
         };
-        Vector::new((x * self.scale) as f32, (y * self.scale) as f32)
+        // Far beyond any picture, but still a number an f32 can hold: a
+        // shape that reaches that far is cut at the edge, not dropped.
+        let far = |v: f64| v.clamp(-1.0e9, 1.0e9) as f32;
+        Vector::new(far(x * self.scale), far(y * self.scale))
     }
 
     fn point(&self, p: Point) -> Vector {
@@ -342,6 +345,17 @@ impl Canvas {
                 sink.dx = x + p.x;
                 sink.dy = t.y - p.y;
                 fonts.outline(g, run.bold, &mut sink);
+                // A long run is painted in pieces: a path has a limit, and
+                // text beyond it must not vanish.
+                if sink.commands.len() > MAX_PATH_POINTS / 4 {
+                    self.paint(
+                        &mut sink.commands,
+                        Style::Fill(Fill::NonZero),
+                        1.0,
+                        run.color,
+                    );
+                    sink.commands.clear();
+                }
             }
             self.paint(
                 &mut sink.commands,

@@ -611,52 +611,37 @@ impl TextBlock {
                         line_w = 0.0;
                     }
                     // A single word wider than the line is cut into pieces.
-                    while line.is_empty() && w.width > max && w.text.chars().count() > 1 {
+                    // Each character is measured once and the pieces are
+                    // filled from the front, so that the work grows with
+                    // the length of the word and not with its square.
+                    if line.is_empty() && w.width > max && w.text.chars().count() > 1 {
                         let bold = look(w.span).0;
-                        // The longest start of the word that fits: found by
-                        // doubling and then halving, so that a long word is
-                        // not measured once for each of its characters.
-                        let ends: Vec<usize> = w
-                            .text
-                            .char_indices()
-                            .map(|(i, c)| i + c.len_utf8())
-                            .collect();
-                        let fits =
-                            |k: usize| fonts.width(&w.text[..ends[k - 1]], size, bold) <= max;
-                        let n = ends.len();
-                        let mut over = 2;
-                        while over < n && fits(over) {
-                            over *= 2;
-                        }
-                        // `under` characters fit (or it is the single first
-                        // one), `over` do not (or it is past the end).
-                        let mut under = over / 2;
-                        let mut over = over.min(n + 1);
-                        while under + 1 < over {
-                            let mid = under + (over - under) / 2;
-                            if mid <= n && fits(mid) {
-                                under = mid;
-                            } else {
-                                over = mid;
+                        let mut pieces: Vec<String> = Vec::new();
+                        let mut piece = String::new();
+                        let mut piece_w = 0.0;
+                        let mut buf = [0u8; 4];
+                        for ch in w.text.chars() {
+                            let cw = fonts.width(ch.encode_utf8(&mut buf), size, bold);
+                            if !piece.is_empty() && piece_w + cw > max {
+                                pieces.push(std::mem::take(&mut piece));
+                                piece_w = 0.0;
                             }
+                            piece.push(ch);
+                            piece_w += cw;
                         }
-                        let cut = ends[under - 1];
-                        if cut == 0 || cut >= w.text.len() {
-                            break;
+                        for text in pieces {
+                            line.push(Word {
+                                span: w.span,
+                                width: fonts.width(&text, size, bold),
+                                text,
+                                space_before: false,
+                            });
+                            emit(&mut line, &mut lines);
                         }
-                        let head: String = w.text[..cut].to_string();
-                        let tail: String = w.text[cut..].to_string();
-                        line.push(Word {
-                            span: w.span,
-                            width: fonts.width(&head, size, bold),
-                            text: head,
-                            space_before: false,
-                        });
-                        emit(&mut line, &mut lines);
                         w = Word {
                             span: w.span,
-                            width: fonts.width(&tail, size, bold),
-                            text: tail,
+                            width: fonts.width(&piece, size, bold),
+                            text: piece,
                             space_before: false,
                         };
                     }

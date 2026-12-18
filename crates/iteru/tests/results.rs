@@ -12,6 +12,7 @@ const SHAPES: &str = include_str!("fixtures/flowchart_shapes.mmd");
 const SEQUENCE: &str = include_str!("fixtures/sequence.mmd");
 const ER: &str = include_str!("fixtures/er.mmd");
 const CLASS: &str = include_str!("fixtures/class.mmd");
+const STATE: &str = include_str!("fixtures/state.mmd");
 
 const ALL: &[(&str, &str)] = &[
     ("flowchart", FLOWCHART),
@@ -19,6 +20,7 @@ const ALL: &[(&str, &str)] = &[
     ("sequence", SEQUENCE),
     ("er", ER),
     ("class", CLASS),
+    ("state", STATE),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -461,4 +463,129 @@ fn title_and_description_reach_the_svg() {
     assert!(xml.text.contains("Ordering"));
     assert!(xml.text.contains("How an order <moves> & ends"));
     assert_eq!(xml.attribute("svg", "role"), ["img"]);
+}
+
+#[test]
+fn state_diagram_shows_what_was_written() {
+    use iteru::model::StateKind;
+    let scene = scene_of(STATE);
+    let xml = read_xml(&scene.to_svg()).unwrap();
+    for label in [
+        "Order life cycle",
+        "New",
+        "Waiting for the bank",
+        "submit",
+        "payment ok",
+        "payment failed",
+        "Paid",
+        "Packing",
+        "hand over",
+        "Tracking",
+        "every evening",
+        "Sent as PDF",
+        "Takes up to a minute",
+        "Created by",
+        "the web shop",
+        "Money is in",
+        "rate",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    // Names that only stand for a state with another text are not shown.
+    assert!(!xml.text.contains("Checking"));
+    assert!(!xml.text.contains("[start]"));
+    assert!(!xml.text.contains("from the first click"));
+
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(STATE, &limits).unwrap();
+    let Diagram::State(d) = &doc.diagram else {
+        panic!("a state diagram")
+    };
+    let frame = |s: &&iteru::model::State| !s.members.is_empty();
+    let mut nodes = Vec::new();
+    groups(&scene.items, Role::Node, &mut nodes);
+    let mut ids: Vec<&str> = nodes.iter().filter_map(|g| g.id.as_deref()).collect();
+    ids.sort_unstable();
+    let mut want: Vec<&str> = d
+        .states
+        .iter()
+        .filter(|s| !frame(s))
+        .map(|s| s.id.as_str())
+        .collect();
+    want.sort_unstable();
+    assert_eq!(ids, want);
+    let mut frames = Vec::new();
+    groups(&scene.items, Role::Cluster, &mut frames);
+    let mut ids: Vec<&str> = frames.iter().filter_map(|g| g.id.as_deref()).collect();
+    ids.sort_unstable();
+    let mut want: Vec<&str> = d
+        .states
+        .iter()
+        .filter(frame)
+        .map(|s| s.id.as_str())
+        .collect();
+    want.sort_unstable();
+    assert_eq!(ids, want);
+    assert_eq!(
+        d.states
+            .iter()
+            .filter(|s| s.kind == StateKind::Region)
+            .count(),
+        2
+    );
+    // One line for each transition; the tie of a note is a part of the note.
+    let mut edges = Vec::new();
+    groups(&scene.items, Role::Edge, &mut edges);
+    assert_eq!(edges.len(), d.transitions.len());
+    let mut notes = Vec::new();
+    groups(&scene.items, Role::Note, &mut notes);
+    assert_eq!(notes.len(), 3);
+
+    // States do not lie on one another, and every state is inside the frame
+    // it is a member of.
+    let place = |id: &str| {
+        let g = nodes
+            .iter()
+            .chain(frames.iter())
+            .find(|g| g.id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("no group for {id:?}"));
+        iteru::scene::bounds_of(&g.items).unwrap()
+    };
+    let boxes: Vec<_> = nodes
+        .iter()
+        .chain(notes.iter())
+        .map(|g| iteru::scene::bounds_of(&g.items).unwrap())
+        .collect();
+    for (i, a) in boxes.iter().enumerate() {
+        for b in &boxes[i + 1..] {
+            // The dotted tie of a note ends on the border of its state, so
+            // the two may share the width of a line.
+            let apart = a.x + a.w <= b.x + 1.5
+                || b.x + b.w <= a.x + 1.5
+                || a.y + a.h <= b.y + 1.5
+                || b.y + b.h <= a.y + 1.5;
+            assert!(apart, "two states or notes overlap: {a:?} and {b:?}");
+        }
+    }
+    for s in d.states.iter().filter(frame) {
+        let outer = place(&s.id);
+        for m in &s.members {
+            let inner = place(m);
+            assert!(
+                inner.x >= outer.x - 0.5
+                    && inner.y >= outer.y - 0.5
+                    && inner.x + inner.w <= outer.x + outer.w + 0.5
+                    && inner.y + inner.h <= outer.y + outer.h + 0.5,
+                "{m:?} is not inside {:?}",
+                s.id
+            );
+        }
+    }
+    // The class colours the state.
+    let svg = scene.to_svg();
+    assert!(svg.contains("#ffdddd") && svg.contains("#cc0000"));
+    // The same picture comes from the JSON form.
+    let again = iteru::read(&doc.to_json(), &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
 }

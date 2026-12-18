@@ -13,6 +13,7 @@ pub mod draw;
 mod er;
 mod flowchart;
 mod sequence;
+mod state;
 
 /// Draws a diagram.
 pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
@@ -23,6 +24,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Sequence(s) => sequence::draw(s, &cfg, &deadline)?,
         Diagram::Er(e) => er::draw(e, &cfg, limits, &deadline)?,
         Diagram::Class(c) => class::draw(c, &cfg, limits, &deadline)?,
+        Diagram::State(s) => state::draw(s, &cfg, limits, &deadline)?,
     };
     // The title stands above the diagram, centred.
     if let Some(title) = doc.meta.title.as_deref().filter(|t| !t.trim().is_empty()) {
@@ -57,7 +59,8 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         scene.count(),
         limits.max_scene_items,
     )?;
-    if scene.width > limits.max_dimension || scene.height > limits.max_dimension {
+    // Written so that a size that is not a number is refused too.
+    if !(scene.width <= limits.max_dimension && scene.height <= limits.max_dimension) {
         return Err(Error::limit(
             "the width and height of the picture",
             limits.max_dimension,

@@ -7,7 +7,7 @@ prints the JSON Schema, and `iteru check` says what is wrong with a file.
 The rules are the same everywhere:
 
 - A diagram is one object. `"iteru": 1` is the version of the format and
-  `"kind"` says what follows: `flowchart`, `sequence`, `er` or `class`.
+  `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class` or `state`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -17,7 +17,8 @@ The rules are the same everywhere:
 - In a flowchart an edge may start or end at a subgraph, but not join a
   subgraph with something inside it.
 - Whatever has a default can be left out.
-- Labels are text. `<br>` breaks the line, `<b>`, `<i>`, `<u>` and `<s>` are
+- Labels are text. `<br>` breaks the line, and so do a line break and the
+  two characters `\n`; `<b>`, `<i>`, `<u>` and `<s>` are
   understood, every other HTML tag is dropped, and `<script>` and `<style>`
   go with what they hold. Angle brackets around anything else, as in
   `List<String>`, stay as they are. With `"markdown": true` a label
@@ -187,6 +188,50 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - `link` and `tooltip` on a class are kept as data.
 - The setting `class.hideEmptyMembersBox` draws a class without members as
   its name alone.
+
+## State diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "state",
+  "states": [
+    {"id": "begin", "kind": "start"},
+    {"id": "Idle", "label": "Waiting for work"},
+    {"id": "Busy", "members": ["Reading", "Writing"]},
+    {"id": "Reading"},
+    {"id": "Writing"},
+    {"id": "finish", "kind": "end"}
+  ],
+  "transitions": [
+    {"from": "begin", "to": "Idle"},
+    {"from": "Idle", "to": "Busy", "label": "a job arrives"},
+    {"from": "Reading", "to": "Writing"},
+    {"from": "Busy", "to": "finish"}
+  ],
+  "notes": [{"text": "Most of the day", "for": "Idle", "position": "left-of"}]
+}
+```
+
+- The `kind` of a state is `state`, `start` (a dot), `end` (a dot in a ring),
+  `choice` (a diamond), `fork` or `join` (a bar), or `region`.
+- A state with `members` is a frame around those states, with its text in a
+  band at the top. A state is a member of one other state at most.
+- A `region` is one of the parts of a state that run side by side. It is a
+  member of that state, holds members of its own and is drawn with a dashed
+  frame and no text.
+- A transition joins two states. It may start or end at a frame, but not join
+  a frame with something inside it; it does not end at a `start` and does not
+  begin at an `end`. A plain state may have a transition to itself.
+- A note has its `text`, the state it is `for` and a `position`: `right-of`
+  or `left-of`. In a diagram that runs from left to right the note stands
+  above or below its state instead.
+- `direction`, `classes`, and `classes` and `style` on states work as in a
+  flowchart. `direction` on a state is kept, but the layout uses the
+  direction of the diagram everywhere.
+- From Mermaid text, `[*]` becomes a state named `[start]` or `[end]`, and
+  inside the state `X` one named `X[start]` or `X[end]`. The parts that `--`
+  divides `X` into become the regions `X[region 1]`, `X[region 2]` and so on.
 
 ## The scene
 
