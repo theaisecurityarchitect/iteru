@@ -11,6 +11,7 @@ use crate::limits::Limits;
 use crate::model::{Document, Meta};
 use crate::validate;
 
+mod class;
 mod er;
 mod flowchart;
 mod sequence;
@@ -589,10 +590,14 @@ fn in_words(path: &str, doc: &Document) -> String {
         };
         match (seg.parse::<usize>(), list.take()) {
             (Ok(i), Some(name)) => {
-                let one = match name.strip_suffix("ies") {
-                    Some(stem) => format!("{stem}y"),
-                    None => name.strip_suffix('s').unwrap_or(&name).to_string(),
-                };
+                let one = if let Some(stem) = name.strip_suffix("ies") {
+                    format!("{stem}y")
+                } else if let Some(stem) = name.strip_suffix("sses") {
+                    format!("{stem}ss")
+                } else {
+                    name.strip_suffix('s').unwrap_or(&name).to_string()
+                }
+                .replace('_', " ");
                 let named = ["id", "name"]
                     .iter()
                     .find_map(|k| next.get(*k).and_then(Value::as_str));
@@ -638,8 +643,8 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("graph", Some("flowchart")),
     ("sequenceDiagram", Some("sequence")),
     ("erDiagram", Some("er")),
-    ("classDiagram", None),
-    ("classDiagram-v2", None),
+    ("classDiagram", Some("class")),
+    ("classDiagram-v2", Some("class")),
     ("stateDiagram", None),
     ("stateDiagram-v2", None),
     ("gantt", None),
@@ -708,10 +713,13 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("flowchart"))) => flowchart::parse(&mut c, &mut meta, limits)?,
         Some((_, Some("sequence"))) => sequence::parse(&mut c, &mut meta, limits)?,
         Some((_, Some("er"))) => er::parse(&mut c, &mut meta, limits)?,
+        Some((_, Some("class"))) => class::parse(&mut c, &mut meta, limits)?,
         Some((name, _)) => {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
-                    .hint("this build draws flowchart, sequenceDiagram and erDiagram"),
+                    .hint(
+                        "this build draws flowchart, sequenceDiagram, erDiagram and classDiagram",
+                    ),
             ));
         }
         None => {

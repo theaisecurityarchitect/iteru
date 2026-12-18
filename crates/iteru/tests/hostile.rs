@@ -13,6 +13,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/flowchart_shapes.mmd"),
     include_str!("fixtures/sequence.mmd"),
     include_str!("fixtures/er.mmd"),
+    include_str!("fixtures/class.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -543,6 +544,13 @@ fn mutated_diagrams_do_no_harm() {
         "==>",
         "~~~",
         "--x",
+        "<|--",
+        "..|>",
+        "*--",
+        "()--",
+        "~",
+        "<<",
+        ">>",
         "o--o",
         "<-->",
         "[",
@@ -698,4 +706,198 @@ fn mutated_diagrams_do_no_harm() {
     // The test is only worth something if both paths were taken.
     assert!(pictures > 20, "only {pictures} pictures");
     assert!(errors > 20, "only {errors} errors");
+}
+
+// --- Class diagrams ----------------------------------------------------------
+
+#[test]
+fn limits_on_the_parts_of_a_class_diagram() {
+    let few = Limits {
+        max_nodes: 3,
+        max_edges: 2,
+        max_depth: 2,
+        max_label_chars: 30,
+        ..Limits::default()
+    };
+    let read = |src: &str| iteru::read(src, &few).map(|_| ());
+    is_limit_of(
+        read("classDiagram\n  class A\n  class B\n  class C\n  class D"),
+        "classes",
+    );
+    is_limit_of(
+        read("classDiagram\n  A --> B\n  B --> A\n  A ..> B"),
+        "relations",
+    );
+    let mut src = String::from("classDiagram\n  class A {\n");
+    for i in 0..31 {
+        src.push_str(&format!("    +int f{i}\n"));
+    }
+    src.push_str("  }\n");
+    is_limit_of(read(&src), "members");
+    is_limit_of(
+        read("classDiagram\n  note \"a\"\n  note \"b\"\n  note \"c\"\n  note \"d\""),
+        "notes",
+    );
+    is_limit_of(
+        read(
+            "classDiagram\n  namespace A {\n  }\n  namespace B {\n  }\n  namespace C {\n  }\n  namespace D {\n  }",
+        ),
+        "namespaces",
+    );
+    is_limit_of(
+        read("classDiagram\n  namespace A.B.C {\n    class X\n  }"),
+        "nesting of namespaces",
+    );
+    is_limit_of(
+        read(
+            "classDiagram\n  namespace A {\n  namespace B {\n  namespace C {\n  class X\n  }\n  }\n  }",
+        ),
+        "nesting of namespaces",
+    );
+    is_limit_of(
+        read(
+            "classDiagram\n  classDef a fill:#fff\n  classDef b fill:#fff\n  classDef c fill:#fff\n  classDef d fill:#fff",
+        ),
+        "style classes",
+    );
+    let long = "x".repeat(31);
+    for src in [
+        format!("classDiagram\n  class A {{\n    +{long}\n  }}"),
+        format!("classDiagram\n  A : {long}"),
+        format!("classDiagram\n  class A[\"{long}\"]"),
+        format!("classDiagram\n  A --> B : {long}"),
+        format!("classDiagram\n  A \"{long}\" --> B"),
+        format!("classDiagram\n  note \"{long}\""),
+        format!("classDiagram\n  class A\n  <<{long}>> A"),
+    ] {
+        is_limit_of(read(&src), "length of");
+    }
+    // The same limits hold for JSON.
+    let d = Limits::default();
+    let json = |body: &str| {
+        iteru::read(&format!(r#"{{"iteru":1,"kind":"class",{body}}}"#), &few).map(|_| ())
+    };
+    is_limit_of(
+        json(r#""classes":[{"id":"A"},{"id":"B"},{"id":"C"},{"id":"D"}]"#),
+        "classes",
+    );
+    is_limit_of(
+        json(
+            r#""classes":[{"id":"A"}],"relations":[{"from":"A","to":"A"},{"from":"A","to":"A"},{"from":"A","to":"A"}]"#,
+        ),
+        "relations",
+    );
+    is_limit_of(
+        json(r#""classes":[{"id":"A"}],"namespaces":[{"id":"N","members":["A","A","A","A"]}]"#),
+        "members of a namespace",
+    );
+    is_limit_of(
+        json(
+            r#""classes":[{"id":"A"}],"namespaces":[{"id":"N","members":["M"]},{"id":"M","members":["O"]},{"id":"O","members":["A"]}]"#,
+        ),
+        "nesting of namespaces",
+    );
+    let many = (0..9)
+        .map(|i| format!("\"a{i}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    let r = iteru::read(
+        &format!(r#"{{"iteru":1,"kind":"class","classes":[{{"id":"A","annotations":[{many}]}}]}}"#),
+        &d,
+    );
+    is_limit_of(r.map(|_| ()), "annotations");
+    let many = (0..33)
+        .map(|i| format!("\"c{i}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    let r = iteru::read(
+        &format!(r#"{{"iteru":1,"kind":"class","classes":[{{"id":"A","css_classes":[{many}]}}]}}"#),
+        &d,
+    );
+    is_limit_of(r.map(|_| ()), "style classes of a class");
+}
+
+fn is_limit_of(r: Result<(), Error>, word: &str) {
+    match r {
+        Err(Error::Limit(m)) => assert!(m.contains(word), "the limit says {m:?}, not {word:?}"),
+        Err(e) => panic!("expected the limit on {word}, got the error {e}"),
+        Ok(()) => panic!("expected the limit on {word}, got a diagram"),
+    }
+}
+
+#[test]
+fn class_diagram_json_is_checked() {
+    let d = Limits::default();
+    let problem = |body: &str| {
+        let src = format!(r#"{{"iteru":1,"kind":"class",{body}}}"#);
+        match iteru::read(&src, &d) {
+            Err(Error::Input(p)) => p[0].clone(),
+            Err(e) => panic!("{e}"),
+            Ok(_) => panic!("read: {src}"),
+        }
+    };
+    let p = problem(r#""classes":[{"id":"Duck"}],"relations":[{"from":"Duck","to":"Duk"}]"#);
+    assert_eq!(p.path, "/relations/0/to");
+    assert_eq!(p.hint.as_deref(), Some("did you mean \"Duck\"?"));
+    let p = problem(r#""classes":[{"id":"A"},{"id":"A"}]"#);
+    assert_eq!(p.path, "/classes/1/id");
+    let p = problem(r#""classes":[{"id":"A"}],"notes":[{"text":"x","for":"B"}]"#);
+    assert_eq!(p.path, "/notes/0/for");
+    let p = problem(r#""classes":[{"id":"A"}],"namespaces":[{"id":"A","members":[]}]"#);
+    assert_eq!(p.path, "/namespaces/0/id");
+    let p = problem(r#""classes":[{"id":"A"}],"namespaces":[{"id":"N","members":["N"]}]"#);
+    assert!(p.message.contains("member of itself"), "{}", p.message);
+    let p = problem(
+        r#""classes":[{"id":"A"}],"namespaces":[{"id":"N","members":["M"]},{"id":"M","members":["N"]}]"#,
+    );
+    assert!(p.message.contains("ring"), "{}", p.message);
+    let p = problem(
+        r#""classes":[{"id":"A"}],"namespaces":[{"id":"N","members":["A"]},{"id":"M","members":["A"]}]"#,
+    );
+    assert!(p.message.contains("already in namespace"), "{}", p.message);
+    let p = problem(r#""classes":[{"id":"A","members":[{"text":" "}]}]"#);
+    assert_eq!(p.path, "/classes/0/members/0/text");
+    let p = problem(r#""classes":[{"id":"A","members":[{"text":"x","visibility":"open"}]}]"#);
+    assert_eq!(p.path, "/classes/0/members/0/visibility");
+    let p =
+        problem(r#""classes":[{"id":"A"}],"relations":[{"from":"A","to":"A","to_end":"arow"}]"#);
+    assert_eq!(p.hint.as_deref(), Some("did you mean \"arrow\"?"));
+    let p = problem(r#""classes":[{"id":"A","style":{"size":1000}}]"#);
+    assert_eq!(p.path, "/classes/0/style/size");
+    let p = problem(r#""classes":[{"id":"A","methods":[]}]"#);
+    assert!(p.message.contains("unknown field"), "{}", p.message);
+
+    // What is written is what is read, and it draws.
+    let src = r##"{"iteru":1,"kind":"class","direction":"LR",
+      "classes":[
+        {"id":"Account","annotations":["entity"],"generic":"T","members":[
+          {"text":"owner: String","visibility":"private"},
+          {"text":"deposit(amount: int)","returns":"bool","visibility":"public","static":true},
+          {"text":"close()","abstract":true}]},
+        {"id":"Bank","label":"The bank","css_classes":["big"],"style":{"fill":"#ffeeee"}}],
+      "relations":[{"from":"Bank","to":"Account","from_end":"composition","to_end":"arrow","line":"dotted","label":"keeps","from_label":"1","to_label":"*"}],
+      "notes":[{"text":"<script>alert(1)</script>Safe","for":"Bank"}],
+      "namespaces":[{"id":"Money","label":"Money matters","members":["Account","Inner"]},{"id":"Inner","members":["Bank"]}],
+      "css_classes":{"big":{"stroke":{"paint":"#ff0000","thickness":3}}}}"##;
+    let doc = iteru::read(src, &d).unwrap();
+    let again = iteru::read(&doc.to_json(), &d).unwrap();
+    assert_eq!(doc, again);
+    let scene = iteru::render(&doc, &d).unwrap();
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    check_svg_is_harmless(&xml).unwrap();
+    for text in [
+        "«entity»",
+        "Account<T>",
+        "-owner: String",
+        "+deposit(amount: int) : bool",
+        "The bank",
+        "Money matters",
+        "keeps",
+        "Safe",
+    ] {
+        assert!(xml.text.contains(text), "the SVG lacks {text:?}");
+    }
+    assert!(!xml.text.contains("alert"));
+    read_png(&scene.to_png(1.0, &d).unwrap());
 }

@@ -1267,6 +1267,15 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
             y_top[hi] + rank_h[hi] + bottom_need[&c],
         );
     }
+    // A rank reaches from the frame of a cluster that starts in it to the
+    // frame of one that ends in it.
+    // Where a frame is, the edge keeps a little way off it.
+    let clear = (rank_gap / 3.0).min(10.0);
+    let band_top =
+        |r: usize| y_top[r] - top_extra[r] - if top_extra[r] > 0.0 { clear } else { 0.0 };
+    let band_bottom = |r: usize| {
+        y_top[r] + rank_h[r] + bottom_extra[r] + if bottom_extra[r] > 0.0 { clear } else { 0.0 }
+    };
     for (li, l) in links.iter().enumerate() {
         let chain = &chains[li];
         let mut pts: Vec<Point> = Vec::with_capacity(chain.len() * 2);
@@ -1275,20 +1284,50 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
             let vv = &st.vs[v];
             let r = vv.rank;
             let ends = ci == 0 || ci + 1 == chain.len();
+            let roomy = band_bottom(r) - band_top(r) > vv.h + 8.0;
             if ends {
-                pts.push(turn(x[v], y_mid(r)));
-            } else if vv.kind == Kind::Label {
-                if rank_h[r] > vv.h + 1.0 {
-                    pts.push(turn(x[v], y_top[r]));
+                // A node that is shorter than its rank has taller neighbours
+                // or frames beside it. The edge leaves the rank straight, so
+                // that it cannot cut through one of them.
+                let other = if ci == 0 {
+                    chain.get(1)
+                } else {
+                    chain.get(ci.wrapping_sub(1))
+                };
+                let edge_of_rank = other
+                    .map(|&o| st.vs[o].rank)
+                    .filter(|&o| o != r)
+                    .map(|o| if o > r { band_bottom(r) } else { band_top(r) })
+                    // Only where there is room between the node and that
+                    // side of the rank.
+                    .filter(|y| (y - y_mid(r)).abs() > vv.h / 2.0 + 4.0);
+                // It leaves on the side its other end is on, so that edges
+                // from different sides do not all meet in one point.
+                let reach = vv.w * 0.35;
+                let across = other.map_or(x[v], |&o| x[o].clamp(x[v] - reach, x[v] + reach));
+                if ci != 0
+                    && let Some(y) = edge_of_rank
+                {
+                    pts.push(turn(across, y));
                 }
                 pts.push(turn(x[v], y_mid(r)));
-                if rank_h[r] > vv.h + 1.0 {
-                    pts.push(turn(x[v], y_top[r] + rank_h[r]));
+                if ci == 0
+                    && let Some(y) = edge_of_rank
+                {
+                    pts.push(turn(across, y));
+                }
+            } else if vv.kind == Kind::Label {
+                if roomy {
+                    pts.push(turn(x[v], band_top(r)));
+                }
+                pts.push(turn(x[v], y_mid(r)));
+                if roomy {
+                    pts.push(turn(x[v], band_bottom(r)));
                 }
                 label = Some(turn(x[v], y_mid(r)));
-            } else if rank_h[r] > 1.0 {
-                pts.push(turn(x[v], y_top[r]));
-                pts.push(turn(x[v], y_top[r] + rank_h[r]));
+            } else if band_bottom(r) - band_top(r) > 1.0 {
+                pts.push(turn(x[v], band_top(r)));
+                pts.push(turn(x[v], band_bottom(r)));
             } else {
                 pts.push(turn(x[v], y_mid(r)));
             }

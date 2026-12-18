@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
-use crate::model::{Diagram, Document, Er, Flowchart, NotePosition, SeqEvent, Sequence, Style};
+use crate::model::{
+    ClassDiagram, Diagram, Document, Er, Flowchart, NotePosition, SeqEvent, Sequence, Style,
+};
 
 /// The longest name a node, participant or class may have, in characters.
 pub const MAX_ID_CHARS: usize = 256;
@@ -469,6 +471,164 @@ impl Checker<'_> {
         }
         Ok(())
     }
+
+    fn class(&mut self, d: &ClassDiagram) -> Result<()> {
+        let l = self.limits;
+        Limits::check("the number of classes", d.classes.len(), l.max_nodes)?;
+        Limits::check("the number of relations", d.relations.len(), l.max_edges)?;
+        Limits::check("the number of notes", d.notes.len(), l.max_nodes)?;
+        Limits::check("the number of namespaces", d.namespaces.len(), l.max_nodes)?;
+        Limits::check(
+            "the number of style classes",
+            d.css_classes.len(),
+            l.max_nodes,
+        )?;
+        let mut names: HashSet<&str> = HashSet::new();
+        let mut members = 0usize;
+        for (i, c) in d.classes.iter().enumerate() {
+            let p = format!("/classes/{i}");
+            self.id(&format!("{p}/id"), &c.id);
+            if !names.insert(&c.id) {
+                self.problem(
+                    format!("{p}/id"),
+                    format!("the name \"{}\" is used twice", short(&c.id)),
+                    None,
+                );
+            }
+            self.opt_label(&format!("{p}/label"), c.label.as_ref())?;
+            self.opt_label(&format!("{p}/generic"), c.generic.as_ref())?;
+            self.opt_label(&format!("{p}/tooltip"), c.tooltip.as_ref())?;
+            self.opt_label(&format!("{p}/link"), c.link.as_ref())?;
+            self.style(&format!("{p}/style"), &c.style);
+            Limits::check(
+                "the number of style classes of a class",
+                c.css_classes.len(),
+                32,
+            )?;
+            Limits::check(
+                "the number of annotations of a class",
+                c.annotations.len(),
+                8,
+            )?;
+            for (j, a) in c.annotations.iter().enumerate() {
+                self.label(&format!("{p}/annotations/{j}"), a)?;
+            }
+            members += c.members.len();
+            Limits::check(
+                "the number of members",
+                members,
+                l.max_nodes.saturating_mul(10),
+            )?;
+            for (j, m) in c.members.iter().enumerate() {
+                let p = format!("{p}/members/{j}");
+                self.label(&format!("{p}/text"), &m.text)?;
+                self.opt_label(&format!("{p}/returns"), m.returns.as_ref())?;
+                if m.text.trim().is_empty() {
+                    self.problem(
+                        format!("{p}/text"),
+                        "a member must not be empty".into(),
+                        Some("write it like \"owner: String\" or \"deposit(amount)\"".into()),
+                    );
+                }
+            }
+        }
+        let mut spaces: HashSet<&str> = HashSet::new();
+        for (i, ns) in d.namespaces.iter().enumerate() {
+            let p = format!("/namespaces/{i}");
+            self.id(&format!("{p}/id"), &ns.id);
+            if names.contains(ns.id.as_str()) || !spaces.insert(&ns.id) {
+                self.problem(
+                    format!("{p}/id"),
+                    format!("the name \"{}\" is used twice", short(&ns.id)),
+                    Some("classes and namespaces share their names".into()),
+                );
+            }
+            self.opt_label(&format!("{p}/label"), ns.label.as_ref())?;
+            Limits::check(
+                "the number of members of a namespace",
+                ns.members.len(),
+                l.max_nodes,
+            )?;
+        }
+        for (i, r) in d.relations.iter().enumerate() {
+            for (field, name) in [("from", &r.from), ("to", &r.to)] {
+                if !names.contains(name.as_str()) {
+                    self.unknown(format!("/relations/{i}/{field}"), "class", name, &names);
+                }
+            }
+            self.label(&format!("/relations/{i}/label"), &r.label)?;
+            self.label(&format!("/relations/{i}/from_label"), &r.from_label)?;
+            self.label(&format!("/relations/{i}/to_label"), &r.to_label)?;
+        }
+        for (i, n) in d.notes.iter().enumerate() {
+            self.label(&format!("/notes/{i}/text"), &n.text)?;
+            if let Some(t) = &n.target
+                && !names.contains(t.as_str())
+            {
+                self.unknown(format!("/notes/{i}/for"), "class", t, &names);
+            }
+        }
+        for (name, st) in &d.css_classes {
+            self.id(&format!("/css_classes/{name}"), name);
+            self.style(&format!("/css_classes/{name}"), st);
+        }
+        // Every class and namespace is in at most one namespace, and no
+        // namespace is inside itself.
+        let index: HashMap<&str, usize> = d
+            .namespaces
+            .iter()
+            .enumerate()
+            .map(|(i, ns)| (ns.id.as_str(), i))
+            .collect();
+        let mut parent: HashMap<&str, usize> = HashMap::new();
+        for (i, ns) in d.namespaces.iter().enumerate() {
+            for (j, m) in ns.members.iter().enumerate() {
+                let p = format!("/namespaces/{i}/members/{j}");
+                if !names.contains(m.as_str()) && !spaces.contains(m.as_str()) {
+                    let mut known = names.clone();
+                    known.extend(spaces.iter().copied());
+                    self.unknown(p, "class or namespace", m, &known);
+                } else if m == &ns.id {
+                    self.problem(p, "a namespace cannot be a member of itself".into(), None);
+                } else if let Some(prev) = parent.insert(m, i)
+                    && prev != i
+                {
+                    self.problem(
+                        p,
+                        format!(
+                            "\"{}\" is already in namespace \"{}\"",
+                            short(m),
+                            short(&d.namespaces[prev].id)
+                        ),
+                        Some("a class is in one namespace at most".into()),
+                    );
+                }
+            }
+        }
+        for (i, ns) in d.namespaces.iter().enumerate() {
+            let mut depth = 1;
+            let mut cur = ns.id.as_str();
+            while let Some(&p) = parent.get(cur) {
+                depth += 1;
+                if depth > d.namespaces.len() + 1 {
+                    self.problem(
+                        format!("/namespaces/{i}"),
+                        "namespaces contain one another in a ring".into(),
+                        None,
+                    );
+                    break;
+                }
+                cur = d.namespaces[p].id.as_str();
+                if !index.contains_key(cur) {
+                    break;
+                }
+            }
+            if depth <= d.namespaces.len() + 1 {
+                Limits::check("the nesting of namespaces", depth, l.max_depth)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 fn short(s: &str) -> String {
@@ -492,6 +652,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::Flowchart(f) => c.flowchart(f)?,
         Diagram::Sequence(s) => c.sequence(s)?,
         Diagram::Er(e) => c.er(e)?,
+        Diagram::Class(d) => c.class(d)?,
     }
     Limits::check(
         "the amount of text in characters",

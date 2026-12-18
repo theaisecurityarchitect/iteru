@@ -853,6 +853,222 @@ pub struct Er {
 }
 
 // ---------------------------------------------------------------------------
+// Class diagram
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// Who may see a member of a class.
+    pub enum Visibility {
+        /// Everyone: `+`.
+        Public = "public" | "+",
+        /// The class alone: `-`.
+        Private = "private" | "-",
+        /// The class and those that inherit from it: `#`.
+        Protected = "protected" | "#",
+        /// The package: `~`.
+        Package = "package" | "internal" | "~",
+    }
+}
+
+impl Visibility {
+    /// The sign written in front of a member.
+    pub fn sign(self) -> char {
+        match self {
+            Self::Public => '+',
+            Self::Private => '-',
+            Self::Protected => '#',
+            Self::Package => '~',
+        }
+    }
+
+    /// Reads the sign.
+    pub fn from_sign(c: char) -> Option<Self> {
+        match c {
+            '+' => Some(Self::Public),
+            '-' => Some(Self::Private),
+            '#' => Some(Self::Protected),
+            '~' => Some(Self::Package),
+            _ => None,
+        }
+    }
+}
+
+/// An attribute or a method of a class.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Member {
+    /// The member as it is shown, without the sign for who may see it:
+    /// `owner: String` or `deposit(amount: int)`. A text with parentheses is
+    /// a method and stands in the lower part of the class.
+    pub text: String,
+    /// For a method: the type it gives back, shown after the parentheses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returns: Option<String>,
+    /// Who may see the member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<Visibility>,
+    /// Whether the member belongs to the class and not to its objects. It is
+    /// shown underlined.
+    #[serde(default, rename = "static", skip_serializing_if = "is_false")]
+    pub is_static: bool,
+    /// Whether the member has no body here. It is shown in italics.
+    #[serde(default, rename = "abstract", skip_serializing_if = "is_false")]
+    pub is_abstract: bool,
+}
+
+impl Member {
+    /// Whether the member is a method.
+    pub fn is_method(&self) -> bool {
+        self.text.contains('(') && self.text.contains(')')
+    }
+}
+
+/// A class, interface or other type.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Class {
+    /// The name relations use.
+    pub id: String,
+    /// The text shown. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Type parameters, shown after the name in angle brackets: `T` gives
+    /// `List<T>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generic: Option<String>,
+    /// Words shown above the name in guillemets, such as `interface`,
+    /// `abstract` or `enumeration`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<String>,
+    /// Attributes and methods, in the order they are shown in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<Member>,
+    /// Names of style classes whose style the class takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub css_classes: Vec<String>,
+    /// Style of this class alone.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+    /// A link. It is kept as data and is not written into pictures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// A short text shown when pointing at the class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<String>,
+}
+
+string_enum! {
+    /// What is drawn where a relation meets a class.
+    #[derive(Default)]
+    pub enum RelationEnd {
+        /// Nothing.
+        #[default]
+        None = "none",
+        /// A hollow triangle: the class at this end is the more general one.
+        Inheritance = "inheritance" | "extension" | "triangle",
+        /// A filled diamond: the class at this end is made of the other.
+        Composition = "composition",
+        /// A hollow diamond: the class at this end holds the other.
+        Aggregation = "aggregation",
+        /// An open arrowhead: the class at this end is used or known.
+        Arrow = "arrow" | "association" | "dependency",
+        /// A circle: the class at this end offers an interface.
+        Lollipop = "lollipop",
+    }
+}
+
+string_enum! {
+    /// How the line of a relation is drawn.
+    #[derive(Default)]
+    pub enum RelationLine {
+        /// A full line.
+        #[default]
+        Solid = "solid",
+        /// A dotted line, as for a dependency or a realization.
+        Dotted = "dotted" | "dashed",
+    }
+}
+
+/// A relation between two classes.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClassRelation {
+    /// The first class. It is placed before the second.
+    pub from: String,
+    /// The second class.
+    pub to: String,
+    /// What is drawn at the first class.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub from_end: RelationEnd,
+    /// What is drawn at the second class.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub to_end: RelationEnd,
+    /// How the line is drawn.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub line: RelationLine,
+    /// The text on the line.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// The text at the first class, such as how many: `1`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from_label: String,
+    /// The text at the second class, such as how many: `0..*`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub to_label: String,
+}
+
+/// A remark in a class diagram.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClassNote {
+    /// The text.
+    pub text: String,
+    /// The class the note belongs to. Without one it stands alone.
+    #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+/// A frame around classes that belong together.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Namespace {
+    /// The name.
+    pub id: String,
+    /// The text shown. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Names of the classes and namespaces inside.
+    #[serde(default)]
+    pub members: Vec<String>,
+}
+
+/// A class diagram.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClassDiagram {
+    /// The direction of layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    /// The classes.
+    #[serde(default)]
+    pub classes: Vec<Class>,
+    /// The relations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relations: Vec<ClassRelation>,
+    /// The notes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<ClassNote>,
+    /// Frames around classes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub namespaces: Vec<Namespace>,
+    /// Styles by name. In this kind of diagram the word "class" is taken, so
+    /// what other kinds call `classes` is `css_classes` here. The name
+    /// "default" applies to every class.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub css_classes: BTreeMap<String, Style>,
+}
+
+// ---------------------------------------------------------------------------
 // All kinds
 // ---------------------------------------------------------------------------
 
@@ -865,10 +1081,12 @@ pub enum Diagram {
     Sequence(Sequence),
     /// An entity relationship diagram.
     Er(Er),
+    /// A class diagram.
+    Class(ClassDiagram),
 }
 
 /// The kinds of diagram as named in JSON.
-pub const KINDS: &[&str] = &["flowchart", "sequence", "er"];
+pub const KINDS: &[&str] = &["flowchart", "sequence", "er", "class"];
 
 impl Diagram {
     /// The kind as named in JSON.
@@ -877,6 +1095,7 @@ impl Diagram {
             Self::Flowchart(_) => "flowchart",
             Self::Sequence(_) => "sequence",
             Self::Er(_) => "er",
+            Self::Class(_) => "class",
         }
     }
 }

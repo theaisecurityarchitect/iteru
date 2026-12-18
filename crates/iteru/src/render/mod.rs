@@ -8,6 +8,7 @@ use crate::scene::{Group, Item, Role, Scene, bounds_of};
 use crate::text::{TextBlock, TextStyle};
 use crate::theme::Config;
 
+mod class;
 pub mod draw;
 mod er;
 mod flowchart;
@@ -21,6 +22,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Flowchart(f) => flowchart::draw(f, &cfg, limits, &deadline)?,
         Diagram::Sequence(s) => sequence::draw(s, &cfg, &deadline)?,
         Diagram::Er(e) => er::draw(e, &cfg, limits, &deadline)?,
+        Diagram::Class(c) => class::draw(c, &cfg, limits, &deadline)?,
     };
     // The title stands above the diagram, centred.
     if let Some(title) = doc.meta.title.as_deref().filter(|t| !t.trim().is_empty()) {

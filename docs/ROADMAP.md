@@ -28,6 +28,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Layered layout with few crossings, in all four directions, with nested subgraphs, cycles and self-loops
 - [ ] Subgraphs with their own direction (read, not yet used by the layout)
 - [ ] Edges that keep clear of the titles of subgraphs
+- [x] Edges that leave a rank straight, so that they do not run through taller neighbours or the frames beside them
 - [x] Curved edges (`basis`) and labels on edges with room of their own
 - [ ] The other curve styles checked by eye and tested: straight, rounded, right-angled, smooth
 - [ ] Labels that cover nothing in dense diagrams
@@ -40,7 +41,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Sequence diagram: participants of all eight kinds, messages, activation, loops, alternatives, parallel and critical parts, breaks, coloured regions, notes, boxes, numbering, creating and destroying
 - [ ] Sequence diagram: the newer arrows (half heads, central connections), menus on participants
 - [x] Entity relationship diagram: entities with attributes, keys and comments, relationships with all cardinalities, aliases, direction, classes and styles
-- [ ] Class diagram
+- [x] Class diagram: classes with attributes, methods, visibility, static and abstract members, type parameters and annotations; all relations with labels and cardinalities, lollipop interfaces; notes; namespaces, also nested; direction, styles and style classes
+- [ ] Class diagram: a layout that keeps diagrams with namespaces compact
 - [ ] State diagram
 - [ ] Gantt chart
 - [ ] Pie chart

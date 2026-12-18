@@ -10,7 +10,9 @@ use serde_json::{Map, Value, json};
 
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
-use crate::model::{Diagram, Document, Er, FORMAT_VERSION, Flowchart, KINDS, Meta, Sequence};
+use crate::model::{
+    ClassDiagram, Diagram, Document, Er, FORMAT_VERSION, Flowchart, KINDS, Meta, Sequence,
+};
 use crate::validate;
 
 const ENVELOPE: &[&str] = &["iteru", "kind", "title", "acc_title", "acc_descr", "config"];
@@ -253,6 +255,7 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         "flowchart" => Diagram::Flowchart(decode::<Flowchart>(rest)?),
         "sequence" => Diagram::Sequence(decode::<Sequence>(rest)?),
         "er" => Diagram::Er(decode::<Er>(rest)?),
+        "class" => Diagram::Class(decode::<ClassDiagram>(rest)?),
         other => {
             let shown: String = other.chars().take(40).collect();
             return Err(Error::input(
@@ -297,6 +300,7 @@ pub fn to_json(doc: &Document) -> String {
         Diagram::Flowchart(d) => write(doc, d),
         Diagram::Sequence(d) => write(doc, d),
         Diagram::Er(d) => write(doc, d),
+        Diagram::Class(d) => write(doc, d),
     }
 }
 
@@ -347,6 +351,7 @@ pub fn schema() -> String {
         kind_schema::<Flowchart>("flowchart", &mut defs),
         kind_schema::<Sequence>("sequence", &mut defs),
         kind_schema::<Er>("er", &mut defs),
+        kind_schema::<ClassDiagram>("class", &mut defs),
     ];
     let root = json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -7,7 +7,7 @@ prints the JSON Schema, and `iteru check` says what is wrong with a file.
 The rules are the same everywhere:
 
 - A diagram is one object. `"iteru": 1` is the version of the format and
-  `"kind"` says what follows: `flowchart`, `sequence` or `er`.
+  `"kind"` says what follows: `flowchart`, `sequence`, `er` or `class`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -32,7 +32,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence` and `er`. Numbers are kept within sensible bounds. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er` and `class`. Numbers are kept within sensible bounds. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -142,6 +142,51 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - Attribute `keys`: `PK`, `FK`, `UK`.
 - `direction`, `classes`, and `classes` and `style` on entities work as in a
   flowchart.
+
+## Class diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "class",
+  "classes": [
+    {"id": "Animal", "annotations": ["abstract"], "members": [
+      {"text": "name: String", "visibility": "public"},
+      {"text": "count()", "returns": "int", "static": true},
+      {"text": "mate()", "abstract": true}
+    ]},
+    {"id": "Herd", "generic": "T", "label": "A herd"}
+  ],
+  "relations": [
+    {"from": "Animal", "to": "Herd", "to_end": "aggregation",
+     "label": "lives in", "from_label": "0..*", "to_label": "1"}
+  ],
+  "notes": [{"text": "Counted every spring", "for": "Herd"}],
+  "namespaces": [{"id": "Zoo", "members": ["Animal", "Herd"]}]
+}
+```
+
+- A member is its `text` as it is shown. A text with parentheses is a method
+  and stands in the lower part of the class; `returns` is shown after it.
+  `visibility` is `public`, `private`, `protected` or `package`. `static`
+  underlines the member, `abstract` sets it in italics.
+- `annotations` are shown above the name in guillemets. `generic` is shown
+  after the name in angle brackets.
+- A relation runs from `from` to `to`, and `from` is placed first. `from_end`
+  and `to_end` say what is drawn at each class: `none`, `inheritance` (a
+  hollow triangle at the more general class), `composition`, `aggregation`,
+  `arrow` or `lollipop`. `line` is `solid` or `dotted`. `from_label` and
+  `to_label` stand at the ends, `label` in the middle.
+- A note with `for` is tied to that class; without it the note stands alone.
+- A namespace frames its `members`: classes and other namespaces. Classes and
+  namespaces share their names. From Mermaid text, a namespace `A.B` is the
+  namespace `A.B` with the label `B` inside the namespace `A`.
+- The word "class" is taken in this kind, so what other kinds call `classes`
+  is `css_classes` here: a map of named styles for the diagram, and a list of
+  names on each class. `direction` and `style` work as in a flowchart.
+- `link` and `tooltip` on a class are kept as data.
+- The setting `class.hideEmptyMembersBox` draws a class without members as
+  its name alone.
 
 ## The scene
 

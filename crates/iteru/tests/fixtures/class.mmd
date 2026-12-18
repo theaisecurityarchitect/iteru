@@ -1,0 +1,54 @@
+---
+title: Animals and their keepers
+---
+classDiagram
+  direction TB
+  accTitle: Animals
+  accDescr: Which animals there are and who looks after them
+  class Animal {
+    <<abstract>>
+    +String name
+    +int age
+    #Date born
+    +isMammal() bool
+    +mate()*
+    +count() int$
+  }
+  class Duck {
+    +String beakColor
+    +swim()
+    +quack()
+  }
+  class Fish {
+    -int sizeInFeet
+    -canEat() bool
+  }
+  class Swimmer {
+    <<interface>>
+    +swim()
+  }
+  namespace Zoo {
+    class Herd~T~ {
+      -List~T~ members
+      +add(T animal)
+      +oldest() T
+    }
+    class Keeper["The keeper"]
+  }
+  class Zebra:::striped
+  Zebra : +bool is_wild
+  Zebra : +run()
+  Animal <|-- Duck
+  Animal <|-- Fish
+  Animal <|-- Zebra
+  Swimmer <|.. Duck : can
+  Swimmer ()-- Fish
+  Herd "1" o-- "0..*" Zebra : holds
+  Keeper "1" --> "1..*" Herd : looks after
+  Keeper ..> Animal : feeds
+  Herd *-- Keeper
+  Keeper --> Keeper : trains
+  note for Duck "Ducks can fly,\nswim and walk"
+  note "Seen in the zoo"
+  classDef striped fill:#eeeeee,stroke:#333333,stroke-width:2px
+  click Duck href "https://example.org/duck" "About ducks"

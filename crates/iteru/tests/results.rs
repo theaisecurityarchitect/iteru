@@ -11,12 +11,14 @@ const FLOWCHART: &str = include_str!("fixtures/flowchart.mmd");
 const SHAPES: &str = include_str!("fixtures/flowchart_shapes.mmd");
 const SEQUENCE: &str = include_str!("fixtures/sequence.mmd");
 const ER: &str = include_str!("fixtures/er.mmd");
+const CLASS: &str = include_str!("fixtures/class.mmd");
 
 const ALL: &[(&str, &str)] = &[
     ("flowchart", FLOWCHART),
     ("flowchart_shapes", SHAPES),
     ("sequence", SEQUENCE),
     ("er", ER),
+    ("class", CLASS),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -112,6 +114,124 @@ fn svg_shows_every_label() {
     ] {
         assert!(xml.text.contains(label), "the SVG lacks {label:?}");
     }
+}
+
+#[test]
+fn class_diagram_shows_what_was_written() {
+    let scene = scene_of(CLASS);
+    let xml = read_xml(&scene.to_svg()).unwrap();
+    for label in [
+        "Animals and their keepers",
+        "«abstract»",
+        "«interface»",
+        "Animal",
+        "+String name",
+        "#Date born",
+        "+isMammal() : bool",
+        "+mate()",
+        "+count() : int",
+        "Herd<T>",
+        "-List<T> members",
+        "+oldest() : T",
+        "The keeper",
+        "+bool is_wild",
+        "Zoo",
+        "holds",
+        "looks after",
+        "0..*",
+        "1..*",
+        "Ducks can fly,",
+        "swim and walk",
+        "Seen in the zoo",
+        "trains",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(CLASS, &limits).unwrap();
+    let Diagram::Class(d) = &doc.diagram else {
+        panic!("a class diagram")
+    };
+    let mut nodes = Vec::new();
+    groups(&scene.items, Role::Node, &mut nodes);
+    let mut ids: Vec<&str> = nodes.iter().filter_map(|g| g.id.as_deref()).collect();
+    ids.sort_unstable();
+    let mut want: Vec<&str> = d.classes.iter().map(|c| c.id.as_str()).collect();
+    want.sort_unstable();
+    assert_eq!(ids, want);
+    // One line for each relation and one for the note that belongs to a class.
+    let mut edges = Vec::new();
+    groups(&scene.items, Role::Edge, &mut edges);
+    assert_eq!(edges.len(), d.relations.len() + 1);
+    let mut notes = Vec::new();
+    groups(&scene.items, Role::Note, &mut notes);
+    assert_eq!(notes.len(), 2);
+    let mut frames = Vec::new();
+    groups(&scene.items, Role::Cluster, &mut frames);
+    assert_eq!(frames.len(), 1);
+    // The link is data on the class and does not reach the SVG.
+    let duck = nodes
+        .iter()
+        .find(|g| g.id.as_deref() == Some("Duck"))
+        .unwrap();
+    assert_eq!(duck.link.as_deref(), Some("https://example.org/duck"));
+    assert!(!scene.to_svg().contains("example.org"));
+
+    // A static member is underlined and an abstract one is set in italics.
+    fn runs(items: &[Item], out: &mut Vec<iteru::scene::TextRun>) {
+        for item in items {
+            match item {
+                Item::Group(g) => runs(&g.items, out),
+                Item::Text(t) => out.extend(t.runs.iter().cloned()),
+                Item::Shape(_) => {}
+            }
+        }
+    }
+    let mut all = Vec::new();
+    runs(&scene.items, &mut all);
+    let run = |text: &str| {
+        all.iter()
+            .find(|r| r.text.contains(text))
+            .unwrap_or_else(|| panic!("no text {text:?}"))
+    };
+    assert!(run("+count()").underline);
+    assert!(run("+mate()").italic);
+    assert!(!run("+swim()").italic && !run("+swim()").underline);
+    let name = |text: &str| all.iter().find(|r| r.text == text).unwrap();
+    assert!(name("Animal").bold && name("Animal").italic);
+    assert!(name("Duck").bold && !name("Duck").italic);
+
+    // Classes do not lie on one another, and members stay inside their class.
+    let boxes: Vec<_> = nodes
+        .iter()
+        .map(|g| iteru::scene::bounds_of(&g.items).unwrap())
+        .collect();
+    for (i, a) in boxes.iter().enumerate() {
+        for b in &boxes[i + 1..] {
+            let apart = a.x + a.w <= b.x + 0.5
+                || b.x + b.w <= a.x + 0.5
+                || a.y + a.h <= b.y + 0.5
+                || b.y + b.h <= a.y + 0.5;
+            assert!(apart, "two classes overlap: {a:?} and {b:?}");
+        }
+    }
+
+    // Without members and with the setting, a class is its name alone.
+    let small = scene_of("classDiagram\n  class A\n  class B { +x }");
+    let hidden = scene_of(
+        "%%{init: {\"class\": {\"hideEmptyMembersBox\": true}}}%%\nclassDiagram\n  class A\n  class B { +x }",
+    );
+    assert!(hidden.height <= small.height);
+    let count = |s: &Scene| {
+        let mut n = Vec::new();
+        groups(&s.items, Role::Node, &mut n);
+        n.iter()
+            .find(|g| g.id.as_deref() == Some("A"))
+            .unwrap()
+            .items
+            .len()
+    };
+    assert_eq!(count(&small), count(&hidden) + 2);
 }
 
 #[test]
@@ -302,7 +422,9 @@ fn schema_accepts_what_iteru_writes() {
                     for (k, v) in m {
                         // The keys of `config` are Mermaid's, and those of
                         // `classes` are names the diagram chose.
-                        if k == "config" || (k == "classes" && v.is_object()) {
+                        if k == "config"
+                            || ((k == "classes" || k == "css_classes") && v.is_object())
+                        {
                             out.push(k.clone());
                             continue;
                         }

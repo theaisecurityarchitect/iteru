@@ -559,6 +559,8 @@ pub struct Config {
     pub er_padding: f64,
     /// The layout direction where the diagram does not say.
     pub er_direction: Option<String>,
+    /// Class: a class without members is drawn as its name alone.
+    pub class_hide_empty: bool,
 }
 
 impl Default for Config {
@@ -648,6 +650,11 @@ impl Config {
                 .and_then(|m| m.get("layoutDirection"))
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            class_hide_empty: flag(
+                map.get("class").and_then(Value::as_object),
+                "hideEmptyMembersBox",
+                false,
+            ),
         }
     }
 }

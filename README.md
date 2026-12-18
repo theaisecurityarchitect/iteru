@@ -16,7 +16,8 @@ JSON.
 - **Safe with hostile input.** Nothing in the input is executed. No network, no
   files beyond those handed over, and limits everywhere.
 
-Iteru draws flowcharts, sequence diagrams and entity relationship diagrams.
+Iteru draws flowcharts, sequence diagrams, entity relationship diagrams and
+class diagrams.
 The other kinds follow; what works is ticked in the
 [roadmap](docs/ROADMAP.md).
 
