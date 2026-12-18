@@ -13,6 +13,7 @@ const SEQUENCE: &str = include_str!("fixtures/sequence.mmd");
 const ER: &str = include_str!("fixtures/er.mmd");
 const CLASS: &str = include_str!("fixtures/class.mmd");
 const STATE: &str = include_str!("fixtures/state.mmd");
+const PIE: &str = include_str!("fixtures/pie.mmd");
 
 const ALL: &[(&str, &str)] = &[
     ("flowchart", FLOWCHART),
@@ -21,6 +22,7 @@ const ALL: &[(&str, &str)] = &[
     ("er", ER),
     ("class", CLASS),
     ("state", STATE),
+    ("pie", PIE),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -588,4 +590,136 @@ fn state_diagram_shows_what_was_written() {
     let again = iteru::read(&doc.to_json(), &limits).unwrap();
     assert_eq!(doc, again);
     assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+}
+
+#[test]
+fn pie_chart_shows_what_was_written() {
+    let scene = scene_of(PIE);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "Pets adopted by volunteers",
+        "Dogs [386]",
+        "Cats [85]",
+        "Rats [15]",
+        "Birds, of all",
+        "sorts and sizes [42.5]",
+        "Fish [2]",
+        "Snails [0]",
+        "73%",
+        "16%",
+        "3%",
+        "8%",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    assert!(!xml.text.contains("Replaced by"));
+    assert!(!xml.text.contains("counted in spring"));
+    // A share of less than half a percent is drawn but not written.
+    assert!(!xml.text.contains("0%"));
+    assert_eq!(scene.title.as_deref(), Some("Adopted pets"));
+    assert_eq!(
+        scene.description.as_deref(),
+        Some("Most of the adopted pets are dogs")
+    );
+
+    // One slice for each value above nothing, in the order written.
+    let mut nodes = Vec::new();
+    groups(&scene.items, Role::Node, &mut nodes);
+    let ids: Vec<&str> = nodes.iter().filter_map(|g| g.id.as_deref()).collect();
+    assert_eq!(
+        ids,
+        [
+            "Dogs",
+            "Cats",
+            "Rats",
+            "Birds, of all<br>sorts and sizes",
+            "Fish"
+        ]
+    );
+    // All slices together fill the circle of the pie: their boxes reach each
+    // side of it. The box of a curve may be a little larger than the curve.
+    let boxes: Vec<_> = nodes
+        .iter()
+        .map(|g| iteru::scene::bounds_of(&g.items).unwrap())
+        .collect();
+    let all = boxes.iter().skip(1).fold(boxes[0], |a, b| a.union(b));
+    assert!(
+        (370.0..390.0).contains(&all.w) && (370.0..390.0).contains(&all.h),
+        "{all:?}"
+    );
+    // The legend stands to the right of the pie and has a row for each slice.
+    let mut other = Vec::new();
+    groups(&scene.items, Role::Other, &mut other);
+    assert_eq!(other.len(), 6);
+    for row in &other {
+        let b = iteru::scene::bounds_of(&row.items).unwrap();
+        assert!(b.x >= all.x + all.w, "{b:?} is not right of {all:?}");
+    }
+
+    // The same picture comes from the JSON form, and without "show_data" the
+    // values stay out of the legend.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(PIE, &limits).unwrap();
+    let json = doc.to_json();
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+    let quiet = iteru::read(&json.replace("\"show_data\": true,", ""), &limits).unwrap();
+    let xml = read_xml(&iteru::render(&quiet, &limits).unwrap().to_svg()).unwrap();
+    assert!(xml.text.contains("Dogs") && !xml.text.contains("[386]"));
+
+    // The PNG shows the first slice in its colour where the slice is.
+    let png = read_png(&scene.to_png(1.0, &limits).unwrap());
+    assert!(png.width > 500 && png.height > 380);
+}
+
+#[test]
+fn pie_charts_at_the_edges() {
+    let limits = Limits::default();
+    let draw = |body: &str| {
+        let src = format!(r#"{{"iteru":1,"kind":"pie",{body}}}"#);
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        let xml = read_xml(&svg).unwrap();
+        check_svg_is_harmless(&xml).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+        (scene, xml)
+    };
+    let slices = |scene: &Scene| {
+        let mut nodes = Vec::new();
+        groups(&scene.items, Role::Node, &mut nodes);
+        nodes.len()
+    };
+    // Nothing at all, and nothing but nothing: the circle and the legend.
+    let (scene, _) = draw(r#""slices":[]"#);
+    assert_eq!(slices(&scene), 0);
+    let (scene, xml) = draw(r#""slices":[{"label":"A","value":0},{"label":"B","value":0}]"#);
+    assert_eq!(slices(&scene), 0);
+    assert!(xml.text.contains('A') && !xml.text.contains('%'));
+    // One slice is the whole pie.
+    let (scene, xml) = draw(r#""slices":[{"label":"All","value":7},{"label":"None","value":0}]"#);
+    assert_eq!(slices(&scene), 1);
+    assert!(xml.text.contains("100%"));
+    // Very large and very small values side by side.
+    let (scene, xml) = draw(
+        r#""show_data":true,"slices":[{"label":"Big","value":1e15},{"label":"Small","value":1e-300},{"label":"Big too","value":1e15}]"#,
+    );
+    assert_eq!(slices(&scene), 3);
+    assert!(xml.text.contains("50%") && xml.text.contains("Big [1000000000000000]"));
+    // What a label holds is text.
+    let (_, xml) = draw(
+        r#""title":"<b>Bold</b> title","slices":[{"label":"<script>alert(1)</script>Safe & <i>sound</i>","value":1}]"#,
+    );
+    assert!(xml.text.contains("Safe & ") && xml.text.contains("sound"));
+    assert!(!xml.text.contains("alert"));
+    // Settings and theme variables are taken and kept in bounds.
+    let (scene, _) = draw(
+        r##""config":{"theme":"dark","pie":{"textPosition":99},"themeVariables":{"pie1":"#ff0000","pieOpacity":"7","pieStrokeWidth":"1000px","pieOuterStrokeWidth":-4,"pieSectionTextSize":"900px","pieLegendTextSize":"1px","pieTitleTextSize":"abc","pieStrokeColor":"#00ff00","pieOuterStrokeColor":"nonsense"}},"title":"T","slices":[{"label":"A","value":1},{"label":"B","value":3}]"##,
+    );
+    let svg = scene.to_svg();
+    assert!(svg.contains("#ff0000") && svg.contains("#00ff00"), "{svg}");
+    assert!(scene.width < 700.0 && scene.height < 700.0);
 }

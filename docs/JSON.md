@@ -7,7 +7,7 @@ prints the JSON Schema, and `iteru check` says what is wrong with a file.
 The rules are the same everywhere:
 
 - A diagram is one object. `"iteru": 1` is the version of the format and
-  `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class` or `state`.
+  `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state` or `pie`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -33,7 +33,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er` and `class`. Numbers are kept within sensible bounds. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class` and `pie`. Numbers are kept within sensible bounds. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -232,6 +232,36 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - From Mermaid text, `[*]` becomes a state named `[start]` or `[end]`, and
   inside the state `X` one named `X[start]` or `X[end]`. The parts that `--`
   divides `X` into become the regions `X[region 1]`, `X[region 2]` and so on.
+
+## Pie chart
+
+```json
+{
+  "iteru": 1,
+  "kind": "pie",
+  "title": "Pets adopted by volunteers",
+  "show_data": true,
+  "slices": [
+    {"label": "Dogs", "value": 386},
+    {"label": "Cats", "value": 85},
+    {"label": "Rats", "value": 15}
+  ]
+}
+```
+
+- The slices run clockwise from the top in the order they are written. The
+  share of each is written on it as a whole percentage; a share that would
+  read 0% is drawn but not written.
+- A `value` is a number from 0 to 1e15. A slice of 0 has its row in the
+  legend and no place in the pie.
+- `show_data` adds the value to each row of the legend: `Dogs [386]`.
+- The setting `pie.textPosition`, from 0 to 1, says how far from the centre
+  the shares stand. The theme variables `pie1` to `pie12` colour the slices;
+  `pieStrokeColor`, `pieStrokeWidth`, `pieOuterStrokeColor`,
+  `pieOuterStrokeWidth`, `pieOpacity`, and `pieTitleTextSize`,
+  `pieTitleTextColor`, `pieSectionTextSize`, `pieSectionTextColor`,
+  `pieLegendTextSize` and `pieLegendTextColor` do what their names say.
+- From Mermaid text, the `title` after `pie` is the `title` of the diagram.
 
 ## The scene
 

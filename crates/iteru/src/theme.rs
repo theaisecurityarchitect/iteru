@@ -9,6 +9,51 @@ use serde_json::{Map, Value};
 
 use crate::geom::Color;
 
+/// What only pie charts use. Sizes that are not set follow the font size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PieTheme {
+    /// The lines between slices.
+    pub stroke: Color,
+    /// The width of the lines between slices.
+    pub stroke_width: f64,
+    /// The circle around the pie.
+    pub outer_stroke: Color,
+    /// The width of the circle around the pie.
+    pub outer_stroke_width: f64,
+    /// How solid the fill of a slice is, from 0 to 1.
+    pub opacity: f64,
+    /// The colour of the shares written on the slices.
+    pub section_text: Option<Color>,
+    /// The size of the shares written on the slices.
+    pub section_size: Option<f64>,
+    /// The colour of the legend.
+    pub legend_text: Option<Color>,
+    /// The size of the legend.
+    pub legend_size: Option<f64>,
+    /// The colour of the title.
+    pub title_text: Option<Color>,
+    /// The size of the title.
+    pub title_size: Option<f64>,
+}
+
+impl Default for PieTheme {
+    fn default() -> Self {
+        Self {
+            stroke: Color::BLACK,
+            stroke_width: 2.0,
+            outer_stroke: Color::BLACK,
+            outer_stroke_width: 2.0,
+            opacity: 0.7,
+            section_text: None,
+            section_size: None,
+            legend_text: None,
+            legend_size: None,
+            title_text: None,
+            title_size: None,
+        }
+    }
+}
+
 /// The colours and the font size of a diagram.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
@@ -78,6 +123,8 @@ pub struct Theme {
     pub row_even: Color,
     /// Fills for series, slices and sections, in turn.
     pub palette: Vec<Color>,
+    /// What only pie charts use.
+    pub pie: PieTheme,
 }
 
 const fn c(v: u32) -> Color {
@@ -129,6 +176,7 @@ impl Theme {
                 Color::hsl(80.0, 1.0, 0.965),
                 false,
             ),
+            pie: PieTheme::default(),
         }
     }
 
@@ -232,7 +280,12 @@ impl Theme {
         t.label_box_border = c(0x326932);
         t.note_border = c(0x6eaa49);
         t.activation_bkg = c(0xf4f4f4);
-        t.palette = palette_from(c(0xcde498), c(0xcdffb2), c(0xcde498).lighten(10.0), false);
+        t.palette = palette_from(
+            c(0xcde498),
+            c(0xcdffb2),
+            c(0xcde498).adjust(-40.0, 0.0, 5.0),
+            false,
+        );
         t
     }
 
@@ -317,6 +370,7 @@ impl Theme {
                 c(0xf2f2f2)
             },
             palette: palette_from(primary, secondary, tertiary, dark),
+            pie: PieTheme::default(),
         }
     }
 
@@ -367,10 +421,50 @@ impl Theme {
             }
             return;
         }
+        // Sizes and widths of a pie chart are numbers, not colours.
+        let number = |min: f64, max: f64| parse_px(value).map(|v| v.clamp(min, max));
+        match name {
+            "pieStrokeWidth" => {
+                if let Some(v) = number(0.0, 20.0) {
+                    self.pie.stroke_width = v;
+                }
+                return;
+            }
+            "pieOuterStrokeWidth" => {
+                if let Some(v) = number(0.0, 20.0) {
+                    self.pie.outer_stroke_width = v;
+                }
+                return;
+            }
+            "pieOpacity" => {
+                if let Some(v) = number(0.0, 1.0) {
+                    self.pie.opacity = v;
+                }
+                return;
+            }
+            "pieSectionTextSize" => {
+                self.pie.section_size = number(4.0, 96.0).or(self.pie.section_size);
+                return;
+            }
+            "pieLegendTextSize" => {
+                self.pie.legend_size = number(4.0, 96.0).or(self.pie.legend_size);
+                return;
+            }
+            "pieTitleTextSize" => {
+                self.pie.title_size = number(4.0, 96.0).or(self.pie.title_size);
+                return;
+            }
+            _ => {}
+        }
         let Some(col) = Color::parse(value) else {
             return;
         };
         match name {
+            "pieStrokeColor" => self.pie.stroke = col,
+            "pieOuterStrokeColor" => self.pie.outer_stroke = col,
+            "pieSectionTextColor" => self.pie.section_text = Some(col),
+            "pieLegendTextColor" => self.pie.legend_text = Some(col),
+            "pieTitleTextColor" => self.pie.title_text = Some(col),
             "background" => self.background = col,
             "textColor" => {
                 self.text = col;
@@ -453,22 +547,23 @@ impl Theme {
     }
 }
 
-/// Twelve fills made from three colours by turning the hue.
+/// Twelve fills made from three colours by turning the hue and stepping
+/// the lightness, so that neighbours in a chart can be told apart.
 fn palette_from(primary: Color, secondary: Color, tertiary: Color, dark: bool) -> Vec<Color> {
     let l = if dark { 10.0 } else { -10.0 };
     vec![
         primary,
         secondary,
-        tertiary,
+        tertiary.adjust(0.0, 0.0, 4.0 * l),
         primary.adjust(0.0, 0.0, l),
-        secondary.adjust(0.0, 0.0, l),
-        tertiary.adjust(0.0, 0.0, l),
-        primary.adjust(60.0, 0.0, l),
-        primary.adjust(-60.0, 0.0, l),
-        primary.adjust(120.0, 0.0, 0.0),
+        secondary.adjust(0.0, 0.0, 3.0 * l),
+        tertiary.adjust(0.0, 0.0, 2.0 * l),
         primary.adjust(60.0, 0.0, 2.0 * l),
-        primary.adjust(-90.0, 0.0, 2.0 * l),
-        primary.adjust(120.0, 0.0, l),
+        primary.adjust(-60.0, 0.0, 4.0 * l),
+        primary.adjust(120.0, 0.0, 4.0 * l),
+        primary.adjust(60.0, 0.0, 4.0 * l),
+        primary.adjust(-90.0, 0.0, 4.0 * l),
+        primary.adjust(120.0, 0.0, 3.0 * l),
     ]
 }
 
@@ -561,6 +656,8 @@ pub struct Config {
     pub er_direction: Option<String>,
     /// Class: a class without members is drawn as its name alone.
     pub class_hide_empty: bool,
+    /// Pie chart: how far from the centre the shares stand, from 0 to 1.
+    pub pie_text_position: f64,
 }
 
 impl Default for Config {
@@ -654,6 +751,13 @@ impl Config {
                 map.get("class").and_then(Value::as_object),
                 "hideEmptyMembersBox",
                 false,
+            ),
+            pie_text_position: num(
+                map.get("pie").and_then(Value::as_object),
+                "textPosition",
+                0.75,
+                0.0,
+                1.0,
             ),
         }
     }

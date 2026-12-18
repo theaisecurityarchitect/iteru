@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    ClassDiagram, Diagram, Document, Er, Flowchart, NotePosition, SeqEvent, Sequence, StateDiagram,
-    StateKind, Style,
+    ClassDiagram, Diagram, Document, Er, Flowchart, NotePosition, Pie, SeqEvent, Sequence,
+    StateDiagram, StateKind, Style,
 };
 
 /// The longest name a node, participant or class may have, in characters.
@@ -832,6 +832,31 @@ impl Checker<'_> {
     }
 }
 
+impl Checker<'_> {
+    fn pie(&mut self, d: &Pie) -> Result<()> {
+        Limits::check(
+            "the number of slices",
+            d.slices.len(),
+            self.limits.max_nodes,
+        )?;
+        for (i, s) in d.slices.iter().enumerate() {
+            self.label(&format!("/slices/{i}/label"), &s.label)?;
+            // Written so that a value that is not a number is refused too.
+            if !(s.value >= 0.0 && s.value <= MAX_SLICE_VALUE) {
+                self.problem(
+                    format!("/slices/{i}/value"),
+                    "the value of a slice is a number from 0 to 1e15".into(),
+                    None,
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The largest value a slice of a pie chart may have.
+pub const MAX_SLICE_VALUE: f64 = 1e15;
+
 fn short(s: &str) -> String {
     s.chars().take(40).collect()
 }
@@ -855,6 +880,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::Er(e) => c.er(e)?,
         Diagram::Class(d) => c.class(d)?,
         Diagram::State(d) => c.state(d)?,
+        Diagram::Pie(p) => c.pie(p)?,
     }
     Limits::check(
         "the amount of text in characters",

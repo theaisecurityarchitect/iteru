@@ -12,6 +12,7 @@ mod class;
 pub mod draw;
 mod er;
 mod flowchart;
+mod pie;
 mod sequence;
 mod state;
 
@@ -25,10 +26,20 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Er(e) => er::draw(e, &cfg, limits, &deadline)?,
         Diagram::Class(c) => class::draw(c, &cfg, limits, &deadline)?,
         Diagram::State(s) => state::draw(s, &cfg, limits, &deadline)?,
+        Diagram::Pie(p) => pie::draw(p, &cfg, &deadline)?,
     };
     // The title stands above the diagram, centred.
     if let Some(title) = doc.meta.title.as_deref().filter(|t| !t.trim().is_empty()) {
-        let style = TextStyle::new(cfg.theme.font_size * 1.125, cfg.theme.title);
+        let style = match &doc.diagram {
+            Diagram::Pie(_) => TextStyle::new(
+                cfg.theme
+                    .pie
+                    .title_size
+                    .unwrap_or(cfg.theme.font_size * 1.5),
+                cfg.theme.pie.title_text.unwrap_or(cfg.theme.title),
+            ),
+            _ => TextStyle::new(cfg.theme.font_size * 1.125, cfg.theme.title),
+        };
         let block = TextBlock::simple(title, &style);
         let b = bounds_of(&items).unwrap_or_default();
         let mut title_items = Vec::new();

@@ -14,6 +14,7 @@ use crate::validate;
 mod class;
 mod er;
 mod flowchart;
+mod pie;
 mod sequence;
 mod state;
 
@@ -616,7 +617,7 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("stateDiagram", Some("state")),
     ("stateDiagram-v2", Some("state")),
     ("gantt", None),
-    ("pie", None),
+    ("pie", Some("pie")),
     ("xychart", None),
     ("xychart-beta", None),
     ("quadrantChart", None),
@@ -683,11 +684,12 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("er"))) => er::parse(&mut c, &mut meta, limits)?,
         Some((_, Some("class"))) => class::parse(&mut c, &mut meta, limits)?,
         Some((_, Some("state"))) => state::parse(&mut c, &mut meta, limits)?,
+        Some((_, Some("pie"))) => pie::parse(&mut c, &mut meta, limits)?,
         Some((name, _)) => {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram and stateDiagram",
+                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram and pie",
                     ),
             ));
         }

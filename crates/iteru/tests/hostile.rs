@@ -15,6 +15,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/er.mmd"),
     include_str!("fixtures/class.mmd"),
     include_str!("fixtures/state.mmd"),
+    include_str!("fixtures/pie.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -647,6 +648,10 @@ fn mutated_diagrams_do_no_harm() {
         "sequenceDiagram\n",
         "erDiagram\n",
         "stateDiagram-v2\n",
+        "pie ",
+        "showData",
+        "\"x\" : -1\n",
+        " : ",
         "[*]",
         "<<choice>>",
         "\n--\n",
@@ -1134,4 +1139,78 @@ fn state_diagram_json_is_checked() {
         assert!(!xml.text.contains("alert"));
         read_png(&scene.to_png(1.0, &d).unwrap());
     }
+}
+
+// --- Pie charts --------------------------------------------------------------
+
+#[test]
+fn pie_charts_are_checked_and_bounded() {
+    let few = Limits {
+        max_nodes: 3,
+        max_label_chars: 30,
+        ..Limits::default()
+    };
+    let read = |src: &str| iteru::read(src, &few).map(|_| ());
+    is_limit_of(
+        read("pie\n \"a\" : 1\n \"b\" : 1\n \"c\" : 1\n \"d\" : 1"),
+        "slices",
+    );
+    let long = "x".repeat(31);
+    is_limit_of(read(&format!("pie\n \"{long}\" : 1")), "length of");
+    is_limit_of(read(&format!("pie title {long}\n \"a\" : 1")), "length of");
+    let json = |body: &str| {
+        iteru::read(&format!(r#"{{"iteru":1,"kind":"pie",{body}}}"#), &few).map(|_| ())
+    };
+    is_limit_of(
+        json(
+            r#""slices":[{"label":"a","value":1},{"label":"a","value":1},{"label":"a","value":1},{"label":"a","value":1}]"#,
+        ),
+        "slices",
+    );
+    is_limit_of(
+        json(&format!(r#""slices":[{{"label":"{long}","value":1}}]"#)),
+        "length of",
+    );
+
+    let d = Limits::default();
+    let problem = |body: &str| {
+        let src = format!(r#"{{"iteru":1,"kind":"pie",{body}}}"#);
+        match iteru::read(&src, &d) {
+            Err(Error::Input(p)) => p[0].clone(),
+            Err(e) => panic!("{e}"),
+            Ok(_) => panic!("read: {src}"),
+        }
+    };
+    let p = problem(r#""slices":[{"label":"a","value":1},{"label":"b","value":-1}]"#);
+    assert_eq!(p.path, "/slices/1/value");
+    let p = problem(r#""slices":[{"label":"a","value":1e16}]"#);
+    assert_eq!(p.path, "/slices/0/value");
+    let p = problem(r#""slices":[{"label":"a","value":"1"}]"#);
+    assert_eq!(p.path, "/slices/0/value");
+    let p = problem(r#""slices":[{"label":"a"}]"#);
+    assert!(p.message.contains("value"), "{}", p.message);
+    let p = problem(r#""slices":[{"label":"a","value":1,"colour":"red"}]"#);
+    assert!(p.message.contains("unknown field"), "{}", p.message);
+    let p = problem(r#""showData":true,"slices":[]"#);
+    assert_eq!(p.hint.as_deref(), Some("did you mean \"show_data\"?"));
+
+    // As many slices as are allowed are drawn in time, or refused for the
+    // size of the picture, and never anything else.
+    let mut src = String::from("pie showData\n");
+    for i in 0..2000 {
+        src.push_str(&format!(" \"slice {i}\" : {}\n", i % 7));
+    }
+    let started = std::time::Instant::now();
+    match draw(&src, &d) {
+        Ok(scene) => assert!(scene.height <= d.max_dimension),
+        Err(Error::Limit(m)) => assert!(m.contains("width and height"), "{m}"),
+        Err(e) => panic!("{e}"),
+    }
+    assert!(started.elapsed() < d.max_time);
+    let mut src = String::from("pie\n");
+    for i in 0..1000 {
+        src.push_str(&format!(" \"s{i}\" : 1\n"));
+    }
+    let scene = draw(&src, &d).unwrap();
+    read_png(&scene.to_png(0.25, &d).unwrap());
 }

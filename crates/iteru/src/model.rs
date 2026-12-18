@@ -1185,6 +1185,32 @@ pub struct StateDiagram {
 // All kinds
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Pie chart
+// ---------------------------------------------------------------------------
+
+/// One slice of a pie chart.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Slice {
+    /// The text in the legend.
+    pub label: String,
+    /// How much the slice stands for. Not negative.
+    pub value: f64,
+}
+
+/// A pie chart.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Pie {
+    /// Whether the legend shows the value of each slice after its text.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub show_data: bool,
+    /// The slices, clockwise from the top.
+    #[serde(default)]
+    pub slices: Vec<Slice>,
+}
+
 /// The content of a diagram, by kind.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Diagram {
@@ -1198,10 +1224,12 @@ pub enum Diagram {
     Class(ClassDiagram),
     /// A state diagram.
     State(StateDiagram),
+    /// A pie chart.
+    Pie(Pie),
 }
 
 /// The kinds of diagram as named in JSON.
-pub const KINDS: &[&str] = &["flowchart", "sequence", "er", "class", "state"];
+pub const KINDS: &[&str] = &["flowchart", "sequence", "er", "class", "state", "pie"];
 
 impl Diagram {
     /// The kind as named in JSON.
@@ -1212,6 +1240,7 @@ impl Diagram {
             Self::Er(_) => "er",
             Self::Class(_) => "class",
             Self::State(_) => "state",
+            Self::Pie(_) => "pie",
         }
     }
 }
