@@ -22,6 +22,8 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/radar.mmd"),
     include_str!("fixtures/timeline.mmd"),
     include_str!("fixtures/journey.mmd"),
+    include_str!("fixtures/packet.mmd"),
+    include_str!("fixtures/kanban.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -658,6 +660,13 @@ fn mutated_diagrams_do_no_harm() {
         "gantt\n",
         "xychart-beta\n",
         "quadrantChart\n",
+        "packet-beta\n",
+        "0-15: \"a\"\n",
+        "+4294967295: \"b\"\n",
+        "kanban\n",
+        "@{ ticket: X-1, assigned: 'a', priority: 'High' }",
+        "@{",
+        "    [task]\n",
         "timeline TD\n",
         "timeline\n",
         " : ",
@@ -1896,4 +1905,107 @@ fn timelines_and_journeys_keep_to_the_limits() {
         src.push_str(&format!(" Step {i}: {}: A{}, B{}\n", i % 6, i % 300, i % 7));
     }
     survive(&src, &limits).expect("150 steps are a picture");
+}
+
+#[test]
+fn packets_and_kanban_boards_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_label_chars: 10,
+        ..Limits::default()
+    };
+    let read = |src: &str| draw(src, &few);
+    is_limit(read("packet\n+1: \"a\"\n+1: \"b\"\n+1: \"c\""), "fields");
+    let long = "x".repeat(11);
+    is_limit(read(&format!("packet\n+1: \"{long}\"")), "length of");
+    is_limit(read("kanban\n a\n b\n c"), "columns");
+    is_limit(read("kanban\n a\n  b\n  c\n  d"), "tasks");
+    is_limit(read(&format!("kanban\n {long}")), "length of");
+    is_limit(read(&format!("kanban\n a\n  [{long}]")), "length of");
+    is_limit(
+        read(&format!("kanban\n a\n  [b]@{{ ticket: {long} }}")),
+        "length of",
+    );
+    is_limit(
+        read(&format!("kanban\n a\n  [b]@{{ assigned: {long} }}")),
+        "length of",
+    );
+
+    let limits = Limits::default();
+    let refused = |src: &str, word: &str| {
+        let e = iteru::read(src, &limits).map(|_| ()).expect_err(src);
+        assert!(e.to_string().contains(word), "{src}: {e}");
+    };
+    refused(
+        r#"{"iteru":1,"kind":"packet","fields":[{"label":"a","bits":0}]}"#,
+        "/fields/0/bits",
+    );
+    refused(
+        r#"{"iteru":1,"kind":"packet","fields":[{"label":"a","bits":-1}]}"#,
+        "/fields/0/bits",
+    );
+    refused(
+        r#"{"iteru":1,"kind":"packet","fields":[{"label":"a","bits":1.5}]}"#,
+        "/fields/0/bits",
+    );
+    refused(
+        r#"{"iteru":1,"kind":"packet","fields":[{"label":"a","bits":4294967295},{"label":"b","bits":4294967295}]}"#,
+        "at most 65536",
+    );
+    refused("packet\n+65537: \"a\"", "at most 65536");
+    refused("packet\n0-70000: \"a\"", "line 2");
+    refused(
+        r#"{"iteru":1,"kind":"kanban","columns":[{"label":"a","tasks":[{"label":"b","priority":"urgent"}]}]}"#,
+        "/columns/0/tasks/0/priority",
+    );
+    refused(
+        r#"{"iteru":1,"kind":"kanban","columns":[{"tasks":[]}]}"#,
+        "label",
+    );
+
+    // The largest packet, bit by bit, and settings at their ends.
+    let bits: String = (0..2000).map(|i| format!("+1: \"b{i}\"\n")).collect();
+    survive(&format!("packet\n{bits}"), &limits).expect("2000 single bits are a picture");
+    for (per_row, bit_w) in [(1, 4), (256, 400), (-5, -5), (7, 13)] {
+        let src = format!(
+            "---\nconfig:\n  packet:\n    bitsPerRow: {per_row}\n    bitWidth: {bit_w}\n    rowHeight: 1\n    paddingX: 1000\n---\npacket\n+3: \"a\"\n+70: \"a far longer name than fits\"\n"
+        );
+        // A picture, or the limit on its size; never a crash.
+        let _ = survive(&src, &limits);
+    }
+    is_limit(
+        draw(
+            "---\nconfig:\n  packet:\n    bitsPerRow: 1\n---\npacket\n+65536: \"a\"\n",
+            &limits,
+        ),
+        "height",
+    );
+
+    // A board as large as the limits allow.
+    let mut src = String::from("kanban\n");
+    for i in 0..100 {
+        src.push_str(&format!(" c{i}[Column {i}]\n"));
+        for j in 0..19 {
+            src.push_str(&format!(
+                "  t{i}x{j}[Task {j}]@{{ ticket: T-{j}, assigned: 'someone', priority: 'Low' }}\n"
+            ));
+        }
+    }
+    survive(&src, &limits).expect("a large board is a picture");
+    // A link is kept only if it is harmless.
+    for (base, kept) in [
+        ("https://example.org/#TICKET#", true),
+        ("javascript:alert(#TICKET#)", false),
+        ("https://example.org/\\\"onload=x #TICKET#", false),
+    ] {
+        let src = format!(
+            r#"{{"iteru":1,"kind":"kanban","config":{{"kanban":{{"ticketBaseUrl":"{base}"}}}},"columns":[{{"label":"a","tasks":[{{"label":"b","ticket":"T-1"}}]}}]}}"#
+        );
+        let scene = draw(&src, &limits).unwrap();
+        assert_eq!(scene.to_json().contains("\"link\""), kept, "{base}");
+        let svg = scene.to_svg();
+        check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+    }
+    let src = r#"{"iteru":1,"kind":"kanban","config":{"kanban":{"ticketBaseUrl":"https://example.org/#TICKET#"}},"columns":[{"label":"a","tasks":[{"label":"b","ticket":"T 1\" onload=\"x"}]}]}"#;
+    assert!(!draw(src, &limits).unwrap().to_json().contains("\"link\""));
 }

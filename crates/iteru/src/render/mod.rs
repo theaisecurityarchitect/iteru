@@ -14,6 +14,8 @@ mod er;
 mod flowchart;
 mod gantt;
 mod journey;
+mod kanban;
+mod packet;
 mod pie;
 mod quadrant;
 mod radar;
@@ -39,6 +41,8 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Radar(r) => radar::draw(r, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Timeline(t) => timeline::draw(t, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Journey(j) => journey::draw(j, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Packet(p) => packet::draw(p, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Kanban(k) => kanban::draw(k, &cfg, &doc.meta.config, &deadline)?,
     };
     // The title stands above the diagram, centred.
     if let Some(title) = doc.meta.title.as_deref().filter(|t| !t.trim().is_empty()) {

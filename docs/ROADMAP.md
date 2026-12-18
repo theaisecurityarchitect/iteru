@@ -62,9 +62,9 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [ ] C4 diagrams
 - [ ] Sankey diagram
 - [ ] Block diagram
-- [ ] Packet diagram
+- [x] Packet diagram: fields by their bits or by their length, rows of bits with their numbers, texts fitted to their field, sizes and colours from the settings
 - [ ] Architecture diagram
-- [ ] Kanban board
+- [x] Kanban board: columns with tasks, ticket, person and priority of a task, links to tickets as data
 - [ ] Treemap
 - [ ] ZenUML
 - [ ] Agent flow

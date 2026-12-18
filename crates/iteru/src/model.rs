@@ -1429,6 +1429,90 @@ impl Default for Radar {
 }
 
 // ---------------------------------------------------------------------------
+// Packet diagram
+// ---------------------------------------------------------------------------
+
+/// A field of a packet: some bits with a name.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PacketField {
+    /// What the bits hold.
+    pub label: String,
+    /// How many bits the field has. The fields follow one another.
+    pub bits: u32,
+}
+
+/// A packet diagram: the fields of a packet, bit by bit.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Packet {
+    /// The fields, from the first bit on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<PacketField>,
+}
+
+// ---------------------------------------------------------------------------
+// Kanban board
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// How urgent a task of a kanban board is.
+    pub enum Priority {
+        /// Most urgent.
+        VeryHigh = "very_high" | "Very High" | "very high",
+        /// Urgent.
+        High = "high" | "High",
+        /// Not urgent.
+        Low = "low" | "Low",
+        /// Least urgent.
+        VeryLow = "very_low" | "Very Low" | "very low",
+    }
+}
+
+/// A task on a kanban board.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KanbanTask {
+    /// A name for the task. It is not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The text of the task.
+    pub label: String,
+    /// The number of the ticket.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+    /// Who works on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned: Option<String>,
+    /// How urgent it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<Priority>,
+}
+
+/// A column of a kanban board.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KanbanColumn {
+    /// A name for the column. It is not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The heading of the column.
+    pub label: String,
+    /// The tasks, from the top down.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<KanbanTask>,
+}
+
+/// A kanban board: columns of tasks.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Kanban {
+    /// The columns, from left to right.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<KanbanColumn>,
+}
+
+// ---------------------------------------------------------------------------
 // Timeline
 // ---------------------------------------------------------------------------
 
@@ -1676,6 +1760,10 @@ pub enum Diagram {
     Timeline(Timeline),
     /// A user journey.
     Journey(Journey),
+    /// A packet diagram.
+    Packet(Packet),
+    /// A kanban board.
+    Kanban(Kanban),
 }
 
 /// The kinds of diagram as named in JSON.
@@ -1692,6 +1780,8 @@ pub const KINDS: &[&str] = &[
     "radar",
     "timeline",
     "journey",
+    "packet",
+    "kanban",
 ];
 
 impl Diagram {
@@ -1710,6 +1800,8 @@ impl Diagram {
             Self::Radar(_) => "radar",
             Self::Timeline(_) => "timeline",
             Self::Journey(_) => "journey",
+            Self::Packet(_) => "packet",
+            Self::Kanban(_) => "kanban",
         }
     }
 }

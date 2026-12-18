@@ -16,6 +16,8 @@ mod er;
 mod flowchart;
 mod gantt;
 mod journey;
+mod kanban;
+mod packet;
 mod pie;
 mod quadrant;
 mod radar;
@@ -706,11 +708,11 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("sankey-beta", None),
     ("block", None),
     ("block-beta", None),
-    ("packet", None),
-    ("packet-beta", None),
+    ("packet", Some("packet")),
+    ("packet-beta", Some("packet")),
     ("architecture", None),
     ("architecture-beta", None),
-    ("kanban", None),
+    ("kanban", Some("kanban")),
     ("treemap", None),
     ("treemap-beta", None),
     ("zenuml", None),
@@ -762,11 +764,13 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("radar"))) => radar::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("timeline"))) => timeline::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("journey"))) => journey::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("packet"))) => packet::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("kanban"))) => kanban::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((name, _)) => {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline and journey",
+                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet and kanban",
                     ),
             ));
         }

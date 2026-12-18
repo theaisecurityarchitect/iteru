@@ -6,8 +6,9 @@ use std::collections::{HashMap, HashSet};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    ClassDiagram, Diagram, Direction, Document, Er, Flowchart, Journey, NotePosition, Pie,
-    Quadrant, Radar, SeqEvent, Sequence, StateDiagram, StateKind, Style, Timeline, XyChart,
+    ClassDiagram, Diagram, Direction, Document, Er, Flowchart, Journey, Kanban, NotePosition,
+    Packet, Pie, Quadrant, Radar, SeqEvent, Sequence, StateDiagram, StateKind, Style, Timeline,
+    XyChart,
 };
 
 /// The longest name a node, participant or class may have, in characters.
@@ -901,7 +902,68 @@ impl Checker<'_> {
     }
 }
 
+/// The most bits a packet diagram shows.
+pub const MAX_PACKET_BITS: u64 = 65_536;
+
 impl Checker<'_> {
+    fn packet(&mut self, p: &Packet) -> Result<()> {
+        Limits::check(
+            "the number of fields",
+            p.fields.len(),
+            self.limits.max_nodes,
+        )?;
+        let mut total = 0u64;
+        for (i, field) in p.fields.iter().enumerate() {
+            self.label(&format!("/fields/{i}/label"), &field.label)?;
+            if field.bits == 0 {
+                self.problem(
+                    format!("/fields/{i}/bits"),
+                    "a field has at least one bit".into(),
+                    None,
+                );
+            }
+            total += u64::from(field.bits);
+        }
+        if total > MAX_PACKET_BITS {
+            self.problem(
+                "/fields".into(),
+                format!("the packet has {total} bits; at most {MAX_PACKET_BITS} are drawn"),
+                None,
+            );
+        }
+        Ok(())
+    }
+
+    fn kanban(&mut self, k: &Kanban) -> Result<()> {
+        Limits::check(
+            "the number of columns",
+            k.columns.len(),
+            self.limits.max_nodes,
+        )?;
+        Limits::check(
+            "the number of tasks",
+            k.columns.iter().map(|c| c.tasks.len()).sum(),
+            self.limits.max_nodes,
+        )?;
+        for (i, column) in k.columns.iter().enumerate() {
+            let path = format!("/columns/{i}");
+            self.label(&format!("{path}/label"), &column.label)?;
+            if let Some(id) = &column.id {
+                self.id(&format!("{path}/id"), id);
+            }
+            for (j, task) in column.tasks.iter().enumerate() {
+                let path = format!("{path}/tasks/{j}");
+                self.label(&format!("{path}/label"), &task.label)?;
+                if let Some(id) = &task.id {
+                    self.id(&format!("{path}/id"), id);
+                }
+                self.opt_label(&format!("{path}/ticket"), task.ticket.as_ref())?;
+                self.opt_label(&format!("{path}/assigned"), task.assigned.as_ref())?;
+            }
+        }
+        Ok(())
+    }
+
     fn timeline(&mut self, t: &Timeline) -> Result<()> {
         Limits::check(
             "the number of sections",
@@ -1246,6 +1308,8 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::Radar(r) => c.radar(r)?,
         Diagram::Timeline(t) => c.timeline(t)?,
         Diagram::Journey(j) => c.journey(j)?,
+        Diagram::Packet(p) => c.packet(p)?,
+        Diagram::Kanban(k) => c.kanban(k)?,
         Diagram::Gantt(g) => {
             let deadline = crate::limits::Deadline::start(limits.max_time);
             match crate::gantt::schedule(g, limits, &deadline) {

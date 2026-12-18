@@ -8,7 +8,8 @@ The rules are the same everywhere:
 
 - A diagram is one object. `"iteru": 1` is the version of the format and
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
-  `xychart`, `quadrant`, `radar`, `timeline` or `journey`.
+  `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet` or
+  `kanban`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -34,7 +35,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline` and `journey`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet` and `kanban`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -573,6 +574,80 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   `actorColours`, each a list of colours that are used in turn.
 - From Mermaid text, a step is `Make tea: 5: Me, Cat`: the name ends at the
   first colon and the score at the second.
+
+## Packet diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "packet",
+  "title": "UDP packet",
+  "fields": [
+    {"label": "Source port", "bits": 16},
+    {"label": "Destination port", "bits": 16},
+    {"label": "Length", "bits": 16},
+    {"label": "Checksum", "bits": 16},
+    {"label": "Data", "bits": 64}
+  ]
+}
+```
+
+- A field has a `label` and a number of `bits`, at least one. The fields
+  follow one another from bit 0 on; a packet has at most 65536 bits.
+- The bits are drawn in rows of 32. A field that runs over the end of a row
+  goes on in the next, with its text in each part. Over each part stand the
+  numbers of its first and last bit.
+- A text that is too long for its field is broken into lines or written
+  smaller.
+- The settings in the group `packet` are `bitsPerRow` (32, at most 256),
+  `bitWidth` and `rowHeight` (32 each), `showBits`, `paddingX` and
+  `paddingY`. The theme variables in the group `packet` are
+  `blockFillColor`, `blockStrokeColor`, `blockStrokeWidth`, `labelColor`,
+  `labelFontSize`, `byteFontSize`, `startByteColor` and `endByteColor`.
+- From Mermaid text, `packet` or `packet-beta` starts the diagram. A field
+  is `0-15: "Source port"` with its first and last bit, `106: "URG"` for one
+  bit, or `+16: "Source port"` for so many bits after the field before. A
+  field must start where the one before ended.
+
+## Kanban board
+
+```json
+{
+  "iteru": 1,
+  "kind": "kanban",
+  "columns": [
+    {"label": "To do", "tasks": [{"label": "Write the docs"}]},
+    {
+      "label": "In progress",
+      "tasks": [
+        {
+          "label": "Draw the board",
+          "ticket": "MC-2037",
+          "assigned": "knsv",
+          "priority": "high"
+        }
+      ]
+    }
+  ]
+}
+```
+
+- A column has a `label` as its heading and `tasks` from the top down. The
+  columns stand side by side and are all as tall as the tallest.
+- A task has a `label` and may have a `ticket`, the person it is `assigned`
+  to and a `priority`: `very_high`, `high`, `low` or `very_low`, shown as a
+  coloured bar on the left edge of the task.
+- Columns and tasks may have an `id`. It is not drawn; in the scene it names
+  the group.
+- The settings in the group `kanban` are `sectionWidth` (200) and
+  `ticketBaseUrl`: an address in which `#TICKET#` stands for the ticket.
+  With it, a task with a ticket carries a link in the scene. Links are
+  data: only `http`, `https` and `mailto` links without odd characters are
+  kept, and the SVG and PNG do not hold them.
+- From Mermaid text, `kanban` starts the board. A column stands on a line
+  of its own, its tasks under it and further in: `id[Text]`, `[Text]` or
+  just the text. After a task, `@{ ticket: MC-2037, assigned: 'knsv',
+  priority: 'High' }` gives what belongs to it; other keys are ignored.
 
 ## The scene
 

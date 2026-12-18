@@ -16,7 +16,7 @@ fn is_name(s: &str) -> bool {
 }
 
 /// Splits at commas that stand outside of brackets, braces and quotes.
-fn split_top(s: &str) -> Vec<&str> {
+pub(super) fn split_top(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut depth = 0usize;
     let mut quote = None;

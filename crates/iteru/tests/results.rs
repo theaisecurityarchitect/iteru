@@ -20,6 +20,8 @@ const QUADRANT: &str = include_str!("fixtures/quadrant.mmd");
 const RADAR: &str = include_str!("fixtures/radar.mmd");
 const TIMELINE: &str = include_str!("fixtures/timeline.mmd");
 const JOURNEY: &str = include_str!("fixtures/journey.mmd");
+const PACKET: &str = include_str!("fixtures/packet.mmd");
+const KANBAN: &str = include_str!("fixtures/kanban.mmd");
 
 const ALL: &[(&str, &str)] = &[
     ("flowchart", FLOWCHART),
@@ -35,6 +37,8 @@ const ALL: &[(&str, &str)] = &[
     ("radar", RADAR),
     ("timeline", TIMELINE),
     ("journey", JOURNEY),
+    ("packet", PACKET),
+    ("kanban", KANBAN),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -1489,6 +1493,182 @@ fn journey_shows_what_was_written() {
         r#""sections":[{"tasks":[{"label":"a","score":0},{"label":"b","score":3},{"label":"c","score":5}]}]"#,
     ] {
         let src = format!(r#"{{"iteru":1,"kind":"journey",{body}}}"#).replace(",}", "}");
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+    }
+}
+
+#[test]
+fn packet_shows_what_was_written() {
+    let scene = scene_of(PACKET);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "TCP Packet",
+        "Source Port",
+        "Destination Port",
+        "URG",
+        "FIN",
+        "(Options and Padding)",
+        "Data (variable length)",
+        // The numbers of the first and last bit of a field.
+        "0",
+        "15",
+        "16",
+        "31",
+        "106",
+        "255",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    let mut fields = Vec::new();
+    groups(&scene.items, Role::Node, &mut fields);
+    assert_eq!(fields.len(), 17);
+    let blocks = |name: &str| -> Vec<iteru::geom::Rect> {
+        let g = fields
+            .iter()
+            .find(|g| g.id.as_deref() == Some(name))
+            .unwrap();
+        g.items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Shape(s) => s.geom.bounds(),
+                _ => None,
+            })
+            .collect()
+    };
+    // 32 bits in a row, each 32 wide: 16 bits are half a row.
+    let (source, dest, seq) = (
+        blocks("Source Port"),
+        blocks("Destination Port"),
+        blocks("Sequence Number"),
+    );
+    assert!(near(source[0].w, 16.0 * 32.0 - 5.0) && near(dest[0].x - source[0].x, 512.0));
+    assert!(near(source[0].y, dest[0].y) && seq[0].y > source[0].y + source[0].h);
+    assert!(near(seq[0].w, 32.0 * 32.0 - 5.0));
+    // One bit is one unit wide, and the flags stand side by side.
+    let (urg, ack) = (blocks("URG"), blocks("ACK"));
+    assert!(near(urg[0].w, 27.0) && near(ack[0].x - urg[0].x, 32.0));
+    // 64 bits fill two rows.
+    let data = blocks("Data (variable length)");
+    assert_eq!(data.len(), 2);
+    assert!(near(data[0].x, data[1].x) && data[1].y > data[0].y);
+
+    // The same picture comes from the JSON form.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(PACKET, &limits).unwrap();
+    let json = doc.to_json();
+    assert!(json.contains("\"bits\": 16"));
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+    let png = read_png(&scene.to_png(1.0, &limits).unwrap());
+    assert!(png.width > 1000 && png.height > 300);
+
+    // Without the numbers, rows of 8, and a text that does not fit.
+    let other = iteru::read(
+        r#"{"iteru":1,"kind":"packet","config":{"packet":{"showBits":false,"bitsPerRow":8}},"fields":[{"label":"a","bits":3},{"label":"a text far longer than three bits","bits":3},{"label":"c","bits":20}]}"#,
+        &limits,
+    )
+    .unwrap();
+    let scene = iteru::render(&other, &limits).unwrap();
+    let svg = scene.to_svg();
+    assert!(
+        !read_xml(&svg).unwrap().text.contains("25"),
+        "no numbers of bits"
+    );
+    assert!(scene.width < 8.0 * 32.0 + 40.0, "{}", scene.width);
+    let mut fields = Vec::new();
+    groups(&scene.items, Role::Node, &mut fields);
+    let shapes = |g: &iteru::scene::Group| {
+        g.items
+            .iter()
+            .filter(|i| matches!(i, Item::Shape(_)))
+            .count()
+    };
+    assert_eq!(shapes(&fields[2]), 4, "20 bits from bit 6 on, in rows of 8");
+    // Nothing at all is a picture too.
+    let empty = iteru::read(r#"{"iteru":1,"kind":"packet"}"#, &limits).unwrap();
+    read_png(
+        &iteru::render(&empty, &limits)
+            .unwrap()
+            .to_png(1.0, &limits)
+            .unwrap(),
+    );
+}
+
+#[test]
+fn kanban_shows_what_was_written() {
+    let scene = scene_of(KANBAN);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "Todo",
+        "In progress",
+        "Ready for deploy",
+        "Done",
+        "Create Documentation",
+        "Design grammar",
+        "MC-2038",
+        "K.Sveidqvist",
+        "knsv",
+        "last item",
+        "Weird flickering in",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    let columns = boxes_of(&scene, Role::Cluster);
+    let tasks = boxes_of(&scene, Role::Node);
+    assert_eq!((columns.len(), tasks.len()), (6, 10));
+    // The columns stand side by side and are all as tall as the tallest.
+    for pair in columns.windows(2) {
+        assert!(pair[1].1.x > pair[0].1.x + pair[0].1.w);
+        assert!(near(pair[0].1.y, pair[1].1.y) && near(pair[0].1.h, pair[1].1.h));
+    }
+    // A task lies inside its column, the second under the first.
+    let at = |name: &str| tasks.iter().find(|(n, _)| n == name).unwrap().1;
+    let done = columns.iter().find(|(n, _)| n == "id11").unwrap().1;
+    let (a, b, c) = (at("id5"), at("id2"), at("id3"));
+    for t in [a, b, c] {
+        assert!(
+            t.x > done.x && t.x + t.w < done.x + done.w,
+            "{t:?} in {done:?}"
+        );
+        assert!(t.y > done.y && t.y + t.h < done.y + done.h);
+    }
+    assert!(b.y > a.y + a.h && c.y > b.y + b.h);
+    // The ticket becomes a link, as data; the priority a coloured bar.
+    let json = scene.to_json();
+    assert!(
+        json.contains("https://example.org/browse/MC-2038"),
+        "{json}"
+    );
+    assert_eq!(json.matches("\"link\"").count(), 3);
+    assert!(svg.contains("#d32f2f") && svg.contains("#f57c00") && svg.contains("#90caf9"));
+
+    // The same picture comes from the JSON form.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(KANBAN, &limits).unwrap();
+    let json = doc.to_json();
+    assert!(json.contains("\"priority\": \"very_high\"") && json.contains("\"assigned\""));
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+    let png = read_png(&scene.to_png(1.0, &limits).unwrap());
+    assert!(png.width > 1000 && png.height > 200);
+
+    // The edges: nothing, a column of nothing, texts that cannot be broken.
+    for body in [
+        "",
+        r#""columns":[{"label":""}]"#,
+        r#""columns":[{"label":"a"},{"label":"b","tasks":[{"label":""}]}]"#,
+        r#""columns":[{"label":"Supercalifragilisticexpialidocious-and-more-and-more","tasks":[{"label":"Supercalifragilisticexpialidocious-and-more-and-more-and-more","ticket":"TICKET-123456789012345678901234567890","assigned":"somebody-with-a-very-long-name-indeed"}]}]"#,
+    ] {
+        let src = format!(r#"{{"iteru":1,"kind":"kanban",{body}}}"#).replace(",}", "}");
         let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
         let scene = iteru::render(&doc, &limits).unwrap();
         let svg = scene.to_svg();
