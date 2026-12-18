@@ -18,6 +18,8 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/pie.mmd"),
     include_str!("fixtures/gantt.mmd"),
     include_str!("fixtures/xychart.mmd"),
+    include_str!("fixtures/quadrant.mmd"),
+    include_str!("fixtures/radar.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -653,6 +655,20 @@ fn mutated_diagrams_do_no_harm() {
         "pie ",
         "gantt\n",
         "xychart-beta\n",
+        "quadrantChart\n",
+        "quadrant-1 ",
+        ": [0.5, 0.5]",
+        " radius: 1e9, color: #f00, stroke-width: 9px",
+        ":::",
+        "classDef c color: red\n",
+        "radar-beta\n",
+        "axis a[\"A\"], b\n",
+        "curve c{1, 2}\n",
+        "{ a: 1, b: -1e308 }",
+        "ticks 1e9\n",
+        "max -1\n",
+        "graticule polygon\n",
+        "showLegend false\n",
         "x-axis ",
         "y-axis ",
         " --> ",
@@ -1671,4 +1687,113 @@ fn a_very_long_line_is_painted_in_time_and_once() {
         "{:?}",
         started.elapsed()
     );
+}
+
+#[test]
+fn quadrant_and_radar_charts_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_label_chars: 10,
+        max_layout_points: 4,
+        ..Limits::default()
+    };
+    let read = |src: &str| draw(src, &few);
+    is_limit(
+        read("quadrantChart\n a: [0,0]\n b: [1,1]\n c: [0.5,0.5]"),
+        "points",
+    );
+    is_limit(
+        read("quadrantChart\n classDef a color:red\n classDef b color:red\n classDef c color:red"),
+        "classes",
+    );
+    let long = "x".repeat(11);
+    is_limit(read(&format!("quadrantChart\n {long}: [0,0]")), "length of");
+    is_limit(
+        read(&format!("quadrantChart\n quadrant-3 {long}")),
+        "length of",
+    );
+    is_limit(
+        read(&format!("quadrantChart\n x-axis a --> {long}")),
+        "length of",
+    );
+    is_limit(read("radar-beta\n axis a, b, c"), "axes");
+    is_limit(
+        read("radar-beta\n axis a\n curve x{1}\n curve y{1}\n curve z{1}"),
+        "curves",
+    );
+    is_limit(
+        read("radar-beta\n axis a, b\n curve x{1,2}\n curve y{1,2,3}"),
+        "values",
+    );
+    is_limit(
+        read(&format!("radar-beta\n axis a[\"{long}\"]")),
+        "length of",
+    );
+    is_limit(
+        read(&format!("radar-beta\n axis a\n curve c[\"{long}\"]{{1}}")),
+        "length of",
+    );
+
+    // What is wrong is refused with its place, never drawn and never a crash.
+    let limits = Limits::default();
+    let refused = |body: &str, place: &str| {
+        let e = iteru::read(&format!(r#"{{"iteru":1,{body}}}"#), &limits)
+            .map(|_| ())
+            .expect_err(body);
+        assert!(e.to_string().contains(place), "{body}: {e}");
+    };
+    refused(
+        r#""kind":"quadrant","points":[{"label":"a","x":1.5,"y":0}]"#,
+        "/points/0/x",
+    );
+    refused(
+        r#""kind":"quadrant","points":[{"label":"a","x":0,"y":-0.1}]"#,
+        "/points/0/y",
+    );
+    refused(
+        r#""kind":"quadrant","points":[{"label":"a","x":0,"y":0,"radius":1e9}]"#,
+        "/points/0/radius",
+    );
+    refused(
+        r#""kind":"quadrant","points":[{"label":"a","x":0,"y":0,"classes":["no"]}]"#,
+        "/points/0/classes/0",
+    );
+    refused(
+        r#""kind":"quadrant","classes":{"c":{"radius":-1}}"#,
+        "/classes/c/radius",
+    );
+    refused(r#""kind":"radar","axes":[]"#, "/axes");
+    refused(
+        r#""kind":"radar","axes":["a","b"],"series":[{"name":"s","values":[1]}]"#,
+        "/series/0/values",
+    );
+    refused(
+        r#""kind":"radar","axes":["a"],"series":[{"name":"s","values":[1e300]}]"#,
+        "/series/0/values/0",
+    );
+    refused(r#""kind":"radar","axes":["a"],"min":5,"max":5"#, "/max");
+    refused(r#""kind":"radar","axes":["a"],"max":-1"#, "/max");
+    refused(r#""kind":"radar","axes":["a"],"ticks":0"#, "/ticks");
+    refused(r#""kind":"radar","axes":["a"],"ticks":2.5"#, "/ticks");
+    refused(r#""kind":"radar","axes":["a"],"ticks":1e9"#, "/ticks");
+
+    // Many points and many axes are drawn in time.
+    let mut src = String::from("quadrantChart\n");
+    for i in 0..2000 {
+        src.push_str(&format!(
+            " p{i}: [{}, {}] radius: 200\n",
+            (i % 37) as f64 / 36.0,
+            (i % 91) as f64 / 90.0
+        ));
+    }
+    survive(&src, &limits).expect("2000 points are a picture");
+    let names: Vec<String> = (0..2000).map(|i| format!("a{i}")).collect();
+    let values: Vec<String> = (0..2000).map(|i| (i % 7).to_string()).collect();
+    let src = format!(
+        "radar-beta\n axis {}\n curve c{{{}}}\n curve d{{{}}}\n ticks 100\n",
+        names.join(", "),
+        values.join(", "),
+        values.join(", ")
+    );
+    survive(&src, &limits).expect("2000 axes are a picture");
 }

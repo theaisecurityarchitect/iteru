@@ -7,8 +7,8 @@ prints the JSON Schema, and `iteru check` says what is wrong with a file.
 The rules are the same everywhere:
 
 - A diagram is one object. `"iteru": 1` is the version of the format and
-  `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt` or
-  `xychart`.
+  `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
+  `xychart`, `quadrant` or `radar`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -34,7 +34,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt` and `xyChart`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart` and `radar`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -414,6 +414,95 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   (and the same with `yAxis`).
 - From Mermaid text, `xychart` and `xychart-beta` start the chart, and
   `horizontal` may follow on the same line.
+
+## Quadrant chart
+
+```json
+{
+  "iteru": 1,
+  "kind": "quadrant",
+  "title": "What to do first",
+  "x_axis": {"low": "Urgent", "high": "Not urgent"},
+  "y_axis": {"low": "Not important", "high": "Important"},
+  "top_left": "Do",
+  "top_right": "Plan",
+  "bottom_left": "Delegate",
+  "bottom_right": "Delete",
+  "classes": {"risk": {"radius": 9, "style": {"fill": "#c0392b"}}},
+  "points": [
+    {"label": "Release", "x": 0.2, "y": 0.9, "classes": ["risk"]},
+    {"label": "Tidy the wiki", "x": 0.8, "y": 0.3}
+  ]
+}
+```
+
+- The chart is a square divided into four. `top_right`, `top_left`,
+  `bottom_left` and `bottom_right` are the texts of the quarters; in Mermaid
+  text they are `quadrant-1` to `quadrant-4` in this order.
+- An axis has a text at its `low` end and one at its `high` end. With only
+  one of them, the text stands in the middle of the axis.
+- A point stands at `x` and `y`, each from 0 to 1: 0 is the low end of the
+  axis, 1 the high end. Its `label` is written under it, or over it at the
+  bottom edge.
+- A point may have a `radius` (0 to 200) and a `style` with `fill`,
+  `opacity` and a `stroke` (`paint`, `thickness`). It takes the look of the
+  `classes` it names first, and what it says itself wins. A class that is
+  named must be described under `classes`.
+- With points, the texts of the quarters stand at the top of their quarter;
+  without, in the middle.
+- The settings in the group `quadrantChart` are `chartWidth` and
+  `chartHeight` (500 each), `quadrantPadding`, `pointRadius`,
+  `quadrantLabelFontSize`, `xAxisLabelFontSize`, `yAxisLabelFontSize` and
+  `pointLabelFontSize`. The theme variables are `quadrant1Fill` to
+  `quadrant4Fill`, `quadrant1TextFill` to `quadrant4TextFill`,
+  `quadrantPointFill`, `quadrantPointTextFill`, `quadrantXAxisTextFill`,
+  `quadrantYAxisTextFill`, `quadrantInternalBorderStrokeFill` and
+  `quadrantExternalBorderStrokeFill`.
+- From Mermaid text, a point is `Name: [0.3, 0.6]`, with `:::class` after
+  the name and `radius: 12, color: #ff3300, stroke-color: #000,
+  stroke-width: 2px` after the place; `classDef name color: ..., radius: ...`
+  describes a class. The texts of the x-axis always stand under the chart.
+
+## Radar chart
+
+```json
+{
+  "iteru": 1,
+  "kind": "radar",
+  "title": "Grades",
+  "axes": ["Math", "Science", "English", "History", "Art"],
+  "series": [
+    {"name": "Alice", "values": [85, 90, 80, 70, 90]},
+    {"name": "Bob", "values": [70, 75, 85, 80, 85]}
+  ],
+  "min": 0,
+  "max": 100,
+  "ticks": 5,
+  "graticule": "polygon"
+}
+```
+
+- The `axes` run outwards from the middle, the first one upwards and the
+  others clockwise. There must be at least one.
+- A series is a curve around the middle. It has one value for each axis, in
+  the order of the axes; a value is a number from -1e15 to 1e15. Each
+  series has a `name` and an entry in the legend at the top right, unless
+  `show_legend` is `false`.
+- The scale runs from `min` (0 if left out) at the middle to `max` at the
+  outer ring; without `max`, the largest value is the outer ring. A value
+  outside the scale is drawn at its end.
+- `ticks` is the number of rings (5 if left out, at most 100). `graticule`
+  is `circle`, for round rings and round curves, or `polygon`, for rings and
+  curves with a corner on each axis.
+- The settings in the group `radar` are `width` and `height` (600 each),
+  `marginTop` and `curveTension`. The theme variables in the group `radar`
+  are `axisColor`, `axisLabelFontSize`, `graticuleColor`, `curveOpacity`,
+  `curveStrokeWidth`, `legendBoxSize` and `legendFontSize`.
+- From Mermaid text, `radar-beta` or `radar` starts the chart. `axis
+  m["Math"], s["Science"]` names axes, `curve a["Alice"]{85, 90}` gives a
+  curve its values in the order of the axes, and `curve b{s: 75, m: 70}`
+  gives them by the names of the axes. `max`, `min`, `ticks`, `graticule`
+  and `showLegend` each take their value on a line of their own.
 
 ## The scene
 

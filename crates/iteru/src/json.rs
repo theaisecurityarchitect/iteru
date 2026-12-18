@@ -12,7 +12,7 @@ use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
     ClassDiagram, Diagram, Document, Er, FORMAT_VERSION, Flowchart, Gantt, KINDS, Meta, Pie,
-    Sequence, StateDiagram, XyChart,
+    Quadrant, Radar, Sequence, StateDiagram, XyChart,
 };
 use crate::validate;
 
@@ -286,6 +286,8 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         "pie" => Diagram::Pie(decode::<Pie>(rest)?),
         "gantt" => Diagram::Gantt(decode::<Gantt>(rest)?),
         "xychart" => Diagram::XyChart(decode::<XyChart>(rest)?),
+        "quadrant" => Diagram::Quadrant(decode::<Quadrant>(rest)?),
+        "radar" => Diagram::Radar(decode::<Radar>(rest)?),
         other => {
             let shown: String = other.chars().take(40).collect();
             return Err(Error::input(
@@ -335,6 +337,8 @@ pub fn to_json(doc: &Document) -> String {
         Diagram::Pie(d) => write(doc, d),
         Diagram::Gantt(d) => write(doc, d),
         Diagram::XyChart(d) => write(doc, d),
+        Diagram::Quadrant(d) => write(doc, d),
+        Diagram::Radar(d) => write(doc, d),
     }
 }
 
@@ -390,6 +394,8 @@ pub fn schema() -> String {
         kind_schema::<Pie>("pie", &mut defs),
         kind_schema::<Gantt>("gantt", &mut defs),
         kind_schema::<XyChart>("xychart", &mut defs),
+        kind_schema::<Quadrant>("quadrant", &mut defs),
+        kind_schema::<Radar>("radar", &mut defs),
     ];
     let root = json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",

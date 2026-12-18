@@ -16,6 +16,8 @@ mod er;
 mod flowchart;
 mod gantt;
 mod pie;
+mod quadrant;
+mod radar;
 mod sequence;
 mod state;
 mod xychart;
@@ -620,7 +622,11 @@ fn in_words(path: &str, doc: &Document) -> String {
         };
         match (seg.parse::<usize>(), list.take()) {
             (Ok(i), Some(name)) => {
-                let one = if let Some(stem) = name.strip_suffix("ies") {
+                let one = if name == "series" {
+                    name.clone()
+                } else if name == "axes" {
+                    "axis".to_string()
+                } else if let Some(stem) = name.strip_suffix("ies") {
                     format!("{stem}y")
                 } else if let Some(stem) = name.strip_suffix("sses") {
                     format!("{stem}ss")
@@ -681,8 +687,9 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("pie", Some("pie")),
     ("xychart", Some("xychart")),
     ("xychart-beta", Some("xychart")),
-    ("quadrantChart", None),
-    ("radar-beta", None),
+    ("quadrantChart", Some("quadrant")),
+    ("radar-beta", Some("radar")),
+    ("radar", Some("radar")),
     ("mindmap", None),
     ("timeline", None),
     ("journey", None),
@@ -749,11 +756,13 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("pie"))) => pie::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("gantt"))) => gantt::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("xychart"))) => xychart::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("quadrant"))) => quadrant::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("radar"))) => radar::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((name, _)) => {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt and xychart",
+                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart and radar-beta",
                     ),
             ));
         }

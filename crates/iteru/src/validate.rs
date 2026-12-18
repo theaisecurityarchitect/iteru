@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    ClassDiagram, Diagram, Document, Er, Flowchart, NotePosition, Pie, SeqEvent, Sequence,
-    StateDiagram, StateKind, Style, XyChart,
+    ClassDiagram, Diagram, Document, Er, Flowchart, NotePosition, Pie, Quadrant, Radar, SeqEvent,
+    Sequence, StateDiagram, StateKind, Style, XyChart,
 };
 
 /// The longest name a node, participant or class may have, in characters.
@@ -902,6 +902,155 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
+    fn quadrant(&mut self, q: &Quadrant) -> Result<()> {
+        Limits::check(
+            "the number of points",
+            q.points.len(),
+            self.limits.max_nodes,
+        )?;
+        Limits::check(
+            "the number of classes",
+            q.classes.len(),
+            self.limits.max_nodes,
+        )?;
+        for (name, axis) in [("x_axis", &q.x_axis), ("y_axis", &q.y_axis)] {
+            self.opt_label(&format!("/{name}/low"), axis.low.as_ref())?;
+            self.opt_label(&format!("/{name}/high"), axis.high.as_ref())?;
+        }
+        for (name, text) in [
+            ("top_right", &q.top_right),
+            ("top_left", &q.top_left),
+            ("bottom_left", &q.bottom_left),
+            ("bottom_right", &q.bottom_right),
+        ] {
+            self.opt_label(&format!("/{name}"), text.as_ref())?;
+        }
+        let radius = |v: Option<f64>| v.is_some_and(|v| !(0.0..=200.0).contains(&v));
+        for (name, class) in &q.classes {
+            let path = format!("/classes/{name}");
+            self.id(&path, name);
+            if radius(class.radius) {
+                self.problem(
+                    format!("{path}/radius"),
+                    "a radius is a number from 0 to 200".into(),
+                    None,
+                );
+            }
+            self.style(&format!("{path}/style"), &class.style);
+        }
+        for (i, p) in q.points.iter().enumerate() {
+            let path = format!("/points/{i}");
+            self.label(&format!("{path}/label"), &p.label)?;
+            for (field, v) in [("x", p.x), ("y", p.y)] {
+                if !(0.0..=1.0).contains(&v) {
+                    self.problem(
+                        format!("{path}/{field}"),
+                        "a place is a number from 0 to 1".into(),
+                        Some("0 is the low end of the axis and 1 the high end".into()),
+                    );
+                }
+            }
+            if radius(p.radius) {
+                self.problem(
+                    format!("{path}/radius"),
+                    "a radius is a number from 0 to 200".into(),
+                    None,
+                );
+            }
+            self.style(&format!("{path}/style"), &p.style);
+            Limits::check("the number of classes of a point", p.classes.len(), 32)?;
+            for (j, class) in p.classes.iter().enumerate() {
+                if !q.classes.contains_key(class) {
+                    self.problem(
+                        format!("{path}/classes/{j}"),
+                        format!("there is no class named {class:?}"),
+                        Some("describe it under \"classes\" or with a classDef line".into()),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn radar(&mut self, r: &Radar) -> Result<()> {
+        Limits::check("the number of axes", r.axes.len(), self.limits.max_nodes)?;
+        Limits::check(
+            "the number of curves",
+            r.series.len(),
+            self.limits.max_nodes,
+        )?;
+        Limits::check(
+            "the number of values",
+            r.series.iter().map(|s| s.values.len()).sum(),
+            self.limits.max_layout_points,
+        )?;
+        for (i, axis) in r.axes.iter().enumerate() {
+            self.label(&format!("/axes/{i}"), axis)?;
+        }
+        if r.axes.is_empty() {
+            self.problem(
+                "/axes".into(),
+                "a radar chart needs at least one axis".into(),
+                Some("name the axes the curves run over".into()),
+            );
+        }
+        for (i, s) in r.series.iter().enumerate() {
+            let path = format!("/series/{i}");
+            self.label(&format!("{path}/name"), &s.name)?;
+            if !r.axes.is_empty() && s.values.len() != r.axes.len() {
+                self.problem(
+                    format!("{path}/values"),
+                    format!(
+                        "the curve has {} but the chart has {}",
+                        count(s.values.len(), "value", "values"),
+                        count(r.axes.len(), "axis", "axes")
+                    ),
+                    Some("give one value for each axis, in the order of the axes".into()),
+                );
+            }
+            if let Some(j) = s
+                .values
+                .iter()
+                .position(|v| v.is_nan() || v.abs() > MAX_SLICE_VALUE)
+            {
+                self.problem(
+                    format!("{path}/values/{j}"),
+                    "a value is a number from -1e15 to 1e15".into(),
+                    None,
+                );
+            }
+        }
+        for (end, v) in [("min", r.min), ("max", r.max)] {
+            if v.is_some_and(|v| v.is_nan() || v.abs() > MAX_SLICE_VALUE) {
+                self.problem(
+                    format!("/{end}"),
+                    "an end of the scale is a number from -1e15 to 1e15".into(),
+                    None,
+                );
+            }
+        }
+        let min = r.min.unwrap_or(0.0);
+        if let Some(max) = r.max
+            && (max.is_nan() || min.is_nan() || max - min <= max.abs().max(min.abs()) * 1e-9)
+        {
+            self.problem(
+                "/max".into(),
+                "the scale must end above where it starts".into(),
+                Some("give \"min\" a smaller number than \"max\"".into()),
+            );
+        }
+        if r.ticks
+            .is_some_and(|t| t.fract() != 0.0 || !(1.0..=100.0).contains(&t))
+        {
+            self.problem(
+                "/ticks".into(),
+                "the number of rings is a whole number from 1 to 100".into(),
+                None,
+            );
+        }
+        Ok(())
+    }
+
     fn xychart(&mut self, d: &XyChart) -> Result<()> {
         Limits::check(
             "the number of series",
@@ -974,8 +1123,9 @@ impl Checker<'_> {
                 self.problem(
                     format!("/series/{i}/values"),
                     format!(
-                        "the series has {} values, but the x-axis has only {names} names",
-                        s.values.len()
+                        "the series has {}, but the x-axis has only {}",
+                        count(s.values.len(), "value", "values"),
+                        count(names, "name", "names")
                     ),
                     Some("give the x-axis a name for each value".into()),
                 );
@@ -1013,6 +1163,8 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::State(d) => c.state(d)?,
         Diagram::Pie(p) => c.pie(p)?,
         Diagram::XyChart(x) => c.xychart(x)?,
+        Diagram::Quadrant(q) => c.quadrant(q)?,
+        Diagram::Radar(r) => c.radar(r)?,
         Diagram::Gantt(g) => {
             let deadline = crate::limits::Deadline::start(limits.max_time);
             match crate::gantt::schedule(g, limits, &deadline) {
@@ -1048,4 +1200,9 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
     } else {
         Err(Error::Input(c.problems))
     }
+}
+
+/// A number with its word, as in "1 value" and "2 values".
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }

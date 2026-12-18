@@ -131,7 +131,7 @@ fn widen(lo: f64, hi: f64) -> (f64, f64) {
 
 /// Turns the lines of a text so that they read from bottom to top, centred
 /// on `c`.
-fn draw_upright(block: &TextBlock, out: &mut Vec<Item>, c: Point) {
+pub(super) fn draw_upright(block: &TextBlock, out: &mut Vec<Item>, c: Point) {
     let mut lines = Vec::new();
     block.draw(&mut lines, Point::new(0.0, 0.0), Anchor::Middle);
     let n = lines.len() as f64;

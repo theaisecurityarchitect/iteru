@@ -1279,6 +1279,156 @@ pub struct XyChart {
 }
 
 // ---------------------------------------------------------------------------
+// Quadrant chart
+// ---------------------------------------------------------------------------
+
+/// The texts at the two ends of an axis of a quadrant chart.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QuadrantAxis {
+    /// The text at the low end: left for the x-axis, bottom for the y-axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub low: Option<String>,
+    /// The text at the high end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub high: Option<String>,
+}
+
+/// How the points of a class look.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PointClass {
+    /// The radius of the point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    /// Fill and line of the point.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// A point of a quadrant chart.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QuadrantPoint {
+    /// The text under the point.
+    pub label: String,
+    /// How far to the right, from 0 to 1.
+    pub x: f64,
+    /// How far up, from 0 to 1.
+    pub y: f64,
+    /// The radius of the point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    /// Fill and line of the point.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+    /// Names of classes whose look the point takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+}
+
+/// A quadrant chart: points on a square divided into four.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Quadrant {
+    /// The texts along the bottom.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub x_axis: QuadrantAxis,
+    /// The texts along the left side.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub y_axis: QuadrantAxis,
+    /// The text of the quarter at the top right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_right: Option<String>,
+    /// The text of the quarter at the top left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_left: Option<String>,
+    /// The text of the quarter at the bottom left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom_left: Option<String>,
+    /// The text of the quarter at the bottom right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom_right: Option<String>,
+    /// The points.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<QuadrantPoint>,
+    /// Looks that points take by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, PointClass>,
+}
+
+// ---------------------------------------------------------------------------
+// Radar chart
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// The web behind a radar chart.
+    #[derive(Default)]
+    pub enum Graticule {
+        /// Rings.
+        #[default]
+        Circle = "circle",
+        /// Rings with a corner on each axis.
+        Polygon = "polygon",
+    }
+}
+
+/// One curve of a radar chart.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RadarSeries {
+    /// The name in the legend.
+    pub name: String,
+    /// A value for each axis, in the order of the axes.
+    pub values: Vec<f64>,
+}
+
+fn is_yes(b: &bool) -> bool {
+    *b
+}
+
+/// A radar chart: curves around a centre, over axes that run outwards.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Radar {
+    /// The names of the axes, clockwise from the top.
+    #[serde(default)]
+    pub axes: Vec<String>,
+    /// The curves.
+    #[serde(default)]
+    pub series: Vec<RadarSeries>,
+    /// The value at the centre. 0 if left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    /// The value at the rim. The largest value if left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    /// How many rings the web has. 5 if left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticks: Option<f64>,
+    /// The form of the rings.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub graticule: Graticule,
+    /// Whether the names of the curves are listed beside the chart.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub show_legend: bool,
+}
+
+impl Default for Radar {
+    fn default() -> Self {
+        Self {
+            axes: Vec::new(),
+            series: Vec::new(),
+            min: None,
+            max: None,
+            ticks: None,
+            graticule: Graticule::default(),
+            show_legend: true,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Gantt chart
 // ---------------------------------------------------------------------------
 
@@ -1440,6 +1590,10 @@ pub enum Diagram {
     Gantt(Gantt),
     /// An XY chart.
     XyChart(XyChart),
+    /// A quadrant chart.
+    Quadrant(Quadrant),
+    /// A radar chart.
+    Radar(Radar),
 }
 
 /// The kinds of diagram as named in JSON.
@@ -1452,6 +1606,8 @@ pub const KINDS: &[&str] = &[
     "pie",
     "gantt",
     "xychart",
+    "quadrant",
+    "radar",
 ];
 
 impl Diagram {
@@ -1466,6 +1622,8 @@ impl Diagram {
             Self::Pie(_) => "pie",
             Self::Gantt(_) => "gantt",
             Self::XyChart(_) => "xychart",
+            Self::Quadrant(_) => "quadrant",
+            Self::Radar(_) => "radar",
         }
     }
 }

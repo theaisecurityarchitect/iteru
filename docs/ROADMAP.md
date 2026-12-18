@@ -52,8 +52,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [ ] Gantt chart: a line for today from text (it needs the clock; today it is drawn only from a date in the JSON), `click` with a callback (never: nothing is executed)
 - [x] Pie chart: slices with shares, legend, values in the legend, title, text position and the pie theme variables
 - [x] XY chart: bars and lines over names or numbers, several series side by side, a legend, both directions, values on the bars, axis settings and colours
-- [ ] Quadrant chart
-- [ ] Radar chart
+- [x] Quadrant chart: the four quarters with their texts, texts at both ends of both axes, points with a radius, colours and classes, sizes and colours from the settings
+- [x] Radar chart: axes, curves by position and by name, a scale with rings, round or with corners, a legend, sizes and colours from the settings
 - [ ] Mind map
 - [ ] Timeline
 - [ ] User journey

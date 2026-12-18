@@ -16,6 +16,8 @@ const STATE: &str = include_str!("fixtures/state.mmd");
 const PIE: &str = include_str!("fixtures/pie.mmd");
 const GANTT: &str = include_str!("fixtures/gantt.mmd");
 const XYCHART: &str = include_str!("fixtures/xychart.mmd");
+const QUADRANT: &str = include_str!("fixtures/quadrant.mmd");
+const RADAR: &str = include_str!("fixtures/radar.mmd");
 
 const ALL: &[(&str, &str)] = &[
     ("flowchart", FLOWCHART),
@@ -27,6 +29,8 @@ const ALL: &[(&str, &str)] = &[
     ("pie", PIE),
     ("gantt", GANTT),
     ("xychart", XYCHART),
+    ("quadrant", QUADRANT),
+    ("radar", RADAR),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -1109,4 +1113,160 @@ fn xy_charts_at_the_edges() {
     assert!(svg.contains("#123456") && svg.contains("#abcdef") && svg.contains("#00ff00"));
     assert!(!xml.text.contains("Hidden"));
     assert!(scene.width > 3000.0 && scene.width < 4200.0 && scene.height < 300.0);
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 0.01
+}
+
+#[test]
+fn quadrant_chart_shows_what_was_written() {
+    let scene = scene_of(QUADRANT);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "Styled points",
+        "Urgent",
+        "Not Urgent",
+        "Not Important",
+        "Important",
+        "Plan",
+        "Do",
+        "Delegate",
+        "Delete",
+        "Point A",
+        "Point F",
+    ] {
+        assert!(xml.text.contains(label), "{label} is missing");
+    }
+    // Six points, each a circle where the numbers say: further right is a
+    // larger x, further up a larger y.
+    let points = series_of(&scene);
+    assert_eq!(points.len(), 6);
+    let centre = |name: &str| {
+        let b = points.iter().find(|(n, _)| n == name).unwrap().1[0];
+        (b.x + b.w / 2.0, b.y + b.h / 2.0, b.w / 2.0)
+    };
+    let (a, c, f) = (centre("Point A"), centre("Point C"), centre("Point F"));
+    assert!(a.0 > c.0 && c.0 > f.0, "{a:?} {c:?} {f:?}");
+    assert!(a.1 > c.1 && c.1 > f.1, "{a:?} {c:?} {f:?}");
+    // The chart is 500 wide: 0.9 and 0.4 lie 250 apart.
+    assert!(near(a.0 - f.0, 250.0) && near(a.1 - f.1, 250.0));
+    // The radius comes from the point, then from its class, then the default.
+    assert!(near(a.2, 12.0) && near(c.2, 25.0), "{a:?} {c:?}");
+    assert!(near(centre("Point E").2, 10.0), "the radius of the class");
+    // The colours: the point's own colour wins over its class.
+    assert!(svg.contains("#ff3300") && !svg.contains("#109060"));
+    assert!(svg.contains("#908342") && svg.contains("#310085") && svg.contains("#0000ff"));
+
+    // The same picture comes from the JSON form.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(QUADRANT, &limits).unwrap();
+    let json = doc.to_json();
+    assert!(
+        json.contains("\"top_right\": \"Plan\"") && json.contains("\"bottom_left\": \"Delegate\"")
+    );
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+    let png = read_png(&scene.to_png(1.0, &limits).unwrap());
+    assert!(png.width > 500 && png.height > 500);
+
+    // An empty chart, a chart of one text, and points on every corner.
+    for body in [
+        "",
+        r#""top_left":"only""#,
+        r#""x_axis":{"low":"l"},"y_axis":{"high":"h"}"#,
+        r#""points":[{"label":"","x":0,"y":0},{"label":"b","x":1,"y":1,"radius":200},{"label":"c","x":0,"y":1,"radius":0},{"label":"d","x":1,"y":0}]"#,
+    ] {
+        let src = format!(r#"{{"iteru":1,"kind":"quadrant",{body}}}"#).replace(",}", "}");
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
+        assert!(scene.width < 1200.0 && scene.height < 1200.0, "{src}");
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+    }
+}
+
+#[test]
+fn radar_chart_shows_what_was_written() {
+    let scene = scene_of(RADAR);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "Grades",
+        "Math",
+        "Science",
+        "English",
+        "History",
+        "Geography",
+        "Art",
+        "Alice",
+        "Bob",
+    ] {
+        assert!(xml.text.contains(label), "{label} is missing");
+    }
+    assert_eq!(scene.title.as_deref(), Some("Grades of two pupils"));
+    // Both ways of writing a curve give the values in the order of the axes.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(RADAR, &limits).unwrap();
+    let iteru::model::Diagram::Radar(r) = &doc.diagram else {
+        panic!("not a radar chart")
+    };
+    assert_eq!(r.axes.len(), 6);
+    assert_eq!(r.series[0].values, [85.0, 90.0, 80.0, 70.0, 75.0, 90.0]);
+    assert_eq!(r.series[1].values, [70.0, 75.0, 85.0, 80.0, 90.0, 85.0]);
+    assert_eq!(r.ticks, Some(4.0));
+    // The curves: one shape each, and the first reaches higher up than the
+    // second, since 85 is more than 70 on the axis that points up.
+    let curves = series_of(&scene);
+    assert_eq!(curves.len(), 2);
+    assert_eq!(
+        (curves[0].0.as_str(), curves[1].0.as_str()),
+        ("Alice", "Bob")
+    );
+    assert!(curves[0].1[0].y < curves[1].1[0].y, "{curves:?}");
+    // With corners, a curve of the largest value touches the outer ring and
+    // one of the smallest is a point in the middle.
+    let draw = |body: &str| {
+        let src = format!(r#"{{"iteru":1,"kind":"radar",{body}}}"#);
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}: {svg}");
+        assert!(scene.width < 4500.0 && scene.height < 4500.0, "{src}");
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+        scene
+    };
+    let scene = draw(
+        r#""axes":["a","b","c","d"],"graticule":"polygon","max":10,"series":[{"name":"full","values":[10,10,10,10]},{"name":"none","values":[0,0,0,0]}]"#,
+    );
+    let curves = series_of(&scene);
+    let (full, none) = (curves[0].1[0], curves[1].1[0]);
+    assert!(near(full.w, full.h) && full.w > 300.0, "{full:?}");
+    assert!(none.w < 1.0 && none.h < 1.0, "{none:?}");
+    assert!(near(none.x, full.x + full.w / 2.0) && near(none.y, full.y + full.h / 2.0));
+
+    // The same picture comes from the JSON form.
+    let json = doc.to_json();
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+
+    // The edges: one axis, two axes, no curve, values outside the scale,
+    // all the same, negative, and no legend.
+    draw(r#""axes":["a"],"series":[{"name":"s","values":[3]}]"#);
+    draw(r#""axes":["a","b"],"series":[{"name":"s","values":[3,4]}]"#);
+    draw(r#""axes":["a","b","c"]"#);
+    draw(r#""axes":["a","b","c"],"series":[{"name":"s","values":[0,0,0]}]"#);
+    draw(r#""axes":["a","b","c"],"max":1,"series":[{"name":"s","values":[1e15,-1e15,5]}]"#);
+    draw(r#""axes":["a","b","c"],"min":-5,"series":[{"name":"s","values":[-1,-2,-3]}]"#);
+    draw(r#""axes":["a","b","c"],"ticks":100,"series":[{"name":"s","values":[1,2,3]}]"#);
+    let quiet = draw(
+        r#""axes":["a","b","c"],"show_legend":false,"series":[{"name":"hidden","values":[1,2,3]}]"#,
+    );
+    assert!(!read_xml(&quiet.to_svg()).unwrap().text.contains("hidden"));
 }

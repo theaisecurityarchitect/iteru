@@ -14,6 +14,8 @@ mod er;
 mod flowchart;
 mod gantt;
 mod pie;
+mod quadrant;
+mod radar;
 mod sequence;
 mod state;
 mod xychart;
@@ -31,6 +33,8 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Pie(p) => pie::draw(p, &cfg, &deadline)?,
         Diagram::Gantt(g) => gantt::draw(g, &cfg, limits, &deadline)?,
         Diagram::XyChart(x) => xychart::draw(x, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Quadrant(q) => quadrant::draw(q, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Radar(r) => radar::draw(r, &cfg, &doc.meta.config, &deadline)?,
     };
     // The title stands above the diagram, centred.
     if let Some(title) = doc.meta.title.as_deref().filter(|t| !t.trim().is_empty()) {

@@ -1,0 +1,16 @@
+---
+title: Grades
+config:
+  radar:
+    width: 500
+---
+radar-beta
+  accTitle: Grades of two pupils
+  axis m["Math"], s["Science"], e["English"]
+  axis h["History"], g["Geography"], a["Art"]
+  curve alice["Alice"]{85, 90, 80, 70, 75, 90}
+  curve bob["Bob"]{ m: 70, s: 75, e: 85, h: 80, g: 90, a: 85 }
+  max 100
+  min 0
+  ticks 4
+  graticule polygon
