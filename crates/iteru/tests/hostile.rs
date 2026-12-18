@@ -20,6 +20,8 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/xychart.mmd"),
     include_str!("fixtures/quadrant.mmd"),
     include_str!("fixtures/radar.mmd"),
+    include_str!("fixtures/timeline.mmd"),
+    include_str!("fixtures/journey.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -656,6 +658,14 @@ fn mutated_diagrams_do_no_harm() {
         "gantt\n",
         "xychart-beta\n",
         "quadrantChart\n",
+        "timeline TD\n",
+        "timeline\n",
+        " : ",
+        "\n : event\n",
+        "journey\n",
+        ": 5: Me, Cat\n",
+        ": -1e308: ,,,\n",
+        "section\n",
         "quadrant-1 ",
         ": [0.5, 0.5]",
         " radius: 1e9, color: #f00, stroke-width: 9px",
@@ -1796,4 +1806,94 @@ fn quadrant_and_radar_charts_keep_to_the_limits() {
         values.join(", ")
     );
     survive(&src, &limits).expect("2000 axes are a picture");
+}
+
+#[test]
+fn timelines_and_journeys_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 3,
+        max_label_chars: 10,
+        ..Limits::default()
+    };
+    let read = |src: &str| draw(src, &few);
+    is_limit(read("timeline\n a : b : c : d"), "times and events");
+    is_limit(read("timeline\n a\n b\n : c\n : d"), "times and events");
+    is_limit(
+        read("timeline\n section a\n section b\n section c\n section d"),
+        "sections",
+    );
+    let long = "x".repeat(11);
+    is_limit(read(&format!("timeline\n {long}")), "length of");
+    is_limit(read(&format!("timeline\n a : {long}")), "length of");
+    is_limit(read(&format!("timeline\n section {long}")), "length of");
+    is_limit(read("journey\n a: 1\n b: 1\n c: 1\n d: 1"), "steps");
+    is_limit(
+        read("journey\n section a\n section b\n section c\n section d"),
+        "sections",
+    );
+    is_limit(read(&format!("journey\n {long}: 1")), "length of");
+    is_limit(read(&format!("journey\n a: 1: {long}")), "length of");
+    is_limit(read("journey\n a: 1: b,c,d,e\n b: 2: f"), "people");
+    let crowd: Vec<String> = (0..40).map(|i| format!("p{i}")).collect();
+    is_limit(
+        draw(
+            &format!("journey\n a: 1: {}", crowd.join(",")),
+            &Limits::default(),
+        ),
+        "people of a step",
+    );
+
+    // What is wrong is refused with its place.
+    let limits = Limits::default();
+    let refused = |body: &str, place: &str| {
+        let e = iteru::read(&format!(r#"{{"iteru":1,{body}}}"#), &limits)
+            .map(|_| ())
+            .expect_err(body);
+        assert!(e.to_string().contains(place), "{body}: {e}");
+    };
+    refused(r#""kind":"timeline","direction":"BT""#, "/direction");
+    refused(r#""kind":"timeline","direction":"RL""#, "/direction");
+    refused(
+        r#""kind":"timeline","sections":[{"periods":[{"events":[]}]}]"#,
+        "label",
+    );
+    refused(
+        r#""kind":"journey","sections":[{"tasks":[{"label":"a","score":6}]}]"#,
+        "/sections/0/tasks/0/score",
+    );
+    refused(
+        r#""kind":"journey","sections":[{"tasks":[{"label":"a","score":-1}]}]"#,
+        "/sections/0/tasks/0/score",
+    );
+    refused(
+        r#""kind":"journey","sections":[{"tasks":[{"label":"a","score":1,"actors":[" "]}]}]"#,
+        "/sections/0/tasks/0/actors/0",
+    );
+    refused(
+        r#""kind":"journey","sections":[{"tasks":[{"label":"a"}]}]"#,
+        "score",
+    );
+
+    // A long timeline is drawn in time, in both directions; one that would
+    // be wider than a picture may be is refused.
+    for head in ["timeline", "timeline TD"] {
+        let mut src = format!("{head}\n");
+        for i in 0..150 {
+            if i % 50 == 0 {
+                src.push_str(&format!(" section Part {i}\n"));
+            }
+            src.push_str(&format!(" {i} : one : two : three : four\n"));
+        }
+        survive(&src, &limits).expect("150 times are a picture");
+    }
+    let wide: String = (0..400).map(|i| format!(" {i} : event\n")).collect();
+    is_limit(draw(&format!("timeline\n{wide}"), &limits), "width");
+    let mut src = String::from("journey\n");
+    for i in 0..150 {
+        if i % 100 == 0 {
+            src.push_str(&format!(" section Part {i}\n"));
+        }
+        src.push_str(&format!(" Step {i}: {}: A{}, B{}\n", i % 6, i % 300, i % 7));
+    }
+    survive(&src, &limits).expect("150 steps are a picture");
 }

@@ -13,11 +13,13 @@ pub mod draw;
 mod er;
 mod flowchart;
 mod gantt;
+mod journey;
 mod pie;
 mod quadrant;
 mod radar;
 mod sequence;
 mod state;
+mod timeline;
 mod xychart;
 
 /// Draws a diagram.
@@ -35,6 +37,8 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::XyChart(x) => xychart::draw(x, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Quadrant(q) => quadrant::draw(q, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Radar(r) => radar::draw(r, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Timeline(t) => timeline::draw(t, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Journey(j) => journey::draw(j, &cfg, &doc.meta.config, &deadline)?,
     };
     // The title stands above the diagram, centred.
     if let Some(title) = doc.meta.title.as_deref().filter(|t| !t.trim().is_empty()) {

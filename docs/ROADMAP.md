@@ -55,8 +55,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Quadrant chart: the four quarters with their texts, texts at both ends of both axes, points with a radius, colours and classes, sizes and colours from the settings
 - [x] Radar chart: axes, curves by position and by name, a scale with rings, round or with corners, a legend, sizes and colours from the settings
 - [ ] Mind map
-- [ ] Timeline
-- [ ] User journey
+- [x] Timeline: periods with their events, sections, both directions, one colour for each section or period
+- [x] User journey: steps with scores as faces, the people of each step with a legend, sections
 - [ ] Git graph
 - [ ] Requirement diagram
 - [ ] C4 diagrams

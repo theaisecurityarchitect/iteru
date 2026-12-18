@@ -18,6 +18,8 @@ const GANTT: &str = include_str!("fixtures/gantt.mmd");
 const XYCHART: &str = include_str!("fixtures/xychart.mmd");
 const QUADRANT: &str = include_str!("fixtures/quadrant.mmd");
 const RADAR: &str = include_str!("fixtures/radar.mmd");
+const TIMELINE: &str = include_str!("fixtures/timeline.mmd");
+const JOURNEY: &str = include_str!("fixtures/journey.mmd");
 
 const ALL: &[(&str, &str)] = &[
     ("flowchart", FLOWCHART),
@@ -31,6 +33,8 @@ const ALL: &[(&str, &str)] = &[
     ("xychart", XYCHART),
     ("quadrant", QUADRANT),
     ("radar", RADAR),
+    ("timeline", TIMELINE),
+    ("journey", JOURNEY),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -1269,4 +1273,227 @@ fn radar_chart_shows_what_was_written() {
         r#""axes":["a","b","c"],"show_legend":false,"series":[{"name":"hidden","values":[1,2,3]}]"#,
     );
     assert!(!read_xml(&quiet.to_svg()).unwrap().text.contains("hidden"));
+}
+
+/// The box of the first shape of each group with the role, by its name.
+fn boxes_of(scene: &Scene, role: Role) -> Vec<(String, iteru::geom::Rect)> {
+    let mut found = Vec::new();
+    groups(&scene.items, role, &mut found);
+    found
+        .iter()
+        .map(|g| {
+            let first = g.items.iter().find_map(|i| match i {
+                Item::Shape(s) => s.geom.bounds(),
+                _ => None,
+            });
+            (g.id.clone().unwrap_or_default(), first.unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn timeline_shows_what_was_written() {
+    let scene = scene_of(TIMELINE);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "Timeline of Industrial Revolution",
+        "17th-20th century",
+        "21st century",
+        "Industry 1.0",
+        "Industry 5.0",
+        "Machinery, Water",
+        "Mass production",
+        "Internal combustion",
+        "Internet at 12:30,",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    assert_eq!(scene.title.as_deref(), Some("Five steps of industry"));
+    let at = |list: &[(String, iteru::geom::Rect)], name: &str| {
+        list.iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+            .1
+    };
+    let sections = boxes_of(&scene, Role::Cluster);
+    let periods = boxes_of(&scene, Role::Node);
+    let events = boxes_of(&scene, Role::Note);
+    assert_eq!((sections.len(), periods.len(), events.len()), (2, 5, 6));
+    // The times stand side by side in their order, all on one height.
+    for pair in periods.windows(2) {
+        assert!(pair[1].1.x > pair[0].1.x + pair[0].1.w, "{pair:?}");
+        assert!(near(pair[0].1.y, pair[1].1.y) && near(pair[0].1.h, pair[1].1.h));
+    }
+    // A heading spans its times and stands over them.
+    let (old, new) = (
+        at(&sections, "17th-20th century"),
+        at(&sections, "21st century"),
+    );
+    let (first, third) = (at(&periods, "Industry 1.0"), at(&periods, "Industry 3.0"));
+    assert!(near(old.x, first.x) && near(old.x + old.w, third.x + third.w));
+    assert!(old.y + old.h <= first.y && new.x > old.x + old.w);
+    // The events of a time stand under it, one under the other.
+    let second = at(&periods, "Industry 2.0");
+    let (a, b, c) = (
+        at(&events, "Electricity"),
+        at(&events, "Mass production"),
+        at(&events, "Internal combustion engine"),
+    );
+    assert!(near(a.x, second.x) && near(b.x, second.x) && near(c.x, second.x));
+    assert!(a.y > second.y + second.h && b.y >= a.y + a.h && c.y >= b.y + b.h);
+
+    // The same picture comes from the JSON form.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(TIMELINE, &limits).unwrap();
+    let json = doc.to_json();
+    assert!(json.contains("\"periods\"") && json.contains("\"events\""));
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+
+    // Downwards, the times stand one under the other and the events of a
+    // time beside it.
+    let down = iteru::read(
+        &json.replace(
+            "\"kind\": \"timeline\",",
+            "\"kind\": \"timeline\", \"direction\": \"TB\",",
+        ),
+        &limits,
+    )
+    .unwrap();
+    let scene = iteru::render(&down, &limits).unwrap();
+    let periods = boxes_of(&scene, Role::Node);
+    let events = boxes_of(&scene, Role::Note);
+    for pair in periods.windows(2) {
+        assert!(pair[1].1.y >= pair[0].1.y + pair[0].1.h && near(pair[0].1.x, pair[1].1.x));
+    }
+    let second = at(&periods, "Industry 2.0");
+    let (a, b) = (at(&events, "Electricity"), at(&events, "Mass production"));
+    assert!(near(a.y, second.y) && near(b.y, second.y));
+    assert!(a.x > second.x + second.w && b.x >= a.x + a.w);
+    let png = read_png(&scene.to_png(1.0, &limits).unwrap());
+    assert!(png.width > 300 && png.height > 300);
+
+    // The edges: nothing, a heading alone, a time alone, texts of nothing.
+    for body in [
+        "",
+        r#""sections":[]"#,
+        r#""sections":[{"label":"alone"}]"#,
+        r#""sections":[{"label":"alone"},{"periods":[{"label":"p"}]}]"#,
+        r#""sections":[{"periods":[{"label":"","events":["",""]}]}]"#,
+        r#""direction":"TB","sections":[{"label":"alone"},{"label":"","periods":[{"label":"p","events":["e"]}]}]"#,
+        r#""sections":[{"label":"a heading far wider than the one short time under it, by a lot","periods":[{"label":"p"}]}]"#,
+    ] {
+        let src = format!(r#"{{"iteru":1,"kind":"timeline",{body}}}"#).replace(",}", "}");
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+    }
+}
+
+#[test]
+fn journey_shows_what_was_written() {
+    let scene = scene_of(JOURNEY);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "My working day",
+        "Go to work",
+        "Go home",
+        "Make tea",
+        "Go upstairs",
+        "Do work",
+        "Go downstairs",
+        "Sit down",
+        "Me",
+        "Cat",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    let sections = boxes_of(&scene, Role::Cluster);
+    let mut steps = Vec::new();
+    groups(&scene.items, Role::Node, &mut steps);
+    assert_eq!((sections.len(), steps.len()), (2, 5));
+    // Of each step: its box, the dots of its people and its face.
+    let parts = |name: &str| {
+        let g = steps
+            .iter()
+            .find(|g| g.id.as_deref() == Some(name))
+            .unwrap();
+        let shapes: Vec<iteru::geom::Rect> = g
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Shape(s) => s.geom.bounds(),
+                _ => None,
+            })
+            .collect();
+        let dots = shapes
+            .iter()
+            .filter(|b| near(b.w, 14.0) && near(b.h, 14.0))
+            .count();
+        let face = *shapes
+            .iter()
+            .find(|b| near(b.w, 30.0) && near(b.h, 30.0))
+            .unwrap();
+        (shapes[0], dots, face)
+    };
+    let (tea, stairs, work) = (parts("Make tea"), parts("Go upstairs"), parts("Do work"));
+    assert_eq!((tea.1, work.1), (1, 2), "one dot for each of the people");
+    assert!(stairs.0.x > tea.0.x + tea.0.w && near(stairs.0.y, tea.0.y));
+    // The better the score, the higher the face: 5, 3 and 1 are two steps
+    // of 30 apart each.
+    assert!(near(stairs.2.y - tea.2.y, 60.0) && near(work.2.y - stairs.2.y, 60.0));
+    assert!(
+        near(tea.2.x + 15.0, tea.0.x + tea.0.w / 2.0),
+        "the face is under its step"
+    );
+    // A heading spans its steps.
+    let home = sections.iter().find(|(n, _)| n == "Go home").unwrap().1;
+    let (down, sit) = (parts("Go downstairs").0, parts("Sit down").0);
+    assert!(near(home.x, down.x) && near(home.x + home.w, sit.x + sit.w));
+
+    // The same picture comes from the JSON form.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(JOURNEY, &limits).unwrap();
+    let json = doc.to_json();
+    assert!(json.contains("\"score\": 5.0") && json.contains("\"actors\""));
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+    let png = read_png(&scene.to_png(1.0, &limits).unwrap());
+    assert!(png.width > 800 && png.height > 300);
+
+    // Colours that are asked for are used.
+    let own = iteru::read(
+        &json.replace(
+            "\"kind\": \"journey\",",
+            "\"kind\": \"journey\", \"config\": {\"journey\": {\"sectionFills\": [\"#123456\"], \"actorColours\": [\"#abcdef\"]}},",
+        ),
+        &limits,
+    )
+    .unwrap();
+    let svg = iteru::render(&own, &limits).unwrap().to_svg();
+    assert!(svg.contains("#123456") && svg.contains("#abcdef"), "{svg}");
+
+    // The edges: nothing, a heading alone, nobody, every score.
+    for body in [
+        "",
+        r#""sections":[{"label":"alone"}]"#,
+        r#""sections":[{"tasks":[{"label":"","score":0}]}]"#,
+        r#""sections":[{"label":"a heading far wider than the one short step under it, by a lot","tasks":[{"label":"a","score":2.5,"actors":["x","x","y"]}]}]"#,
+        r#""sections":[{"tasks":[{"label":"a","score":0},{"label":"b","score":3},{"label":"c","score":5}]}]"#,
+    ] {
+        let src = format!(r#"{{"iteru":1,"kind":"journey",{body}}}"#).replace(",}", "}");
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+    }
 }

@@ -449,6 +449,71 @@ pub fn safe_link(link: Option<&String>) -> Option<String> {
     .then(|| l.to_string())
 }
 
+/// How bright a colour is to the eye, from 0 to 1.
+fn luminance(c: Color) -> f64 {
+    let part = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+}
+
+/// How well two colours can be told apart, from 1 (not at all) to 21.
+pub fn contrast(a: Color, b: Color) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// The near black that texts on light fills are written in.
+const DARK_INK: Color = Color::hex(0x1f1f1f);
+
+/// The colour for a text on `fill`: `wish` if it reads well there, else
+/// white or near black, whichever reads better.
+pub fn ink_on(fill: Color, wish: Color) -> Color {
+    if contrast(fill, wish) >= 4.5 {
+        wish
+    } else if contrast(fill, Color::WHITE) >= contrast(fill, DARK_INK) {
+        Color::WHITE
+    } else {
+        DARK_INK
+    }
+}
+
+/// A fill close to `colour` on which a text reads well: made darker until
+/// white stands out on it, or on a dark picture lighter until near black
+/// does. Returns the fill and the colour of the text.
+pub fn fill_for_text(colour: Color, dark: bool) -> (Color, Color) {
+    let ink = if dark { DARK_INK } else { Color::WHITE };
+    let mut fill = colour;
+    for _ in 0..12 {
+        if contrast(fill, ink) >= 4.5 {
+            break;
+        }
+        fill = if dark {
+            fill.lighten(4.0)
+        } else {
+            fill.darken(4.0)
+        };
+    }
+    (fill, ink)
+}
+
+/// A box with rounded corners and a text in its middle.
+pub fn text_box(
+    out: &mut Vec<Item>,
+    r: Rect,
+    fill: Color,
+    border: Option<Stroke>,
+    block: &crate::text::TextBlock,
+) {
+    out.push(Item::Shape(Shape::rect(r, 4.0, Some(fill), border)));
+    block.draw_centered(out, r.center());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

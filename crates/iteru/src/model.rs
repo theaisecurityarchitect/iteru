@@ -1429,6 +1429,84 @@ impl Default for Radar {
 }
 
 // ---------------------------------------------------------------------------
+// Timeline
+// ---------------------------------------------------------------------------
+
+/// A time of a timeline with what happened in it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimelinePeriod {
+    /// The name of the time, such as a year.
+    pub label: String,
+    /// What happened, one text for each event.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
+}
+
+/// Times of a timeline that belong together.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineSection {
+    /// The heading over the times. Without one, the times stand alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The times, in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub periods: Vec<TimelinePeriod>,
+}
+
+/// A timeline: times in a row, each with its events.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Timeline {
+    /// `LR` puts the times side by side, `TB` one under the other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    /// The sections, in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<TimelineSection>,
+}
+
+// ---------------------------------------------------------------------------
+// User journey
+// ---------------------------------------------------------------------------
+
+/// A step of a user journey.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JourneyTask {
+    /// What is done.
+    pub label: String,
+    /// How it feels, from 0 (bad) to 5 (good).
+    pub score: f64,
+    /// Who does it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actors: Vec<String>,
+}
+
+/// Steps of a user journey that belong together.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JourneySection {
+    /// The heading over the steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The steps, in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<JourneyTask>,
+}
+
+/// A user journey: steps in a row, each with a score and the people who
+/// take it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Journey {
+    /// The sections, in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<JourneySection>,
+}
+
+// ---------------------------------------------------------------------------
 // Gantt chart
 // ---------------------------------------------------------------------------
 
@@ -1594,6 +1672,10 @@ pub enum Diagram {
     Quadrant(Quadrant),
     /// A radar chart.
     Radar(Radar),
+    /// A timeline.
+    Timeline(Timeline),
+    /// A user journey.
+    Journey(Journey),
 }
 
 /// The kinds of diagram as named in JSON.
@@ -1608,6 +1690,8 @@ pub const KINDS: &[&str] = &[
     "xychart",
     "quadrant",
     "radar",
+    "timeline",
+    "journey",
 ];
 
 impl Diagram {
@@ -1624,6 +1708,8 @@ impl Diagram {
             Self::XyChart(_) => "xychart",
             Self::Quadrant(_) => "quadrant",
             Self::Radar(_) => "radar",
+            Self::Timeline(_) => "timeline",
+            Self::Journey(_) => "journey",
         }
     }
 }

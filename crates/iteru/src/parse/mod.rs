@@ -15,11 +15,13 @@ mod class;
 mod er;
 mod flowchart;
 mod gantt;
+mod journey;
 mod pie;
 mod quadrant;
 mod radar;
 mod sequence;
 mod state;
+mod timeline;
 mod xychart;
 
 pub(crate) use state::MAX_REGIONS;
@@ -691,8 +693,8 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("radar-beta", Some("radar")),
     ("radar", Some("radar")),
     ("mindmap", None),
-    ("timeline", None),
-    ("journey", None),
+    ("timeline", Some("timeline")),
+    ("journey", Some("journey")),
     ("gitGraph", None),
     ("requirementDiagram", None),
     ("C4Context", None),
@@ -758,11 +760,13 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("xychart"))) => xychart::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("quadrant"))) => quadrant::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("radar"))) => radar::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("timeline"))) => timeline::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("journey"))) => journey::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((name, _)) => {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart and radar-beta",
+                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline and journey",
                     ),
             ));
         }

@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    ClassDiagram, Diagram, Document, Er, Flowchart, NotePosition, Pie, Quadrant, Radar, SeqEvent,
-    Sequence, StateDiagram, StateKind, Style, XyChart,
+    ClassDiagram, Diagram, Direction, Document, Er, Flowchart, Journey, NotePosition, Pie,
+    Quadrant, Radar, SeqEvent, Sequence, StateDiagram, StateKind, Style, Timeline, XyChart,
 };
 
 /// The longest name a node, participant or class may have, in characters.
@@ -902,6 +902,85 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
+    fn timeline(&mut self, t: &Timeline) -> Result<()> {
+        Limits::check(
+            "the number of sections",
+            t.sections.len(),
+            self.limits.max_nodes,
+        )?;
+        Limits::check(
+            "the number of times and events",
+            t.sections
+                .iter()
+                .flat_map(|s| &s.periods)
+                .map(|p| 1 + p.events.len())
+                .sum(),
+            self.limits.max_nodes,
+        )?;
+        if matches!(t.direction, Some(Direction::Bt | Direction::Rl)) {
+            self.problem(
+                "/direction".into(),
+                "a timeline runs to the right or downwards".into(),
+                Some("write LR or TB".into()),
+            );
+        }
+        for (i, section) in t.sections.iter().enumerate() {
+            self.opt_label(&format!("/sections/{i}/label"), section.label.as_ref())?;
+            for (j, period) in section.periods.iter().enumerate() {
+                let path = format!("/sections/{i}/periods/{j}");
+                self.label(&format!("{path}/label"), &period.label)?;
+                for (k, event) in period.events.iter().enumerate() {
+                    self.label(&format!("{path}/events/{k}"), event)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn journey(&mut self, j: &Journey) -> Result<()> {
+        Limits::check(
+            "the number of sections",
+            j.sections.len(),
+            self.limits.max_nodes,
+        )?;
+        Limits::check(
+            "the number of steps",
+            j.sections.iter().map(|s| s.tasks.len()).sum(),
+            self.limits.max_nodes,
+        )?;
+        let mut people: Vec<&str> = Vec::new();
+        for (i, section) in j.sections.iter().enumerate() {
+            self.opt_label(&format!("/sections/{i}/label"), section.label.as_ref())?;
+            for (k, task) in section.tasks.iter().enumerate() {
+                let path = format!("/sections/{i}/tasks/{k}");
+                self.label(&format!("{path}/label"), &task.label)?;
+                if !(0.0..=5.0).contains(&task.score) {
+                    self.problem(
+                        format!("{path}/score"),
+                        "a score is a number from 0 to 5".into(),
+                        Some("0 is the worst and 5 the best".into()),
+                    );
+                }
+                Limits::check("the number of people of a step", task.actors.len(), 32)?;
+                for (a, actor) in task.actors.iter().enumerate() {
+                    self.label(&format!("{path}/actors/{a}"), actor)?;
+                    if actor.trim().is_empty() {
+                        self.problem(
+                            format!("{path}/actors/{a}"),
+                            "a name must not be empty".into(),
+                            None,
+                        );
+                    }
+                    people.push(actor);
+                }
+            }
+        }
+        people.sort_unstable();
+        people.dedup();
+        Limits::check("the number of people", people.len(), self.limits.max_nodes)?;
+        Ok(())
+    }
+
     fn quadrant(&mut self, q: &Quadrant) -> Result<()> {
         Limits::check(
             "the number of points",
@@ -1165,6 +1244,8 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::XyChart(x) => c.xychart(x)?,
         Diagram::Quadrant(q) => c.quadrant(q)?,
         Diagram::Radar(r) => c.radar(r)?,
+        Diagram::Timeline(t) => c.timeline(t)?,
+        Diagram::Journey(j) => c.journey(j)?,
         Diagram::Gantt(g) => {
             let deadline = crate::limits::Deadline::start(limits.max_time);
             match crate::gantt::schedule(g, limits, &deadline) {

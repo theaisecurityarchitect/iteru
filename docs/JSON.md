@@ -8,7 +8,7 @@ The rules are the same everywhere:
 
 - A diagram is one object. `"iteru": 1` is the version of the format and
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
-  `xychart`, `quadrant` or `radar`.
+  `xychart`, `quadrant`, `radar`, `timeline` or `journey`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -34,7 +34,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart` and `radar`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline` and `journey`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -503,6 +503,76 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   curve its values in the order of the axes, and `curve b{s: 75, m: 70}`
   gives them by the names of the axes. `max`, `min`, `ticks`, `graticule`
   and `showLegend` each take their value on a line of their own.
+
+## Timeline
+
+```json
+{
+  "iteru": 1,
+  "kind": "timeline",
+  "title": "Releases",
+  "sections": [
+    {
+      "label": "2024",
+      "periods": [
+        {"label": "Spring", "events": ["First version", "Ten users"]},
+        {"label": "Autumn", "events": ["Second version"]}
+      ]
+    },
+    {"label": "2025", "periods": [{"label": "Spring"}]}
+  ]
+}
+```
+
+- A period is a time with a `label` and the `events` that happened in it.
+  The periods stand side by side on a line of time, the events of each
+  under it.
+- A section puts periods under one heading, its `label`. A section without
+  a `label` has no heading; one section without a label is how a timeline
+  without sections is written.
+- With headings, each section has a colour; without, each period has one.
+- `direction` is `LR` (the default) or `TB`: then the periods stand one
+  under the other and the events of each beside it.
+- The setting `disableMulticolor` in the group `timeline` gives everything
+  one colour. The theme variables `cScale0` to `cScale11` set the colours,
+  and `cScaleLabel0` to `cScaleLabel11` the colours of the texts on them.
+- From Mermaid text, `timeline` starts the diagram and `LR` or `TD` may
+  follow on the same line. `2004 : Facebook : Google` is a period with two
+  events; a line that starts with a colon adds events to the period before
+  it. A colon separates only where a space or the end of the line follows
+  it, so `12:30` stays whole.
+
+## User journey
+
+```json
+{
+  "iteru": 1,
+  "kind": "journey",
+  "title": "My working day",
+  "sections": [
+    {
+      "label": "Go to work",
+      "tasks": [
+        {"label": "Make tea", "score": 5, "actors": ["Me"]},
+        {"label": "Do work", "score": 1, "actors": ["Me", "Cat"]}
+      ]
+    }
+  ]
+}
+```
+
+- A task is a step with a `label`, a `score` from 0 (bad) to 5 (good) and
+  the `actors` who take it, at most 32.
+- The steps stand side by side. Under each is a face, the higher the better
+  the score: it smiles above 3, is sad below 3 and plain at 3.
+- Each of the people has a colour, a dot on every step they take, and an
+  entry in the legend on the left, in the order of their names.
+- A section puts steps under one heading, its `label`, and gives them a
+  colour.
+- The settings in the group `journey` are `sectionFills` and
+  `actorColours`, each a list of colours that are used in turn.
+- From Mermaid text, a step is `Make tea: 5: Me, Cat`: the name ends at the
+  first colon and the score at the second.
 
 ## The scene
 

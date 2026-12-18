@@ -11,8 +11,8 @@ use serde_json::{Map, Value, json};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    ClassDiagram, Diagram, Document, Er, FORMAT_VERSION, Flowchart, Gantt, KINDS, Meta, Pie,
-    Quadrant, Radar, Sequence, StateDiagram, XyChart,
+    ClassDiagram, Diagram, Document, Er, FORMAT_VERSION, Flowchart, Gantt, Journey, KINDS, Meta,
+    Pie, Quadrant, Radar, Sequence, StateDiagram, Timeline, XyChart,
 };
 use crate::validate;
 
@@ -288,6 +288,8 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         "xychart" => Diagram::XyChart(decode::<XyChart>(rest)?),
         "quadrant" => Diagram::Quadrant(decode::<Quadrant>(rest)?),
         "radar" => Diagram::Radar(decode::<Radar>(rest)?),
+        "timeline" => Diagram::Timeline(decode::<Timeline>(rest)?),
+        "journey" => Diagram::Journey(decode::<Journey>(rest)?),
         other => {
             let shown: String = other.chars().take(40).collect();
             return Err(Error::input(
@@ -339,6 +341,8 @@ pub fn to_json(doc: &Document) -> String {
         Diagram::XyChart(d) => write(doc, d),
         Diagram::Quadrant(d) => write(doc, d),
         Diagram::Radar(d) => write(doc, d),
+        Diagram::Timeline(d) => write(doc, d),
+        Diagram::Journey(d) => write(doc, d),
     }
 }
 
@@ -396,6 +400,8 @@ pub fn schema() -> String {
         kind_schema::<XyChart>("xychart", &mut defs),
         kind_schema::<Quadrant>("quadrant", &mut defs),
         kind_schema::<Radar>("radar", &mut defs),
+        kind_schema::<Timeline>("timeline", &mut defs),
+        kind_schema::<Journey>("journey", &mut defs),
     ];
     let root = json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
