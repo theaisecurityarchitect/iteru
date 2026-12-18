@@ -1,0 +1,22 @@
+---
+title: Order handling
+---
+flowchart TD
+    A[Order arrives] --> B{In stock?}
+    B -->|Yes| C[Pack the goods]
+    B -->|No| D[Order from supplier]
+    D --> E([Wait for delivery])
+    E --> C
+    C --> F[(Stock database)]
+    C ==> G((Ship))
+    G -.-> H>Invoice]
+    subgraph Warehouse
+        C
+        F
+    end
+    subgraph Purchasing [Purchasing department]
+        D
+        E
+    end
+    H --> I{{Archive}}
+    B -- "Ask **again** later" --> A

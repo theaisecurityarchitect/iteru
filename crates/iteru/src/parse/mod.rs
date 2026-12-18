@@ -1,0 +1,701 @@
+//! Reads the Mermaid notation.
+//!
+//! What all kinds of diagram share is handled here: the front matter, the
+//! `%%{init: ...}%%` settings, comments, and finding out the kind. Nothing in
+//! the text is run; settings are data and only the ones Iteru knows are used.
+
+use serde_json::{Map, Value};
+
+use crate::error::{Error, Problem, Result, suggest};
+use crate::limits::Limits;
+use crate::model::{Document, Meta};
+use crate::validate;
+
+mod er;
+mod flowchart;
+mod sequence;
+
+/// A place in the text that is read character by character.
+#[derive(Debug, Clone)]
+pub(crate) struct Cursor<'a> {
+    src: &'a str,
+    pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    pub(crate) fn new(src: &'a str) -> Self {
+        Self { src, pos: 0 }
+    }
+
+    pub(crate) fn rest(&self) -> &'a str {
+        &self.src[self.pos..]
+    }
+
+    pub(crate) fn pos(&self) -> usize {
+        self.pos
+    }
+
+    pub(crate) fn set_pos(&mut self, pos: usize) {
+        self.pos = pos.min(self.src.len());
+    }
+
+    pub(crate) fn at_end(&self) -> bool {
+        self.pos >= self.src.len()
+    }
+
+    pub(crate) fn peek(&self) -> Option<char> {
+        self.rest().chars().next()
+    }
+
+    pub(crate) fn starts_with(&self, s: &str) -> bool {
+        self.rest().starts_with(s)
+    }
+
+    pub(crate) fn bump(&mut self) -> Option<char> {
+        let c = self.peek()?;
+        self.pos += c.len_utf8();
+        Some(c)
+    }
+
+    pub(crate) fn eat(&mut self, s: &str) -> bool {
+        if self.starts_with(s) {
+            self.pos += s.len();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Eats a word if it is followed by something that cannot be part of it.
+    pub(crate) fn eat_word(&mut self, word: &str) -> bool {
+        if self.starts_with(word) {
+            let after = self.rest()[word.len()..].chars().next();
+            if after.is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '-')) {
+                self.pos += word.len();
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Skips spaces and tabs, not line ends.
+    pub(crate) fn skip_space(&mut self) {
+        while matches!(self.peek(), Some(' ' | '\t')) {
+            self.pos += 1;
+        }
+    }
+
+    /// Skips spaces, tabs and line ends.
+    pub(crate) fn skip_blank(&mut self) {
+        while matches!(self.peek(), Some(' ' | '\t' | '\n')) {
+            self.pos += 1;
+        }
+    }
+
+    /// Whether the line or statement ends here.
+    pub(crate) fn at_line_end(&self) -> bool {
+        matches!(self.peek(), None | Some('\n'))
+    }
+
+    /// Takes the rest of the line, without its end.
+    pub(crate) fn take_line(&mut self) -> &'a str {
+        let rest = self.rest();
+        let end = rest.find('\n').unwrap_or(rest.len());
+        self.pos += end;
+        &rest[..end]
+    }
+
+    /// Takes characters while `f` holds.
+    pub(crate) fn take_while(&mut self, mut f: impl FnMut(char) -> bool) -> &'a str {
+        let rest = self.rest();
+        let mut end = rest.len();
+        for (i, c) in rest.char_indices() {
+            if !f(c) {
+                end = i;
+                break;
+            }
+        }
+        self.pos += end;
+        &rest[..end]
+    }
+
+    /// The text from a byte position to the end of its line.
+    pub(crate) fn line_from(&self, pos: usize) -> &'a str {
+        let rest = &self.src[pos.min(self.src.len())..];
+        &rest[..rest.find('\n').unwrap_or(rest.len())]
+    }
+
+    /// Line and column of a byte position, both counted from 1.
+    pub(crate) fn line_col(&self, pos: usize) -> (usize, usize) {
+        let pos = pos.min(self.src.len());
+        let before = &self.src[..pos];
+        let line = before.bytes().filter(|b| *b == b'\n').count() + 1;
+        let start = before.rfind('\n').map_or(0, |i| i + 1);
+        (line, before[start..].chars().count() + 1)
+    }
+
+    /// A problem at the current place.
+    pub(crate) fn problem(&self, message: impl Into<String>) -> Problem {
+        self.problem_at(self.pos, message)
+    }
+
+    /// A problem at a byte position.
+    pub(crate) fn problem_at(&self, pos: usize, message: impl Into<String>) -> Problem {
+        let (line, col) = self.line_col(pos);
+        Problem::at(line, col, message)
+    }
+
+    /// An error at the current place.
+    pub(crate) fn fail<T>(&self, message: impl Into<String>, hint: Option<&str>) -> Result<T> {
+        Err(Error::input(
+            self.problem(message).hint_opt(hint.map(str::to_string)),
+        ))
+    }
+}
+
+/// Shows a piece of the input in an error message.
+pub(crate) fn excerpt(s: &str) -> String {
+    let line = s.lines().next().unwrap_or("");
+    let mut out: String = line.chars().take(30).collect();
+    if line.chars().count() > 30 {
+        out.push('…');
+    }
+    out
+}
+
+/// Removes quotes around a text, if it has them.
+pub(crate) fn unquote(s: &str) -> &str {
+    let t = s.trim();
+    if t.len() >= 2
+        && ((t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')))
+    {
+        &t[1..t.len() - 1]
+    } else {
+        t
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings in the text
+// ---------------------------------------------------------------------------
+
+const MAX_SETTING_DEPTH: usize = 16;
+
+/// Reads a value written like JSON, but also with single quotes, names
+/// without quotes and commas at the end, as `%%{init: ...}%%` allows.
+struct Loose<'a> {
+    c: Cursor<'a>,
+}
+
+impl Loose<'_> {
+    fn value(&mut self, depth: usize) -> Option<Value> {
+        if depth > MAX_SETTING_DEPTH {
+            return None;
+        }
+        self.c.skip_blank();
+        match self.c.peek()? {
+            '{' => {
+                self.c.bump();
+                let mut map = Map::new();
+                loop {
+                    self.c.skip_blank();
+                    if self.c.eat("}") {
+                        return Some(Value::Object(map));
+                    }
+                    let key = match self.c.peek()? {
+                        '"' | '\'' => self.string()?,
+                        _ => self
+                            .c
+                            .take_while(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == '.')
+                            .to_string(),
+                    };
+                    if key.is_empty() {
+                        return None;
+                    }
+                    self.c.skip_blank();
+                    if !self.c.eat(":") {
+                        return None;
+                    }
+                    let v = self.value(depth + 1)?;
+                    if map.len() < 256 {
+                        map.insert(key, v);
+                    }
+                    self.c.skip_blank();
+                    if !self.c.eat(",") {
+                        self.c.skip_blank();
+                        if self.c.eat("}") {
+                            return Some(Value::Object(map));
+                        }
+                        return None;
+                    }
+                }
+            }
+            '[' => {
+                self.c.bump();
+                let mut list = Vec::new();
+                loop {
+                    self.c.skip_blank();
+                    if self.c.eat("]") {
+                        return Some(Value::Array(list));
+                    }
+                    let v = self.value(depth + 1)?;
+                    if list.len() < 256 {
+                        list.push(v);
+                    }
+                    self.c.skip_blank();
+                    if !self.c.eat(",") {
+                        self.c.skip_blank();
+                        if self.c.eat("]") {
+                            return Some(Value::Array(list));
+                        }
+                        return None;
+                    }
+                }
+            }
+            '"' | '\'' => self.string().map(Value::String),
+            _ => {
+                let word = self
+                    .c
+                    .take_while(|c| !matches!(c, ',' | '}' | ']' | '\n' | ':'))
+                    .trim();
+                if word.is_empty() {
+                    return None;
+                }
+                Some(scalar(word))
+            }
+        }
+    }
+
+    fn string(&mut self) -> Option<String> {
+        let quote = self.c.bump()?;
+        let mut out = String::new();
+        loop {
+            let c = self.c.bump()?;
+            if c == quote {
+                return Some(out);
+            }
+            if c == '\\' {
+                match self.c.bump()? {
+                    'n' => out.push('\n'),
+                    't' => out.push('\t'),
+                    other => out.push(other),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+    }
+}
+
+/// A word without quotes as the value it stands for.
+fn scalar(word: &str) -> Value {
+    match word {
+        "true" => Value::Bool(true),
+        "false" => Value::Bool(false),
+        "null" | "~" => Value::Null,
+        _ => {
+            if let Ok(i) = word.parse::<i64>() {
+                return Value::from(i);
+            }
+            if let Ok(f) = word.parse::<f64>()
+                && f.is_finite()
+            {
+                return Value::from(f);
+            }
+            Value::String(word.to_string())
+        }
+    }
+}
+
+/// Reads a loosely written value. `None` if it cannot be read.
+pub(crate) fn loose_value(text: &str) -> Option<Value> {
+    let mut l = Loose {
+        c: Cursor::new(text),
+    };
+    let v = l.value(0)?;
+    l.c.skip_blank();
+    l.c.at_end().then_some(v)
+}
+
+/// Reads the front matter: nested `name: value` lines, the part of YAML that
+/// diagrams use. Lines that cannot be read are reported.
+fn front_matter(lines: &[&str], first_line: usize) -> Result<Map<String, Value>> {
+    // (indent, map being filled, key under which it goes into its parent)
+    let mut stack: Vec<(usize, Map<String, Value>, String)> = vec![(0, Map::new(), String::new())];
+    let fold = |stack: &mut Vec<(usize, Map<String, Value>, String)>| {
+        if let Some((_, map, key)) = stack.pop()
+            && let Some(parent) = stack.last_mut()
+        {
+            parent.1.insert(key, Value::Object(map));
+        }
+    };
+    let mut i = 0;
+    while i < lines.len() {
+        let raw = lines[i];
+        let line_no = first_line + i;
+        i += 1;
+        let without_comment = match raw.find(" #") {
+            Some(p) if !raw[..p].contains('"') && !raw[..p].contains('\'') => &raw[..p],
+            _ => raw,
+        };
+        let trimmed = without_comment.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = raw.len() - raw.trim_start().len();
+        while stack.len() > 1 && indent < stack.last().map_or(0, |s| s.0) {
+            fold(&mut stack);
+        }
+        let Some((key, value)) = trimmed.split_once(':') else {
+            return Err(Error::input(
+                Problem::at(
+                    line_no,
+                    indent + 1,
+                    format!("cannot read \"{}\" in the front matter", excerpt(trimmed)),
+                )
+                .hint("each line is written as name: value"),
+            ));
+        };
+        let key = unquote(key).to_string();
+        let value = value.trim();
+        if value.is_empty() {
+            // A nested map follows, more indented than this line.
+            let next_indent = lines[i..]
+                .iter()
+                .find(|l| !l.trim().is_empty())
+                .map_or(0, |l| l.len() - l.trim_start().len());
+            if next_indent > indent {
+                if stack.len() > MAX_SETTING_DEPTH {
+                    return Err(Error::limit(
+                        "the nesting of the front matter",
+                        MAX_SETTING_DEPTH,
+                    ));
+                }
+                stack.push((next_indent, Map::new(), key));
+            } else if let Some(top) = stack.last_mut() {
+                top.1.insert(key, Value::Null);
+            }
+            continue;
+        }
+        let v = if value == "|" || value == ">" || value == "|-" || value == ">-" {
+            // A block of text: the more indented lines that follow.
+            let mut text = String::new();
+            while i < lines.len() {
+                let l = lines[i];
+                if !l.trim().is_empty() && l.len() - l.trim_start().len() <= indent {
+                    break;
+                }
+                if !text.is_empty() {
+                    text.push(if value.starts_with('|') { '\n' } else { ' ' });
+                }
+                text.push_str(l.trim());
+                i += 1;
+            }
+            Value::String(text.trim_end().to_string())
+        } else if value.starts_with(['{', '[', '"', '\'']) {
+            loose_value(value).unwrap_or_else(|| Value::String(value.to_string()))
+        } else {
+            scalar(value)
+        };
+        if let Some(top) = stack.last_mut()
+            && top.1.len() < 256
+        {
+            top.1.insert(key, v);
+        }
+    }
+    while stack.len() > 1 {
+        fold(&mut stack);
+    }
+    Ok(stack.pop().map(|s| s.1).unwrap_or_default())
+}
+
+/// Lays `over` on `base`; maps are merged, everything else is replaced.
+fn merge(base: &mut Map<String, Value>, over: Map<String, Value>) {
+    for (k, v) in over {
+        match (base.get_mut(&k), v) {
+            (Some(Value::Object(b)), Value::Object(o)) => merge(b, o),
+            (_, v) => {
+                base.insert(k, v);
+            }
+        }
+    }
+}
+
+/// The text of a diagram with settings and comments taken out. Every line
+/// keeps its number.
+pub(crate) struct Prepared {
+    /// The text that is left.
+    pub text: String,
+    /// Title and settings found on the way.
+    pub meta: Meta,
+}
+
+/// Takes front matter, `%%{...}%%` settings and `%%` comments out of the text.
+pub(crate) fn prepare(src: &str) -> Result<Prepared> {
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+    let normalized = src.replace("\r\n", "\n").replace('\r', "\n");
+    let mut meta = Meta::default();
+    let mut lines: Vec<&str> = normalized.split('\n').collect();
+    let mut blank_until = 0;
+
+    // Front matter: from a first line "---" to the next line "---".
+    let first = lines.iter().position(|l| !l.trim().is_empty());
+    if let Some(f) = first
+        && lines[f].trim() == "---"
+    {
+        let Some(len) = lines[f + 1..].iter().position(|l| l.trim() == "---") else {
+            return Err(Error::input(
+                Problem::at(f + 1, 1, "the front matter that starts here is not closed")
+                    .hint("end it with a line that holds only ---"),
+            ));
+        };
+        let fm = front_matter(&lines[f + 1..f + 1 + len], f + 2)?;
+        for (k, v) in fm {
+            match (k.as_str(), v) {
+                ("title", Value::String(s)) => meta.title = Some(s),
+                ("title", Value::Number(n)) => meta.title = Some(n.to_string()),
+                ("config", Value::Object(o)) => merge(&mut meta.config, o),
+                _ => {}
+            }
+        }
+        blank_until = f + len + 2;
+    }
+    for l in lines.iter_mut().take(blank_until) {
+        *l = "";
+    }
+    let mut text = lines.join("\n");
+
+    // Settings: %%{init: {...}}%% anywhere, possibly over several lines.
+    let mut search = 0;
+    while let Some(found) = text[search..].find("%%{") {
+        let start = search + found;
+        let Some(len) = text[start..].find("}%%") else {
+            let c = Cursor::new(&text);
+            return Err(Error::input(
+                c.problem_at(start, "the settings that start with %%{ are not closed")
+                    .hint("end them with }%%"),
+            ));
+        };
+        let end = start + len + 3;
+        let inner = text[start + 3..start + len].trim().to_string();
+        if let Some((name, value)) = inner.split_once(':') {
+            let name = name.trim();
+            if name == "init" || name == "initialize" {
+                match loose_value(value.trim()) {
+                    Some(Value::Object(o)) => merge(&mut meta.config, o),
+                    _ => {
+                        let c = Cursor::new(&text);
+                        return Err(Error::input(
+                            c.problem_at(start, "cannot read these settings")
+                                .hint("write them like %%{init: {\"theme\": \"forest\"}}%%"),
+                        ));
+                    }
+                }
+            }
+        } else if inner == "wrap" {
+            meta.config.insert("wrap".into(), Value::Bool(true));
+        }
+        let blanked: String = text[start..end]
+            .chars()
+            .map(|c| if c == '\n' { '\n' } else { ' ' })
+            .collect();
+        text.replace_range(start..end, &blanked);
+        search = end;
+    }
+
+    // Comments: lines that start with %%.
+    let cleaned: Vec<&str> = text
+        .split('\n')
+        .map(|l| {
+            if l.trim_start().starts_with("%%") {
+                ""
+            } else {
+                l
+            }
+        })
+        .collect();
+    Ok(Prepared {
+        text: cleaned.join("\n"),
+        meta,
+    })
+}
+
+/// The words a Mermaid diagram can start with, and the kind they mean.
+/// `None` marks kinds this build does not draw yet.
+const HEADERS: &[(&str, Option<&str>)] = &[
+    ("flowchart", Some("flowchart")),
+    ("flowchart-elk", Some("flowchart")),
+    ("graph", Some("flowchart")),
+    ("sequenceDiagram", Some("sequence")),
+    ("erDiagram", Some("er")),
+    ("classDiagram", None),
+    ("classDiagram-v2", None),
+    ("stateDiagram", None),
+    ("stateDiagram-v2", None),
+    ("gantt", None),
+    ("pie", None),
+    ("xychart", None),
+    ("xychart-beta", None),
+    ("quadrantChart", None),
+    ("radar-beta", None),
+    ("mindmap", None),
+    ("timeline", None),
+    ("journey", None),
+    ("gitGraph", None),
+    ("requirementDiagram", None),
+    ("C4Context", None),
+    ("C4Container", None),
+    ("C4Component", None),
+    ("C4Dynamic", None),
+    ("C4Deployment", None),
+    ("sankey", None),
+    ("sankey-beta", None),
+    ("block", None),
+    ("block-beta", None),
+    ("packet", None),
+    ("packet-beta", None),
+    ("architecture", None),
+    ("architecture-beta", None),
+    ("kanban", None),
+    ("treemap", None),
+    ("treemap-beta", None),
+    ("zenuml", None),
+    ("venn-beta", None),
+    ("ishikawa", None),
+    ("ishikawa-beta", None),
+    ("treeView-beta", None),
+    ("wardley-beta", None),
+    ("railroad-beta", None),
+    ("usecase", None),
+    ("swimlane", None),
+    ("cynefin-beta", None),
+    ("eventmodeling", None),
+    ("agentflow", None),
+    ("info", None),
+];
+
+/// Reads a diagram in the Mermaid notation and checks it.
+pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
+    Limits::check(
+        "the size of the input in bytes",
+        src.len(),
+        limits.max_input_bytes,
+    )?;
+    let Prepared { text, mut meta } = prepare(src)?;
+    let mut c = Cursor::new(&text);
+    c.skip_blank();
+    if c.at_end() {
+        return Err(Error::input(
+            Problem::at(1, 1, "there is no diagram here")
+                .hint("start with the kind, for example: flowchart TD"),
+        ));
+    }
+    let word = c
+        .clone()
+        .take_while(|ch| ch.is_alphanumeric() || ch == '-' || ch == '_');
+    let kind = HEADERS.iter().find(|(h, _)| *h == word);
+    let diagram = match kind {
+        Some((_, Some("flowchart"))) => flowchart::parse(&mut c, &mut meta, limits)?,
+        Some((_, Some("sequence"))) => sequence::parse(&mut c, &mut meta, limits)?,
+        Some((_, Some("er"))) => er::parse(&mut c, &mut meta, limits)?,
+        Some((name, _)) => {
+            return Err(Error::input(
+                c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
+                    .hint("this build draws flowchart, sequenceDiagram and erDiagram"),
+            ));
+        }
+        None => {
+            let shown = excerpt(word);
+            let hint = suggest(word, HEADERS.iter().map(|(h, _)| *h)).unwrap_or_else(|| {
+                "a diagram starts with its kind, for example: flowchart TD".into()
+            });
+            return Err(Error::input(
+                c.problem(format!("\"{shown}\" is not a kind of diagram"))
+                    .hint(hint),
+            ));
+        }
+    };
+    let doc = Document { meta, diagram };
+    validate::check(&doc, limits)?;
+    Ok(doc)
+}
+
+/// Reads `accTitle: ...`, `accDescr: ...` or `accDescr { ... }` if one starts
+/// here. Returns whether it did.
+pub(crate) fn accessibility(c: &mut Cursor<'_>, meta: &mut Meta) -> Result<bool> {
+    let start = c.pos();
+    if c.eat_word("accTitle") {
+        c.skip_space();
+        if c.eat(":") {
+            meta.acc_title = Some(c.take_line().trim().to_string());
+            return Ok(true);
+        }
+    } else if c.eat_word("accDescr") {
+        c.skip_space();
+        if c.eat(":") {
+            meta.acc_descr = Some(c.take_line().trim().to_string());
+            return Ok(true);
+        }
+        if c.eat("{") {
+            let rest = c.rest();
+            let Some(end) = rest.find('}') else {
+                return c.fail("this description is not closed", Some("end it with }"));
+            };
+            let text: Vec<&str> = rest[..end]
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
+            meta.acc_descr = Some(text.join("\n"));
+            c.set_pos(c.pos() + end + 1);
+            return Ok(true);
+        }
+    }
+    c.set_pos(start);
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn front_matter_and_init_set_the_config() {
+        let src = "---\ntitle: My \"best\" chart\nconfig:\n  theme: forest\n  themeVariables:\n    primaryColor: \"#ff0000\"\n  flowchart:\n    curve: linear # comment\n---\n%%{init: {'theme': 'dark', 'flowchart': {nodeSpacing: 10,}}}%%\n%% a comment\nflowchart LR\n  A-->B\n";
+        let p = prepare(src).unwrap();
+        assert_eq!(p.meta.title.as_deref(), Some("My \"best\" chart"));
+        assert_eq!(p.meta.config["theme"], "dark");
+        assert_eq!(p.meta.config["themeVariables"]["primaryColor"], "#ff0000");
+        assert_eq!(p.meta.config["flowchart"]["curve"], "linear");
+        assert_eq!(p.meta.config["flowchart"]["nodeSpacing"], 10);
+        // Line numbers survive.
+        assert_eq!(
+            p.text.lines().position(|l| l.starts_with("flowchart")),
+            Some(11)
+        );
+    }
+
+    #[test]
+    fn unknown_kinds_get_a_suggestion() {
+        let e = parse("flowchrat TD\nA-->B", &Limits::default()).unwrap_err();
+        let p = &e.problems()[0];
+        assert_eq!((p.line, p.column), (1, 1));
+        assert_eq!(p.hint.as_deref(), Some("did you mean \"flowchart\"?"));
+        let e = parse("\n\n  gantt\n", &Limits::default()).unwrap_err();
+        assert_eq!((e.problems()[0].line, e.problems()[0].column), (3, 3));
+        assert!(parse("", &Limits::default()).is_err());
+        assert!(parse("---\ntitle: x\n", &Limits::default()).is_err());
+        assert!(parse("%%{init: {", &Limits::default()).is_err());
+    }
+
+    #[test]
+    fn loose_values() {
+        assert_eq!(
+            loose_value("{a: 1, 'b': \"x\", c: [true, 2.5,],}"),
+            Some(serde_json::json!({"a": 1, "b": "x", "c": [true, 2.5]}))
+        );
+        assert_eq!(loose_value("{a: "), None);
+        let deep = format!("{}1{}", "[".repeat(100), "]".repeat(100));
+        assert_eq!(loose_value(&deep), None);
+    }
+}

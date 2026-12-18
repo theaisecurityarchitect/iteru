@@ -1,0 +1,21 @@
+flowchart LR
+    Start([Start]) --> Input[/Read input/]
+    Input --> Check{Valid?}
+    Check -- yes --> Process[[Process data]]
+    Check -- no --> Error[\Report error\]
+    Process --> Store[(Database)]
+    Process --> Notify(((Done)))
+    Error --> Input
+    Store --> T[/Trapezoid\] --> U[\Inverted/]
+    Notify --> Self
+    Self --> Self
+    U --o V
+    U --x W
+    V <--> W
+    X["`This is **bold**, this is *italic*
+    and a second line that is long enough to be broken into several lines by itself`"]
+    W ~~~ X
+    classDef warn fill:#ffe0e0,stroke:#c00,stroke-width:2px,color:#900
+    class Error warn
+    style Store fill:#e0f0ff,stroke:#06c,stroke-dasharray: 5 5
+    linkStyle 2 stroke:#0a0,stroke-width:3px

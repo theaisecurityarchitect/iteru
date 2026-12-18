@@ -1,0 +1,93 @@
+//! Limits that keep hostile input from using up memory or time.
+
+use std::time::{Duration, Instant};
+
+use crate::error::{Error, Result};
+
+/// How much a diagram may ask for. Reaching a limit is an error, not a crash.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Limits {
+    /// The largest input in bytes.
+    pub max_input_bytes: usize,
+    /// The most nodes, participants, entities and the like in one diagram.
+    pub max_nodes: usize,
+    /// The most edges, messages, relationships and the like in one diagram.
+    pub max_edges: usize,
+    /// The deepest nesting of subgraphs, blocks and JSON values.
+    pub max_depth: usize,
+    /// The longest single label in characters.
+    pub max_label_chars: usize,
+    /// The most characters of text in the whole diagram.
+    pub max_text_chars: usize,
+    /// The most shapes and lines of text in the finished scene.
+    pub max_scene_items: usize,
+    /// The largest width or height of the finished picture in pixels, and the
+    /// largest number of pixels a PNG may have on one side after scaling.
+    pub max_dimension: f64,
+    /// The most pixels a PNG may have in total.
+    pub max_pixels: u64,
+    /// How long layout may take.
+    pub max_time: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_input_bytes: 1 << 20,
+            max_nodes: 2_000,
+            max_edges: 4_000,
+            max_depth: 32,
+            max_label_chars: 4_000,
+            max_text_chars: 400_000,
+            max_scene_items: 400_000,
+            max_dimension: 32_000.0,
+            max_pixels: 64_000_000,
+            max_time: Duration::from_secs(20),
+        }
+    }
+}
+
+impl Limits {
+    /// Fails if `count` is over `max`.
+    pub fn check(what: &str, count: usize, max: usize) -> Result<()> {
+        if count > max {
+            Err(Error::limit(what, max))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// A clock that says when layout has run out of time.
+#[derive(Debug, Clone, Copy)]
+pub struct Deadline {
+    start: Instant,
+    max: Duration,
+}
+
+impl Deadline {
+    /// Starts the clock.
+    pub fn start(max: Duration) -> Self {
+        Self {
+            start: Instant::now(),
+            max,
+        }
+    }
+
+    /// Whether the time is used up.
+    pub fn passed(&self) -> bool {
+        self.start.elapsed() > self.max
+    }
+
+    /// Fails if the time is used up.
+    pub fn check(&self) -> Result<()> {
+        if self.passed() {
+            Err(Error::Limit(format!(
+                "layout time is limited to {} ms",
+                self.max.as_millis()
+            )))
+        } else {
+            Ok(())
+        }
+    }
+}

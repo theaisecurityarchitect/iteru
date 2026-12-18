@@ -1,0 +1,150 @@
+# Diagrams as JSON
+
+Everything the Mermaid notation can say, Iteru also reads as JSON.
+`iteru convert diagram.mmd` writes the JSON of a diagram, `iteru schema`
+prints the JSON Schema, and `iteru check` says what is wrong with a file.
+
+The rules are the same everywhere:
+
+- A diagram is one object. `"iteru": 1` is the version of the format and
+  `"kind"` says what follows: `flowchart`, `sequence` or `er`.
+- Keys are in `snake_case`. An unknown key is an error that names the place
+  (`/nodes/0/lable`) and the closest known key.
+- Every name that is used must be declared: an edge can only join nodes that
+  are in `nodes`.
+- Whatever has a default can be left out.
+- Labels are text. `<br>` breaks the line, `<b>`, `<i>`, `<u>` and `<s>` are
+  understood, every other tag is dropped. With `"markdown": true` a label
+  takes `**bold**`, `*italic*` and `~~struck~~` and is broken into lines to
+  fit.
+- Colours are CSS colours: `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `hsl()` or
+  a name.
+
+## For every kind
+
+| Key | Meaning |
+| --- | --- |
+| `title` | Shown above the diagram. |
+| `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence` and `er`. Numbers are kept within sensible bounds. |
+
+A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
+`dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
+
+## Flowchart
+
+```json
+{
+  "iteru": 1,
+  "kind": "flowchart",
+  "direction": "LR",
+  "nodes": [
+    {"id": "A", "label": "Start", "shape": "stadium", "classes": ["hot"]},
+    {"id": "B", "label": "Sure?", "shape": "diamond"},
+    {"id": "C", "label": "Store", "shape": "cyl", "style": {"stroke": {"dash": [4, 2]}}}
+  ],
+  "edges": [
+    {"from": "A", "to": "B", "label": "go"},
+    {"from": "B", "to": "C", "label": "no", "arrow_end": "cross"}
+  ],
+  "subgraphs": [{"id": "S", "label": "Group", "members": ["C"]}],
+  "classes": {"hot": {"fill": "#ffeeee", "stroke": {"paint": "#cc0000", "thickness": 2}}}
+}
+```
+
+- `direction`: `TB` (default), `BT`, `LR`, `RL`.
+- Node `shape`: `rect` (default), `rounded`, `stadium`, `fr-rect`, `cyl`,
+  `circle`, `odd`, `diamond`, `hex`, `lean-r`, `lean-l`, `trap-b`, `trap-t`,
+  `dbl-circ`, `text`, `sm-circ`, `fr-circ`, `f-circ`, `fork`. Mermaid's other
+  names for these shapes are read as well.
+- A node also takes `markdown`, `style`, `link` and `tooltip`. A link is kept
+  as data and is not written into the SVG.
+- Edge `line`: `solid` (default), `dotted`, `thick`, `invisible`.
+  `arrow_start` and `arrow_end`: `none`, `arrow`, `circle`, `cross`; an edge
+  ends in an arrow unless told otherwise. `length` asks for more ranks between
+  the ends. An edge also takes `id`, `markdown` and `style`.
+- A subgraph has `id`, `label`, `members` (nodes and other subgraphs),
+  `classes` and `style`. Its `direction` is read but not yet used.
+- `classes` are named styles; `edge_style` is the style of all edges.
+
+## Sequence diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "sequence",
+  "participants": [
+    {"id": "U", "label": "User", "kind": "actor"},
+    {"id": "W", "label": "Shop"}
+  ],
+  "events": [
+    {"type": "autonumber", "on": true},
+    {"type": "message", "from": "U", "to": "W", "text": "Order", "activate": true},
+    {"type": "note", "position": "right-of", "participants": ["W"], "text": "Checks"},
+    {"type": "block", "kind": "alt", "sections": [
+      {"label": "ok", "events": [
+        {"type": "message", "from": "W", "to": "U", "text": "Done", "line": "dotted", "deactivate": true}
+      ]},
+      {"label": "bad", "events": [
+        {"type": "message", "from": "W", "to": "U", "text": "Sorry", "line": "dotted", "head": "cross"}
+      ]}
+    ]}
+  ]
+}
+```
+
+- Participant `kind`: `participant` (default), `actor`, `boundary`,
+  `control`, `entity`, `database`, `collections`, `queue`.
+- `boxes` group participants that stand next to one another:
+  `{"label": "Front", "fill": "lightblue", "participants": ["U", "W"]}`.
+- The events, in the order they happen:
+  - `message`: `from`, `to`, `text`, `line` (`solid`, `dotted`), `head`
+    (`arrow`, `open`, `cross`, `none`), `both_ways`, `activate` (the
+    receiver), `deactivate` (the sender).
+  - `note`: `position` (`left-of`, `right-of`, `over`), `participants` (one,
+    or two for a note over both), `text`.
+  - `activate`, `deactivate`, `create`, `destroy`: `participant`.
+  - `block`: `kind` (`loop`, `alt`, `opt`, `par`, `critical`, `break`,
+    `rect`), `sections` with a `label` and `events` each, and `fill` for
+    `rect`.
+  - `autonumber`: `on`, `start`, `step`.
+
+## Entity relationship diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "er",
+  "entities": [
+    {"id": "CUSTOMER", "attributes": [
+      {"type": "int", "name": "id", "keys": ["PK"], "comment": "the key"},
+      {"type": "string", "name": "name"}
+    ]},
+    {"id": "ORDER", "label": "Customer order"}
+  ],
+  "relationships": [
+    {"from": "CUSTOMER", "to": "ORDER", "label": "places",
+     "from_cardinality": "exactly-one", "to_cardinality": "zero-or-more",
+     "identifying": true}
+  ]
+}
+```
+
+- Cardinalities: `zero-or-one`, `exactly-one`, `zero-or-more`, `one-or-more`.
+- `identifying: false` draws the dashed line of a non-identifying
+  relationship.
+- Attribute `keys`: `PK`, `FK`, `UK`.
+- `direction`, `classes`, and `classes` and `style` on entities work as in a
+  flowchart.
+
+## The scene
+
+`iteru render --format scene` writes the finished picture as JSON: its
+`width` and `height`, the `background`, the accessible `title` and
+`description`, and `items`. An item is a `group` (with a `role` such as
+`node`, `edge`, `cluster` or `note`, and the `id` of what it shows), a
+`shape` (`rect`, `ellipse`, `line`, `polygon`, `polyline` or `path`, with
+`fill` and `stroke`) or a line of `text` (position of the baseline, anchor,
+size, measured width and runs of equal style). Lengths are CSS pixels, `y`
+grows downwards. `iteru schema scene` prints the exact schema. Programs that
+put a diagram into a document read this.

@@ -1,0 +1,27 @@
+Iteru
+Copyright the Iteru authors. Licensed under MIT or Apache-2.0.
+
+Iteru reads the notation of Mermaid (https://github.com/mermaid-js/mermaid),
+Copyright (c) 2014 - 2022 Knut Sveidqvist, licensed under the MIT License.
+Iteru contains no code of Mermaid. So that a diagram looks familiar, these
+parts keep Mermaid's values:
+
+- crates/iteru/src/theme.rs: the colours of the themes `default`, `neutral`,
+  `dark` and `forest`, the names of the theme variables, and the default
+  sizes and distances of the settings.
+
+The layout follows published algorithms and was written from the papers:
+
+- E. R. Gansner, E. Koutsofios, S. C. North, K.-P. Vo: "A Technique for
+  Drawing Directed Graphs", IEEE Transactions on Software Engineering 19(3),
+  1993 (ranking and placing by network simplex).
+- K. Sugiyama, S. Tagawa, M. Toda: "Methods for Visual Understanding of
+  Hierarchical System Structures", IEEE Transactions on Systems, Man, and
+  Cybernetics 11(2), 1981 (layers and crossing reduction).
+
+The bundled fonts have their own licence:
+
+- crates/iteru/fonts/LiberationSans-Regular.ttf and LiberationSans-Bold.ttf:
+  Liberation Sans 2.1.5, Copyright (c) 2010 Google Corporation, (c) 2012 Red
+  Hat, Inc., with Reserved Font Name Liberation, under the SIL Open Font
+  License 1.1. The licence is in crates/iteru/fonts/LICENSE-LiberationFonts.txt.

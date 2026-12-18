@@ -1,0 +1,663 @@
+//! Themes and settings.
+//!
+//! The names of themes, theme variables and settings are Mermaid's, because
+//! that is what diagrams in the wild use. The default colours follow
+//! Mermaid's themes (MIT licence, see `NOTICE`), so that a diagram looks
+//! familiar.
+
+use serde_json::{Map, Value};
+
+use crate::geom::Color;
+
+/// The colours and the font size of a diagram.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Theme {
+    /// Whether the theme is light on dark.
+    pub dark: bool,
+    /// Behind everything.
+    pub background: Color,
+    /// The font size of normal text.
+    pub font_size: f64,
+    /// Normal text outside boxes.
+    pub text: Color,
+    /// The fill of nodes.
+    pub main_bkg: Color,
+    /// The line around nodes.
+    pub node_border: Color,
+    /// Text in nodes.
+    pub node_text: Color,
+    /// Edges and arrowheads.
+    pub line: Color,
+    /// The fill of subgraphs.
+    pub cluster_bkg: Color,
+    /// The line around subgraphs.
+    pub cluster_border: Color,
+    /// The title of subgraphs and of the diagram.
+    pub title: Color,
+    /// Behind edge labels.
+    pub edge_label_bkg: Color,
+    /// A second fill, for parts that should stand apart.
+    pub secondary: Color,
+    /// A third fill.
+    pub tertiary: Color,
+    /// The fill of participants in sequence diagrams.
+    pub actor_bkg: Color,
+    /// The line around participants.
+    pub actor_border: Color,
+    /// Text in participants.
+    pub actor_text: Color,
+    /// Lifelines.
+    pub actor_line: Color,
+    /// Message arrows.
+    pub signal: Color,
+    /// Message text.
+    pub signal_text: Color,
+    /// The fill of the label of a loop or alternative.
+    pub label_box_bkg: Color,
+    /// The line around loops and alternatives.
+    pub label_box_border: Color,
+    /// Text in the label of a loop or alternative.
+    pub label_text: Color,
+    /// The condition text of loops and alternatives.
+    pub loop_text: Color,
+    /// The line around notes.
+    pub note_border: Color,
+    /// The fill of notes.
+    pub note_bkg: Color,
+    /// Text in notes.
+    pub note_text: Color,
+    /// The line around activations.
+    pub activation_border: Color,
+    /// The fill of activations.
+    pub activation_bkg: Color,
+    /// The number in a message number circle.
+    pub sequence_number: Color,
+    /// Rows of attributes in entities, odd.
+    pub row_odd: Color,
+    /// Rows of attributes in entities, even.
+    pub row_even: Color,
+    /// Fills for series, slices and sections, in turn.
+    pub palette: Vec<Color>,
+}
+
+const fn c(v: u32) -> Color {
+    Color::hex(v)
+}
+
+/// The names of the built-in themes.
+pub const THEMES: &[&str] = &["default", "neutral", "dark", "forest", "base"];
+
+impl Theme {
+    fn default_theme() -> Self {
+        let border = Color::hsl(259.626, 0.598, 0.879);
+        Self {
+            dark: false,
+            background: Color::WHITE,
+            font_size: 16.0,
+            text: c(0x333333),
+            main_bkg: c(0xececff),
+            node_border: c(0x9370db),
+            node_text: c(0x333333),
+            line: c(0x333333),
+            cluster_bkg: c(0xffffde),
+            cluster_border: c(0xaaaa33),
+            title: c(0x333333),
+            edge_label_bkg: Color::rgba(232, 232, 232, 204),
+            secondary: c(0xffffde),
+            tertiary: Color::hsl(80.0, 1.0, 0.965),
+            actor_bkg: c(0xececff),
+            actor_border: border,
+            actor_text: Color::BLACK,
+            actor_line: border,
+            signal: c(0x333333),
+            signal_text: c(0x333333),
+            label_box_bkg: c(0xececff),
+            label_box_border: border,
+            label_text: Color::BLACK,
+            loop_text: Color::BLACK,
+            note_border: c(0xaaaa33),
+            note_bkg: c(0xfff5ad),
+            note_text: Color::BLACK,
+            activation_border: c(0x666666),
+            activation_bkg: c(0xf4f4f4),
+            sequence_number: Color::WHITE,
+            row_odd: Color::WHITE,
+            row_even: c(0xf2f2f2),
+            palette: palette_from(
+                c(0xececff),
+                c(0xffffde),
+                Color::hsl(80.0, 1.0, 0.965),
+                false,
+            ),
+        }
+    }
+
+    fn neutral() -> Self {
+        let mut t = Self::default_theme();
+        t.main_bkg = c(0xeeeeee);
+        t.node_border = c(0x999999);
+        t.line = c(0x666666);
+        t.cluster_bkg = c(0xf8f8f8);
+        t.cluster_border = c(0x707070);
+        t.edge_label_bkg = Color::WHITE;
+        t.secondary = c(0xf4f4f4);
+        t.tertiary = c(0xfafafa);
+        t.actor_bkg = c(0xeeeeee);
+        t.actor_border = c(0x999999);
+        t.actor_text = c(0x333333);
+        t.actor_line = c(0x666666);
+        t.label_box_bkg = c(0xeeeeee);
+        t.label_box_border = c(0x999999);
+        t.label_text = c(0x333333);
+        t.loop_text = c(0x333333);
+        t.note_border = c(0x999999);
+        t.note_bkg = c(0x666666);
+        t.note_text = Color::WHITE;
+        t.activation_border = c(0x666666);
+        t.activation_bkg = c(0xf4f4f4);
+        t.row_even = c(0xf4f4f4);
+        t.palette = vec![
+            c(0x555555),
+            c(0xf4f4f4),
+            c(0x555555),
+            c(0xbbbbbb),
+            c(0x777777),
+            c(0x999999),
+            c(0xdddddd),
+            c(0xffffff),
+            c(0xdddddd),
+            c(0xbbbbbb),
+            c(0x999999),
+            c(0x777777),
+        ];
+        t
+    }
+
+    fn dark() -> Self {
+        let mut t = Self::default_theme();
+        t.dark = true;
+        t.background = c(0x333333);
+        t.text = c(0xcccccc);
+        t.main_bkg = c(0x1f2020);
+        t.node_border = c(0xcccccc);
+        t.node_text = c(0xcccccc);
+        t.line = c(0xd3d3d3);
+        t.cluster_bkg = c(0x1f2020).lighten(16.0);
+        t.cluster_border = Color::rgba(255, 255, 255, 64);
+        t.title = c(0xf9fffe);
+        t.edge_label_bkg = c(0x585858);
+        t.secondary = c(0x1f2020).lighten(16.0);
+        t.tertiary = c(0x1f2020).adjust(-160.0, 0.0, 0.0);
+        t.actor_bkg = c(0x1f2020);
+        t.actor_border = c(0xcccccc);
+        t.actor_text = c(0xd3d3d3);
+        t.actor_line = c(0xcccccc);
+        t.signal = c(0xd3d3d3);
+        t.signal_text = c(0xd3d3d3);
+        t.label_box_bkg = c(0x1f2020);
+        t.label_box_border = c(0xcccccc);
+        t.label_text = c(0xd3d3d3);
+        t.loop_text = c(0xd3d3d3);
+        t.note_border = c(0x1f2020).lighten(16.0);
+        t.note_bkg = c(0xfff5ad);
+        t.note_text = c(0x1f2020);
+        t.activation_border = c(0xcccccc);
+        t.activation_bkg = c(0x1f2020).lighten(16.0);
+        t.sequence_number = Color::BLACK;
+        t.row_odd = c(0x1f2020).lighten(4.0);
+        t.row_even = c(0x1f2020).lighten(12.0);
+        t.palette = palette_from(
+            c(0x1f2020).lighten(30.0),
+            c(0x48484a),
+            c(0x1f2020).adjust(-160.0, 0.0, 20.0),
+            true,
+        );
+        t
+    }
+
+    fn forest() -> Self {
+        let mut t = Self::default_theme();
+        t.main_bkg = c(0xcde498);
+        t.node_border = c(0x13540c);
+        t.line = Color::BLACK;
+        t.cluster_bkg = c(0xcdffb2);
+        t.cluster_border = c(0x6eaa49);
+        t.edge_label_bkg = c(0xe8e8e8);
+        t.secondary = c(0xcdffb2);
+        t.tertiary = c(0xcde498).lighten(10.0);
+        t.actor_bkg = c(0xcde498);
+        t.actor_border = c(0xcde498).darken(20.0);
+        t.actor_line = c(0xcde498).darken(20.0);
+        t.label_box_bkg = c(0xcde498);
+        t.label_box_border = c(0x326932);
+        t.note_border = c(0x6eaa49);
+        t.activation_bkg = c(0xf4f4f4);
+        t.palette = palette_from(c(0xcde498), c(0xcdffb2), c(0xcde498).lighten(10.0), false);
+        t
+    }
+
+    /// The theme Mermaid calls "base": everything follows from a few colours.
+    fn base(vars: &Map<String, Value>) -> Self {
+        let get = |name: &str| {
+            vars.get(name)
+                .and_then(Value::as_str)
+                .and_then(Color::parse)
+        };
+        let dark = vars
+            .get("darkMode")
+            .is_some_and(|v| v.as_bool() == Some(true) || v.as_str() == Some("true"));
+        let background = get("background").unwrap_or(if dark { c(0x333333) } else { c(0xf4f4f4) });
+        let primary = get("primaryColor").unwrap_or(if dark { c(0x1f2020) } else { c(0xfff4dd) });
+        let border_of = |col: Color| col.adjust(0.0, -40.0, if dark { 10.0 } else { -10.0 });
+        let text_of = |col: Color| {
+            if col.is_dark() {
+                c(0xeeeeee)
+            } else {
+                c(0x333333)
+            }
+        };
+        let primary_text = get("primaryTextColor").unwrap_or_else(|| text_of(primary));
+        let primary_border = get("primaryBorderColor").unwrap_or_else(|| border_of(primary));
+        let secondary = get("secondaryColor").unwrap_or_else(|| primary.adjust(-120.0, 0.0, 0.0));
+        let tertiary = get("tertiaryColor").unwrap_or_else(|| primary.adjust(180.0, 0.0, 5.0));
+        let tertiary_border = get("tertiaryBorderColor").unwrap_or_else(|| border_of(tertiary));
+        let tertiary_text = get("tertiaryTextColor").unwrap_or_else(|| text_of(tertiary));
+        let line = get("lineColor").unwrap_or_else(|| background.invert());
+        let text = get("textColor").unwrap_or(primary_text);
+        let note_bkg = get("noteBkgColor").unwrap_or(c(0xfff5ad));
+        Self {
+            dark,
+            background: Color::WHITE,
+            font_size: 16.0,
+            text,
+            main_bkg: primary,
+            node_border: primary_border,
+            node_text: primary_text,
+            line,
+            cluster_bkg: tertiary,
+            cluster_border: tertiary_border,
+            title: tertiary_text,
+            edge_label_bkg: if dark {
+                secondary.darken(30.0)
+            } else {
+                secondary
+            },
+            secondary,
+            tertiary,
+            actor_bkg: primary,
+            actor_border: primary_border,
+            actor_text: primary_text,
+            actor_line: primary_border,
+            signal: text,
+            signal_text: text,
+            label_box_bkg: primary,
+            label_box_border: primary_border,
+            label_text: primary_text,
+            loop_text: primary_text,
+            note_border: border_of(note_bkg),
+            note_bkg,
+            note_text: c(0x333333),
+            activation_border: border_of(secondary),
+            activation_bkg: secondary,
+            sequence_number: text_of(line),
+            row_odd: if dark {
+                primary.lighten(4.0)
+            } else {
+                Color::WHITE
+            },
+            row_even: if dark {
+                primary.lighten(10.0)
+            } else {
+                c(0xf2f2f2)
+            },
+            palette: palette_from(primary, secondary, tertiary, dark),
+        }
+    }
+
+    /// The theme with a name, changed by theme variables. An unknown name
+    /// gives the default theme.
+    pub fn resolve(name: &str, vars: &Map<String, Value>) -> Self {
+        let mut t = match name {
+            "neutral" => Self::neutral(),
+            "dark" => Self::dark(),
+            "forest" => Self::forest(),
+            "base" => Self::base(vars),
+            _ => Self::default_theme(),
+        };
+        for (k, v) in vars {
+            let text = match v {
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                _ => continue,
+            };
+            t.set(k, &text);
+        }
+        t
+    }
+
+    /// Sets one theme variable by Mermaid's name for it. Unknown names and
+    /// values that are not colours are ignored.
+    pub fn set(&mut self, name: &str, value: &str) {
+        if name == "fontSize" {
+            if let Some(v) = parse_px(value) {
+                self.font_size = v.clamp(4.0, 96.0);
+            }
+            return;
+        }
+        let Some(col) = Color::parse(value) else {
+            return;
+        };
+        match name {
+            "background" => self.background = col,
+            "textColor" => {
+                self.text = col;
+                self.signal_text = col;
+            }
+            "primaryColor" | "mainBkg" => {
+                self.main_bkg = col;
+                if name == "primaryColor" {
+                    self.actor_bkg = col;
+                    self.label_box_bkg = col;
+                }
+            }
+            "primaryTextColor" | "nodeTextColor" => {
+                self.node_text = col;
+                if name == "primaryTextColor" {
+                    self.actor_text = col;
+                    self.label_text = col;
+                    self.loop_text = col;
+                }
+            }
+            "primaryBorderColor" | "nodeBorder" => {
+                self.node_border = col;
+                if name == "primaryBorderColor" {
+                    self.actor_border = col;
+                    self.label_box_border = col;
+                }
+            }
+            "lineColor" => {
+                self.line = col;
+                self.signal = col;
+            }
+            "defaultLinkColor" => self.line = col,
+            "secondaryColor" => self.secondary = col,
+            "tertiaryColor" => self.tertiary = col,
+            "clusterBkg" => self.cluster_bkg = col,
+            "clusterBorder" => self.cluster_border = col,
+            "titleColor" => self.title = col,
+            "edgeLabelBackground" => self.edge_label_bkg = col,
+            "actorBkg" => self.actor_bkg = col,
+            "actorBorder" => self.actor_border = col,
+            "actorTextColor" => self.actor_text = col,
+            "actorLineColor" => self.actor_line = col,
+            "signalColor" => self.signal = col,
+            "signalTextColor" => self.signal_text = col,
+            "labelBoxBkgColor" => self.label_box_bkg = col,
+            "labelBoxBorderColor" => self.label_box_border = col,
+            "labelTextColor" => self.label_text = col,
+            "loopTextColor" => self.loop_text = col,
+            "noteBorderColor" => self.note_border = col,
+            "noteBkgColor" => self.note_bkg = col,
+            "noteTextColor" => self.note_text = col,
+            "activationBorderColor" => self.activation_border = col,
+            "activationBkgColor" => self.activation_bkg = col,
+            "sequenceNumberColor" => self.sequence_number = col,
+            "attributeBackgroundColorOdd" => self.row_odd = col,
+            "attributeBackgroundColorEven" => self.row_even = col,
+            _ => {
+                // pie1..pie12, cScale0..cScale11 and the like set the palette.
+                for prefix in ["pie", "cScale", "git", "fillType"] {
+                    if let Some(i) = name
+                        .strip_prefix(prefix)
+                        .and_then(|n| n.parse::<usize>().ok())
+                    {
+                        let i = if prefix == "pie" {
+                            i.wrapping_sub(1)
+                        } else {
+                            i
+                        };
+                        if i < 32 {
+                            while self.palette.len() <= i {
+                                let next = self.palette[self.palette.len() % 12];
+                                self.palette.push(next);
+                            }
+                            self.palette[i] = col;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Twelve fills made from three colours by turning the hue.
+fn palette_from(primary: Color, secondary: Color, tertiary: Color, dark: bool) -> Vec<Color> {
+    let l = if dark { 10.0 } else { -10.0 };
+    vec![
+        primary,
+        secondary,
+        tertiary,
+        primary.adjust(0.0, 0.0, l),
+        secondary.adjust(0.0, 0.0, l),
+        tertiary.adjust(0.0, 0.0, l),
+        primary.adjust(60.0, 0.0, l),
+        primary.adjust(-60.0, 0.0, l),
+        primary.adjust(120.0, 0.0, 0.0),
+        primary.adjust(60.0, 0.0, 2.0 * l),
+        primary.adjust(-90.0, 0.0, 2.0 * l),
+        primary.adjust(120.0, 0.0, l),
+    ]
+}
+
+/// Reads a length such as `16`, `16px` or `"16"`.
+pub fn parse_px(s: &str) -> Option<f64> {
+    let t = s.trim().trim_end_matches("px").trim();
+    t.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// How the line of an edge is drawn through its points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Curve {
+    /// A smooth curve near the points.
+    #[default]
+    Basis,
+    /// Straight pieces.
+    Linear,
+    /// Straight pieces with rounded corners.
+    Rounded,
+    /// Right-angled steps, turning half-way.
+    Step,
+    /// Right-angled steps, turning at the start.
+    StepBefore,
+    /// Right-angled steps, turning at the end.
+    StepAfter,
+    /// A smooth curve through the points.
+    Smooth,
+}
+
+impl Curve {
+    /// Reads Mermaid's name of a curve.
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "basis" | "bumpX" | "bumpY" | "bundle" => Self::Basis,
+            "linear" => Self::Linear,
+            "rounded" => Self::Rounded,
+            "step" => Self::Step,
+            "stepBefore" => Self::StepBefore,
+            "stepAfter" => Self::StepAfter,
+            "cardinal" | "catmullRom" | "monotoneX" | "monotoneY" | "natural" => Self::Smooth,
+            _ => return None,
+        })
+    }
+}
+
+/// Settings for a diagram, read from Mermaid's configuration names.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    /// Colours and font size.
+    pub theme: Theme,
+    /// Room around the diagram.
+    pub padding: f64,
+    /// Flowchart: room between nodes on a rank.
+    pub node_spacing: f64,
+    /// Flowchart: room between ranks.
+    pub rank_spacing: f64,
+    /// Flowchart: room between a node's text and its outline.
+    pub node_padding: f64,
+    /// Flowchart: the width at which labels break.
+    pub wrapping_width: f64,
+    /// Flowchart: how edges are drawn.
+    pub curve: Curve,
+    /// Sequence: participants repeated below the diagram.
+    pub mirror_actors: bool,
+    /// Sequence: messages are numbered.
+    pub show_sequence_numbers: bool,
+    /// Sequence: room between participants.
+    pub actor_margin: f64,
+    /// Sequence: least width of a participant.
+    pub actor_width: f64,
+    /// Sequence: least height of a participant.
+    pub actor_height: f64,
+    /// Sequence: room above a message.
+    pub message_margin: f64,
+    /// Sequence: room around the text of a note.
+    pub note_margin: f64,
+    /// Sequence: width of an activation.
+    pub activation_width: f64,
+    /// Sequence: message text is broken to fit.
+    pub wrap: bool,
+    /// Sequence: text of messages to the right is set at the right end.
+    pub right_angles: bool,
+    /// Entity relationship: least width of an entity.
+    pub er_min_width: f64,
+    /// Entity relationship: least height of an entity.
+    pub er_min_height: f64,
+    /// Entity relationship: room around text in an entity.
+    pub er_padding: f64,
+    /// The layout direction where the diagram does not say.
+    pub er_direction: Option<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self::from_map(&Map::new())
+    }
+}
+
+fn num(map: Option<&Map<String, Value>>, key: &str, default: f64, min: f64, max: f64) -> f64 {
+    map.and_then(|m| m.get(key))
+        .and_then(|v| match v {
+            Value::Number(n) => n.as_f64(),
+            Value::String(s) => parse_px(s),
+            _ => None,
+        })
+        .filter(|v| v.is_finite())
+        .map_or(default, |v| v.clamp(min, max))
+}
+
+fn flag(map: Option<&Map<String, Value>>, key: &str, default: bool) -> bool {
+    map.and_then(|m| m.get(key))
+        .and_then(|v| match v {
+            Value::Bool(b) => Some(*b),
+            Value::String(s) => match s.as_str() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap_or(default)
+}
+
+impl Config {
+    /// Reads settings from a map with Mermaid's names, such as
+    /// `{"theme": "forest", "flowchart": {"curve": "linear"}}`. Names Iteru
+    /// does not know are ignored; numbers are kept within sane bounds.
+    pub fn from_map(map: &Map<String, Value>) -> Self {
+        let empty = Map::new();
+        let vars = map
+            .get("themeVariables")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
+        let name = map
+            .get("theme")
+            .and_then(Value::as_str)
+            .unwrap_or("default");
+        let mut theme = Theme::resolve(name, vars);
+        if let Some(v) = map.get("fontSize") {
+            let text = match v {
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                _ => String::new(),
+            };
+            theme.set("fontSize", &text);
+        }
+        let flow = map.get("flowchart").and_then(Value::as_object);
+        let seq = map.get("sequence").and_then(Value::as_object);
+        let er = map.get("er").and_then(Value::as_object);
+        let curve = flow
+            .and_then(|m| m.get("curve"))
+            .and_then(Value::as_str)
+            .and_then(Curve::parse)
+            .unwrap_or_default();
+        Self {
+            theme,
+            padding: num(flow, "diagramPadding", 8.0, 0.0, 500.0),
+            node_spacing: num(flow, "nodeSpacing", 50.0, 1.0, 1000.0),
+            rank_spacing: num(flow, "rankSpacing", 50.0, 1.0, 1000.0),
+            node_padding: num(flow, "padding", 15.0, 0.0, 200.0),
+            wrapping_width: num(flow, "wrappingWidth", 200.0, 20.0, 4000.0),
+            curve,
+            mirror_actors: flag(seq, "mirrorActors", true),
+            show_sequence_numbers: flag(seq, "showSequenceNumbers", false),
+            actor_margin: num(seq, "actorMargin", 50.0, 0.0, 1000.0),
+            actor_width: num(seq, "width", 150.0, 10.0, 2000.0),
+            actor_height: num(seq, "height", 65.0, 10.0, 2000.0),
+            message_margin: num(seq, "messageMargin", 35.0, 0.0, 1000.0),
+            note_margin: num(seq, "noteMargin", 10.0, 0.0, 500.0),
+            activation_width: num(seq, "activationWidth", 10.0, 2.0, 100.0),
+            wrap: flag(seq, "wrap", false) || flag(Some(map), "wrap", false),
+            right_angles: flag(seq, "rightAngles", false),
+            er_min_width: num(er, "minEntityWidth", 100.0, 10.0, 2000.0),
+            er_min_height: num(er, "minEntityHeight", 75.0, 10.0, 2000.0),
+            er_padding: num(er, "entityPadding", 15.0, 0.0, 200.0),
+            er_direction: er
+                .and_then(|m| m.get("layoutDirection"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn theme_variables_change_colours() {
+        let map = json!({"theme": "forest", "themeVariables": {"lineColor": "#ff0000", "fontSize": "20px", "bogus": 1}});
+        let c = Config::from_map(map.as_object().unwrap());
+        assert_eq!(c.theme.line, Color::rgb(255, 0, 0));
+        assert_eq!(c.theme.font_size, 20.0);
+        assert_eq!(c.theme.main_bkg, Color::hex(0xcde498));
+    }
+
+    #[test]
+    fn base_theme_follows_the_primary_colour() {
+        let map = json!({"theme": "base", "themeVariables": {"primaryColor": "#ff0000"}});
+        let c = Config::from_map(map.as_object().unwrap());
+        assert_eq!(c.theme.main_bkg, Color::rgb(255, 0, 0));
+        assert_ne!(c.theme.node_border, Theme::default_theme().node_border);
+    }
+
+    #[test]
+    fn numbers_are_kept_in_bounds() {
+        let map = json!({"flowchart": {"nodeSpacing": 1e300, "rankSpacing": -5, "curve": "linear"}, "fontSize": 100000});
+        let c = Config::from_map(map.as_object().unwrap());
+        assert_eq!(c.node_spacing, 1000.0);
+        assert_eq!(c.rank_spacing, 1.0);
+        assert_eq!(c.curve, Curve::Linear);
+        assert_eq!(c.theme.font_size, 96.0);
+    }
+}

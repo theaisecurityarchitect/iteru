@@ -1,0 +1,363 @@
+//! Writes a scene as SVG.
+//!
+//! The SVG holds shapes and text only: no script, no style sheet, no outside
+//! reference. Every piece of text from the diagram is escaped.
+
+use std::fmt::Write as _;
+
+use crate::font::SVG_FAMILY;
+use crate::geom::Color;
+use crate::scene::{Anchor, Geom, Group, Item, Role, Scene, Seg, Shape, Stroke, TextLine};
+
+/// Writes a number briefly and the same on every machine.
+fn num(out: &mut String, v: f64) {
+    if !v.is_finite() {
+        out.push('0');
+        return;
+    }
+    let r = (v * 1000.0).round() / 1000.0;
+    if r == r.trunc() && r.abs() < 1e15 {
+        let _ = write!(out, "{}", r as i64);
+    } else {
+        let s = format!("{r:.3}");
+        out.push_str(s.trim_end_matches('0').trim_end_matches('.'));
+    }
+}
+
+/// Escapes text for element content and attribute values, and drops
+/// characters XML does not allow.
+pub fn escape(out: &mut String, s: &str) {
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            '\t' | '\n' | '\r' => out.push(' '),
+            c if (c as u32) < 0x20 || c == '\u{7f}' || c == '\u{fffe}' || c == '\u{ffff}' => {}
+            c => out.push(c),
+        }
+    }
+}
+
+fn attr(out: &mut String, name: &str, v: f64) {
+    out.push(' ');
+    out.push_str(name);
+    out.push_str("=\"");
+    num(out, v);
+    out.push('"');
+}
+
+fn color_attr(out: &mut String, name: &str, c: Color) {
+    let _ = write!(out, " {name}=\"{}\"", c.to_hex());
+    if c.a != 255 {
+        out.push(' ');
+        out.push_str(name);
+        out.push_str("-opacity=\"");
+        num(out, c.alpha());
+        out.push('"');
+    }
+}
+
+fn paint(out: &mut String, fill: Option<Color>, stroke: Option<&Stroke>) {
+    match fill {
+        Some(c) => color_attr(out, "fill", c),
+        None => out.push_str(" fill=\"none\""),
+    }
+    if let Some(s) = stroke {
+        color_attr(out, "stroke", s.paint);
+        attr(out, "stroke-width", s.thickness);
+        if !s.dash.is_empty() {
+            out.push_str(" stroke-dasharray=\"");
+            for (i, d) in s.dash.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                num(out, *d);
+            }
+            out.push('"');
+        }
+        if s.round {
+            out.push_str(" stroke-linecap=\"round\" stroke-linejoin=\"round\"");
+        }
+    }
+}
+
+fn points(out: &mut String, pts: &[crate::geom::Point]) {
+    out.push_str(" points=\"");
+    for (i, p) in pts.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        num(out, p.x);
+        out.push(',');
+        num(out, p.y);
+    }
+    out.push('"');
+}
+
+fn shape(out: &mut String, s: &Shape) {
+    match &s.geom {
+        Geom::Rect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+        } => {
+            out.push_str("<rect");
+            attr(out, "x", *x);
+            attr(out, "y", *y);
+            attr(out, "width", *width);
+            attr(out, "height", *height);
+            if *radius > 0.0 {
+                attr(out, "rx", *radius);
+                attr(out, "ry", *radius);
+            }
+        }
+        Geom::Ellipse { center, rx, ry } => {
+            out.push_str("<ellipse");
+            attr(out, "cx", center.x);
+            attr(out, "cy", center.y);
+            attr(out, "rx", *rx);
+            attr(out, "ry", *ry);
+        }
+        Geom::Line { from, to } => {
+            out.push_str("<line");
+            attr(out, "x1", from.x);
+            attr(out, "y1", from.y);
+            attr(out, "x2", to.x);
+            attr(out, "y2", to.y);
+        }
+        Geom::Polygon { points: pts } => {
+            out.push_str("<polygon");
+            points(out, pts);
+        }
+        Geom::Polyline { points: pts } => {
+            out.push_str("<polyline");
+            points(out, pts);
+        }
+        Geom::Path { segments } => {
+            out.push_str("<path d=\"");
+            for seg in segments {
+                let pt = |out: &mut String, p: &crate::geom::Point| {
+                    num(out, p.x);
+                    out.push(',');
+                    num(out, p.y);
+                };
+                match seg {
+                    Seg::Move(p) => {
+                        out.push('M');
+                        pt(out, p);
+                    }
+                    Seg::Line(p) => {
+                        out.push('L');
+                        pt(out, p);
+                    }
+                    Seg::Quad(a, p) => {
+                        out.push('Q');
+                        pt(out, a);
+                        out.push(' ');
+                        pt(out, p);
+                    }
+                    Seg::Cubic(a, b, p) => {
+                        out.push('C');
+                        pt(out, a);
+                        out.push(' ');
+                        pt(out, b);
+                        out.push(' ');
+                        pt(out, p);
+                    }
+                    Seg::Close => out.push('Z'),
+                }
+            }
+            out.push('"');
+        }
+    }
+    paint(out, s.fill, s.stroke.as_ref());
+    out.push_str("/>");
+}
+
+fn text(out: &mut String, t: &TextLine) {
+    out.push_str("<text xml:space=\"preserve\"");
+    attr(out, "x", t.x);
+    attr(out, "y", t.y);
+    attr(out, "font-size", t.size);
+    match t.anchor {
+        Anchor::Start => {}
+        Anchor::Middle => out.push_str(" text-anchor=\"middle\""),
+        Anchor::End => out.push_str(" text-anchor=\"end\""),
+    }
+    if t.rotate != 0.0 {
+        out.push_str(" transform=\"rotate(");
+        num(out, t.rotate);
+        out.push(' ');
+        num(out, t.x);
+        out.push(' ');
+        num(out, t.y);
+        out.push_str(")\"");
+    }
+    // One look for the whole line goes on the element itself.
+    let uniform = t.runs.len() == 1;
+    let look = |out: &mut String, r: &crate::scene::TextRun| {
+        color_attr(out, "fill", r.color);
+        if r.bold {
+            out.push_str(" font-weight=\"bold\"");
+        }
+        if r.italic {
+            out.push_str(" font-style=\"italic\"");
+        }
+        match (r.underline, r.strike) {
+            (true, true) => out.push_str(" text-decoration=\"underline line-through\""),
+            (true, false) => out.push_str(" text-decoration=\"underline\""),
+            (false, true) => out.push_str(" text-decoration=\"line-through\""),
+            (false, false) => {}
+        }
+    };
+    if uniform {
+        look(out, &t.runs[0]);
+        out.push('>');
+        escape(out, &t.runs[0].text);
+    } else {
+        out.push('>');
+        for r in &t.runs {
+            out.push_str("<tspan");
+            look(out, r);
+            out.push('>');
+            escape(out, &r.text);
+            out.push_str("</tspan>");
+        }
+    }
+    out.push_str("</text>");
+}
+
+fn role_class(r: Role) -> &'static str {
+    match r {
+        Role::Node => "node",
+        Role::Edge => "edge",
+        Role::EdgeLabel => "edge-label",
+        Role::Cluster => "cluster",
+        Role::Note => "note",
+        Role::Title => "title",
+        Role::Other => "",
+    }
+}
+
+fn group(out: &mut String, g: &Group, depth: usize) {
+    out.push_str("<g");
+    let class = role_class(g.role);
+    if !class.is_empty() {
+        let _ = write!(out, " class=\"{class}\"");
+    }
+    if let Some(id) = &g.id {
+        out.push_str(" data-id=\"");
+        escape(out, id);
+        out.push('"');
+    }
+    if let Some(from) = &g.from {
+        out.push_str(" data-from=\"");
+        escape(out, from);
+        out.push('"');
+    }
+    if let Some(to) = &g.to {
+        out.push_str(" data-to=\"");
+        escape(out, to);
+        out.push('"');
+    }
+    out.push('>');
+    if let Some(tip) = &g.tooltip {
+        out.push_str("<title>");
+        escape(out, tip);
+        out.push_str("</title>");
+    }
+    items(out, &g.items, depth + 1);
+    out.push_str("</g>");
+}
+
+fn items(out: &mut String, list: &[Item], depth: usize) {
+    // Scenes built by Iteru are shallow; a hand-made one is cut off rather
+    // than allowed to exhaust the stack.
+    if depth > 64 {
+        return;
+    }
+    for item in list {
+        match item {
+            Item::Group(g) => group(out, g, depth),
+            Item::Shape(s) => shape(out, s),
+            Item::Text(t) => {
+                if !t.runs.is_empty() {
+                    text(out, t);
+                }
+            }
+        }
+    }
+}
+
+/// The scene as an SVG document.
+pub fn to_svg(scene: &Scene) -> String {
+    let mut out = String::with_capacity(4096);
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\"");
+    attr(&mut out, "width", scene.width);
+    attr(&mut out, "height", scene.height);
+    out.push_str(" viewBox=\"0 0 ");
+    num(&mut out, scene.width);
+    out.push(' ');
+    num(&mut out, scene.height);
+    out.push('"');
+    let _ = write!(out, " font-family=\"{SVG_FAMILY}\" role=\"img\"");
+    if !scene.kind.is_empty() {
+        out.push_str(" aria-roledescription=\"");
+        escape(&mut out, &scene.kind);
+        out.push('"');
+    }
+    match (&scene.title, &scene.description) {
+        (Some(_), Some(_)) => {
+            out.push_str(" aria-labelledby=\"iteru-title\" aria-describedby=\"iteru-desc\"")
+        }
+        (Some(_), None) => out.push_str(" aria-labelledby=\"iteru-title\""),
+        (None, Some(_)) => out.push_str(" aria-describedby=\"iteru-desc\""),
+        (None, None) => {}
+    }
+    out.push('>');
+    if let Some(t) = &scene.title {
+        out.push_str("<title id=\"iteru-title\">");
+        escape(&mut out, t);
+        out.push_str("</title>");
+    }
+    if let Some(d) = &scene.description {
+        out.push_str("<desc id=\"iteru-desc\">");
+        escape(&mut out, d);
+        out.push_str("</desc>");
+    }
+    if let Some(bg) = scene.background {
+        out.push_str("<rect width=\"100%\" height=\"100%\"");
+        color_attr(&mut out, "fill", bg);
+        out.push_str("/>");
+    }
+    items(&mut out, &scene.items, 0);
+    out.push_str("</svg>\n");
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_short() {
+        let mut s = String::new();
+        for v in [1.0, 0.5, -0.0004, 12.3456, f64::NAN, 100.10] {
+            num(&mut s, v);
+            s.push(' ');
+        }
+        assert_eq!(s, "1 0.5 0 12.346 0 100.1 ");
+    }
+
+    #[test]
+    fn text_is_escaped() {
+        let mut s = String::new();
+        escape(&mut s, "<script>&\"'\u{0}\u{1b}</script>");
+        assert_eq!(s, "&lt;script&gt;&amp;&quot;&#39;&lt;/script&gt;");
+    }
+}

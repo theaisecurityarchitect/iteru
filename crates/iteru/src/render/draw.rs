@@ -1,0 +1,435 @@
+//! Drawing helpers shared by the kinds of diagram: outlines of nodes, lines
+//! through points, arrowheads and where a line meets an outline.
+
+use crate::geom::{Color, Point, Rect};
+use crate::model::Style;
+use crate::scene::{Geom, Item, PathBuilder, Seg, Shape, Stroke};
+use crate::theme::Curve;
+
+/// How a box looks once theme, classes and its own style are put together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Look {
+    /// The colour inside.
+    pub fill: Option<Color>,
+    /// The line around.
+    pub stroke: Option<Stroke>,
+    /// The text colour.
+    pub text: Color,
+    /// The font size.
+    pub size: f64,
+    /// Bold text.
+    pub bold: bool,
+    /// Italic text.
+    pub italic: bool,
+}
+
+impl Look {
+    /// A look from the theme's colours.
+    pub fn new(fill: Color, border: Color, text: Color, size: f64) -> Self {
+        Self {
+            fill: Some(fill),
+            stroke: Some(Stroke::new(border, 1.0)),
+            text,
+            size,
+            bold: false,
+            italic: false,
+        }
+    }
+
+    /// Lays a style on top.
+    #[must_use]
+    pub fn with(mut self, s: &Style) -> Self {
+        if let Some(f) = s.fill {
+            self.fill = (f.a > 0).then_some(f);
+        }
+        if let Some(st) = &s.stroke {
+            let mut cur = self
+                .stroke
+                .take()
+                .unwrap_or_else(|| Stroke::new(Color::BLACK, 1.0));
+            if let Some(p) = st.paint {
+                cur.paint = p;
+            }
+            if let Some(t) = st.thickness {
+                cur.thickness = t.clamp(0.0, 100.0);
+            }
+            if let Some(d) = &st.dash {
+                cur.dash = d.iter().take(16).map(|v| v.clamp(0.0, 1000.0)).collect();
+                if cur.dash.iter().all(|v| *v == 0.0) {
+                    cur.dash.clear();
+                }
+            }
+            self.stroke = (cur.paint.a > 0 && cur.thickness > 0.0).then_some(cur);
+        }
+        if let Some(c) = s.color {
+            self.text = c;
+        }
+        if let Some(sz) = s.size {
+            self.size = sz.clamp(1.0, 200.0);
+        }
+        if let Some(w) = s.weight {
+            self.bold = w >= 600;
+        }
+        if let Some(i) = s.italic {
+            self.italic = i;
+        }
+        if let Some(o) = s.opacity {
+            let o = o.clamp(0.0, 1.0);
+            if let Some(f) = &mut self.fill {
+                *f = f.with_alpha(f.alpha() * o);
+            }
+            if let Some(st) = &mut self.stroke {
+                st.paint = st.paint.with_alpha(st.paint.alpha() * o);
+            }
+        }
+        self
+    }
+
+    /// A shape with this fill and line.
+    pub fn shape(&self, geom: Geom) -> Item {
+        Item::Shape(Shape::new(geom, self.fill, self.stroke.clone()))
+    }
+
+    /// A shape with this line and no fill.
+    pub fn outline(&self, geom: Geom) -> Item {
+        Item::Shape(Shape::new(geom, None, self.stroke.clone()))
+    }
+}
+
+/// A closed shape with straight sides.
+pub fn polygon(points: Vec<Point>) -> Geom {
+    Geom::Polygon { points }
+}
+
+/// The corners of a box, clockwise from the top left.
+pub fn rect_points(r: &Rect) -> Vec<Point> {
+    vec![
+        Point::new(r.x, r.y),
+        Point::new(r.right(), r.y),
+        Point::new(r.right(), r.bottom()),
+        Point::new(r.x, r.bottom()),
+    ]
+}
+
+/// Points around an ellipse, for finding where lines meet it.
+pub fn ellipse_points(c: Point, rx: f64, ry: f64) -> Vec<Point> {
+    (0..48)
+        .map(|i| {
+            let a = std::f64::consts::TAU * f64::from(i) / 48.0;
+            Point::new(c.x + rx * a.cos(), c.y + ry * a.sin())
+        })
+        .collect()
+}
+
+/// Whether a point is inside a closed shape with straight sides.
+pub fn inside(poly: &[Point], p: Point) -> bool {
+    let mut odd = false;
+    let n = poly.len();
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            odd = !odd;
+        }
+    }
+    odd
+}
+
+/// Where the line from `a` to `b` crosses the sides of a shape; the crossing
+/// nearest to `b` is returned.
+fn crossing(poly: &[Point], a: Point, b: Point) -> Option<Point> {
+    let n = poly.len();
+    let mut best: Option<(f64, Point)> = None;
+    for i in 0..n {
+        let (c, d) = (poly[i], poly[(i + 1) % n]);
+        let r = (b.x - a.x, b.y - a.y);
+        let s = (d.x - c.x, d.y - c.y);
+        let den = r.0 * s.1 - r.1 * s.0;
+        if den.abs() < 1e-12 {
+            continue;
+        }
+        let t = ((c.x - a.x) * s.1 - (c.y - a.y) * s.0) / den;
+        let u = ((c.x - a.x) * r.1 - (c.y - a.y) * r.0) / den;
+        if (-1e-9..=1.0 + 1e-9).contains(&t)
+            && (-1e-9..=1.0 + 1e-9).contains(&u)
+            && best.is_none_or(|(bt, _)| t > bt)
+        {
+            best = Some((t, a.lerp(b, t.clamp(0.0, 1.0))));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Cuts the start of a line off where it leaves a shape. The line starts
+/// inside the shape; what is left starts on its outline.
+pub fn clip_start(points: &mut Vec<Point>, hull: &[Point]) {
+    if points.len() < 2 || hull.len() < 3 {
+        return;
+    }
+    // The first point outside decides where the line leaves.
+    let Some(k) = points.iter().position(|p| !inside(hull, *p)) else {
+        return;
+    };
+    if k == 0 {
+        return;
+    }
+    let cut = crossing(hull, points[k - 1], points[k]).unwrap_or(points[k - 1]);
+    points.drain(..k);
+    // Not if that would leave two points on top of one another.
+    if points.len() < 2 || points.first().is_none_or(|p| p.dist(cut) > 0.5) {
+        points.insert(0, cut);
+    }
+}
+
+/// Cuts the end of a line off where it enters a shape.
+pub fn clip_end(points: &mut Vec<Point>, hull: &[Point]) {
+    points.reverse();
+    clip_start(points, hull);
+    points.reverse();
+}
+
+/// Moves the end of a line back by `d` along itself, to make room for an
+/// arrowhead. Returns the direction the line had at its end.
+pub fn shorten_end(points: &mut [Point], d: f64) -> Point {
+    let n = points.len();
+    if n < 2 {
+        return Point::new(0.0, 1.0);
+    }
+    let (a, b) = (points[n - 2], points[n - 1]);
+    let len = a.dist(b);
+    if len < 1e-9 {
+        return Point::new(0.0, 1.0);
+    }
+    let dir = Point::new((b.x - a.x) / len, (b.y - a.y) / len);
+    if d > 0.0 {
+        // Never past the point before.
+        let back = d.min(len * 0.9);
+        points[n - 1] = Point::new(b.x - dir.x * back, b.y - dir.y * back);
+    }
+    dir
+}
+
+/// A line through points, drawn the way `curve` says.
+pub fn line_path(points: &[Point], curve: Curve) -> Geom {
+    let mut pb = PathBuilder::new();
+    let Some(first) = points.first() else {
+        return pb.build();
+    };
+    pb.move_to(first.x, first.y);
+    if points.len() == 2 {
+        pb.line_to(points[1].x, points[1].y);
+        return pb.build();
+    }
+    match curve {
+        Curve::Linear => {
+            for p in &points[1..] {
+                pb.line_to(p.x, p.y);
+            }
+        }
+        Curve::Rounded => {
+            let r: f64 = 8.0;
+            for i in 1..points.len() - 1 {
+                let (a, b, c) = (points[i - 1], points[i], points[i + 1]);
+                let (la, lc) = (a.dist(b), b.dist(c));
+                if la < 1e-6 || lc < 1e-6 {
+                    continue;
+                }
+                let ra = r.min(la / 2.0);
+                let rc = r.min(lc / 2.0);
+                let p1 = b.lerp(a, ra / la);
+                let p2 = b.lerp(c, rc / lc);
+                pb.line_to(p1.x, p1.y);
+                pb.quad_to(b.x, b.y, p2.x, p2.y);
+            }
+            let last = points[points.len() - 1];
+            pb.line_to(last.x, last.y);
+        }
+        Curve::Step | Curve::StepBefore | Curve::StepAfter => {
+            for w in points.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                match curve {
+                    Curve::StepBefore => {
+                        pb.line_to(a.x, b.y);
+                    }
+                    Curve::StepAfter => {
+                        pb.line_to(b.x, a.y);
+                    }
+                    _ => {
+                        let mx = (a.x + b.x) / 2.0;
+                        pb.line_to(mx, a.y);
+                        pb.line_to(mx, b.y);
+                    }
+                }
+                pb.line_to(b.x, b.y);
+            }
+        }
+        Curve::Smooth => {
+            // A Catmull-Rom curve through the points, as cubic pieces.
+            for i in 0..points.len() - 1 {
+                let p0 = points[i.saturating_sub(1)];
+                let p1 = points[i];
+                let p2 = points[i + 1];
+                let p3 = points[(i + 2).min(points.len() - 1)];
+                let c1 = Point::new(p1.x + (p2.x - p0.x) / 6.0, p1.y + (p2.y - p0.y) / 6.0);
+                let c2 = Point::new(p2.x - (p3.x - p1.x) / 6.0, p2.y - (p3.y - p1.y) / 6.0);
+                pb.cubic_to(c1.x, c1.y, c2.x, c2.y, p2.x, p2.y);
+            }
+        }
+        Curve::Basis => {
+            // A uniform cubic B-spline with the end points held.
+            let n = points.len();
+            let (mut p0, mut p1) = (points[0], points[1]);
+            pb.line_to((5.0 * p0.x + p1.x) / 6.0, (5.0 * p0.y + p1.y) / 6.0);
+            let piece = |pb: &mut PathBuilder, p0: Point, p1: Point, p: Point| {
+                pb.cubic_to(
+                    (2.0 * p0.x + p1.x) / 3.0,
+                    (2.0 * p0.y + p1.y) / 3.0,
+                    (p0.x + 2.0 * p1.x) / 3.0,
+                    (p0.y + 2.0 * p1.y) / 3.0,
+                    (p0.x + 4.0 * p1.x + p.x) / 6.0,
+                    (p0.y + 4.0 * p1.y + p.y) / 6.0,
+                );
+            };
+            for p in &points[2..n] {
+                piece(&mut pb, p0, p1, *p);
+                p0 = p1;
+                p1 = *p;
+            }
+            piece(&mut pb, p0, p1, p1);
+            pb.line_to(p1.x, p1.y);
+        }
+    }
+    pb.build()
+}
+
+/// The length of a line through points, measured along straight pieces.
+pub fn polyline_length(points: &[Point]) -> f64 {
+    points.windows(2).map(|w| w[0].dist(w[1])).sum()
+}
+
+/// The point a share `t` of the way along a line through points.
+pub fn point_along(points: &[Point], t: f64) -> Point {
+    let total = polyline_length(points);
+    let mut want = total * t.clamp(0.0, 1.0);
+    for w in points.windows(2) {
+        let d = w[0].dist(w[1]);
+        if want <= d && d > 0.0 {
+            return w[0].lerp(w[1], want / d);
+        }
+        want -= d;
+    }
+    points.last().copied().unwrap_or_default()
+}
+
+/// A filled triangle with its tip at `tip`, pointing along `dir`.
+pub fn arrow_head(tip: Point, dir: Point, length: f64, half_width: f64, color: Color) -> Item {
+    let base = Point::new(tip.x - dir.x * length, tip.y - dir.y * length);
+    let n = Point::new(-dir.y, dir.x);
+    Item::Shape(Shape::new(
+        polygon(vec![
+            tip,
+            Point::new(base.x + n.x * half_width, base.y + n.y * half_width),
+            Point::new(base.x - n.x * half_width, base.y - n.y * half_width),
+        ]),
+        Some(color),
+        None,
+    ))
+}
+
+/// An open arrowhead: two strokes that meet at `tip`.
+pub fn open_head(tip: Point, dir: Point, length: f64, half_width: f64, stroke: Stroke) -> Item {
+    let base = Point::new(tip.x - dir.x * length, tip.y - dir.y * length);
+    let n = Point::new(-dir.y, dir.x);
+    Item::Shape(Shape::new(
+        Geom::Polyline {
+            points: vec![
+                Point::new(base.x + n.x * half_width, base.y + n.y * half_width),
+                tip,
+                Point::new(base.x - n.x * half_width, base.y - n.y * half_width),
+            ],
+        },
+        None,
+        Some(stroke),
+    ))
+}
+
+/// A cross centred on `c`, turned to the direction of the line.
+pub fn cross_head(c: Point, dir: Point, half: f64, stroke: Stroke) -> Item {
+    let n = Point::new(-dir.y, dir.x);
+    let a = Point::new(dir.x + n.x, dir.y + n.y);
+    let b = Point::new(dir.x - n.x, dir.y - n.y);
+    let k = half / std::f64::consts::SQRT_2;
+    Item::Shape(Shape::new(
+        Geom::Path {
+            segments: vec![
+                Seg::Move(Point::new(c.x - a.x * k, c.y - a.y * k)),
+                Seg::Line(Point::new(c.x + a.x * k, c.y + a.y * k)),
+                Seg::Move(Point::new(c.x - b.x * k, c.y - b.y * k)),
+                Seg::Line(Point::new(c.x + b.x * k, c.y + b.y * k)),
+            ],
+        },
+        None,
+        Some(stroke),
+    ))
+}
+
+/// Keeps only links that lead to web pages or mail, so that a scene never
+/// carries a link that runs script.
+pub fn safe_link(link: Option<&String>) -> Option<String> {
+    let l = link?.trim();
+    let lower = l.to_ascii_lowercase();
+    (["http://", "https://", "mailto:"]
+        .iter()
+        .any(|s| lower.starts_with(s))
+        && l.len() <= 2048
+        && !l.chars().any(char::is_control))
+    .then(|| l.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_are_cut_at_the_outline() {
+        let hull = rect_points(&Rect::new(0.0, 0.0, 100.0, 50.0));
+        let mut pts = vec![Point::new(50.0, 25.0), Point::new(50.0, 200.0)];
+        clip_start(&mut pts, &hull);
+        assert_eq!(pts, vec![Point::new(50.0, 50.0), Point::new(50.0, 200.0)]);
+        let mut pts = vec![
+            Point::new(50.0, -200.0),
+            Point::new(50.0, 10.0),
+            Point::new(50.0, 25.0),
+        ];
+        clip_end(&mut pts, &hull);
+        assert_eq!(pts, vec![Point::new(50.0, -200.0), Point::new(50.0, 0.0)]);
+    }
+
+    #[test]
+    fn only_harmless_links_survive() {
+        assert_eq!(
+            safe_link(Some(&"https://example.com/a".to_string())).as_deref(),
+            Some("https://example.com/a")
+        );
+        assert_eq!(safe_link(Some(&"javascript:alert(1)".to_string())), None);
+        assert_eq!(safe_link(Some(&" JaVaScRiPt:alert(1)".to_string())), None);
+        assert_eq!(
+            safe_link(Some(&"data:text/html,<script>".to_string())),
+            None
+        );
+        assert_eq!(safe_link(Some(&"file:///etc/passwd".to_string())), None);
+    }
+
+    #[test]
+    fn basis_curve_starts_and_ends_at_the_points() {
+        let pts = [
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 50.0),
+            Point::new(0.0, 100.0),
+        ];
+        let Geom::Path { segments } = line_path(&pts, Curve::Basis) else {
+            panic!()
+        };
+        assert_eq!(segments.first(), Some(&Seg::Move(pts[0])));
+        assert_eq!(segments.last(), Some(&Seg::Line(pts[2])));
+    }
+}

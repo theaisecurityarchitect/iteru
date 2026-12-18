@@ -1,0 +1,23 @@
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant W as Web shop
+    participant P as Payment service
+    participant D@{ "type": "database" } as Orders
+    U->>+W: Place order
+    W->>+P: Charge card
+    Note right of P: Checks the card<br/>with the bank
+    alt Payment accepted
+        P-->>W: OK
+        W->>D: Store order
+        W-->>U: Confirmation
+    else Payment declined
+        P-->>-W: Declined
+        W--xU: Error message
+    end
+    loop Every hour
+        W->>W: Clean up old carts
+    end
+    Note over U,W: The user can track the order
+    W-)U: Shipping notice
+    deactivate W

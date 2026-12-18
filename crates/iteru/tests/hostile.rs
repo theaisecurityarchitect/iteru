@@ -1,0 +1,699 @@
+//! Input is hostile: every limit is reached once, and broken, huge and
+//! malicious input ends in an error or a harmless picture, never in a crash.
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::{Rng, check_svg_is_harmless, read_png, read_xml};
+use iteru::{Error, Limits};
+
+const FIXTURES: &[&str] = &[
+    include_str!("fixtures/flowchart.mmd"),
+    include_str!("fixtures/flowchart_shapes.mmd"),
+    include_str!("fixtures/sequence.mmd"),
+    include_str!("fixtures/er.mmd"),
+];
+
+fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
+    let doc = iteru::read(src, limits)?;
+    iteru::render(&doc, limits)
+}
+
+fn is_limit(r: Result<iteru::Scene, Error>, word: &str) {
+    match r {
+        Err(Error::Limit(m)) => assert!(m.contains(word), "the limit says {m:?}, not {word:?}"),
+        Err(e) => panic!("expected the limit on {word}, got the error {e}"),
+        Ok(_) => panic!("expected the limit on {word}, got a picture"),
+    }
+}
+
+/// Draws and checks that the result, if there is one, is a clean SVG.
+fn survive(src: &str, limits: &Limits) -> Option<String> {
+    match draw(src, limits) {
+        Ok(scene) => {
+            let svg = scene.to_svg();
+            let xml = read_xml(&svg).unwrap_or_else(|e| panic!("{e}\ninput: {src:?}"));
+            check_svg_is_harmless(&xml).unwrap_or_else(|e| panic!("{e}\ninput: {src:?}"));
+            assert!(scene.width.is_finite() && scene.height.is_finite());
+            Some(svg)
+        }
+        Err(e) => {
+            // An error is fine; it must have something to say.
+            assert!(!e.to_string().is_empty());
+            None
+        }
+    }
+}
+
+// --- Every limit is reached once ---------------------------------------------
+
+#[test]
+fn limit_input_bytes() {
+    let limits = Limits {
+        max_input_bytes: 64,
+        ..Limits::default()
+    };
+    let long = format!("flowchart TB\n  A[{}]", "x".repeat(100));
+    is_limit(draw(&long, &limits), "input");
+    let json = format!(
+        r#"{{"iteru":1,"kind":"flowchart","nodes":[{{"id":"a","label":"{}"}}]}}"#,
+        "x".repeat(100)
+    );
+    is_limit(draw(&json, &limits), "input");
+    assert!(draw("flowchart TB\n  A --> B", &limits).is_ok());
+}
+
+#[test]
+fn limit_nodes() {
+    let limits = Limits {
+        max_nodes: 5,
+        ..Limits::default()
+    };
+    is_limit(
+        draw("flowchart TB\n  A-->B-->C-->D-->E-->F", &limits),
+        "nodes",
+    );
+    assert!(draw("flowchart TB\n  A-->B-->C-->D-->E", &limits).is_ok());
+    let seq = "sequenceDiagram\n  participant A\n  participant B\n  participant C\n  participant D\n  participant E\n  participant F";
+    is_limit(draw(seq, &limits), "participants");
+    let er = "erDiagram\n  A\n  B\n  C\n  D\n  E\n  F";
+    is_limit(draw(er, &limits), "entities");
+}
+
+#[test]
+fn limit_edges() {
+    let limits = Limits {
+        max_edges: 3,
+        ..Limits::default()
+    };
+    is_limit(draw("flowchart TB\n  A-->B-->C-->D-->E", &limits), "edges");
+    assert!(draw("flowchart TB\n  A-->B-->C-->D", &limits).is_ok());
+    let seq = "sequenceDiagram\n  A->>B: 1\n  B->>A: 2\n  A->>B: 3\n  B->>A: 4";
+    is_limit(draw(seq, &limits), "messages");
+    let er = "erDiagram\n  A ||--o{ B : x\n  B ||--o{ C : x\n  C ||--o{ D : x\n  D ||--o{ E : x";
+    is_limit(draw(er, &limits), "relationships");
+}
+
+#[test]
+fn limit_depth() {
+    let limits = Limits {
+        max_depth: 3,
+        ..Limits::default()
+    };
+    let mut flow = String::from("flowchart TB\n");
+    for i in 0..5 {
+        flow.push_str(&format!("subgraph s{i}\n"));
+    }
+    flow.push_str("A\n");
+    flow.push_str(&"end\n".repeat(5));
+    is_limit(draw(&flow, &limits), "nesting");
+    let mut seq = String::from("sequenceDiagram\n  participant A\n");
+    seq.push_str(&"loop x\n".repeat(5));
+    seq.push_str("A->>A: hi\n");
+    seq.push_str(&"end\n".repeat(5));
+    is_limit(draw(&seq, &limits), "nesting");
+    // JSON that is nested deeper than any diagram needs.
+    let json = format!(
+        r#"{{"iteru":1,"kind":"flowchart","config":{}1{}}}"#,
+        "[".repeat(200),
+        "]".repeat(200)
+    );
+    is_limit(draw(&json, &limits), "nesting");
+}
+
+#[test]
+fn limit_label_and_text_chars() {
+    let limits = Limits {
+        max_label_chars: 20,
+        ..Limits::default()
+    };
+    let long = format!("flowchart TB\n  A[{}]", "x".repeat(21));
+    is_limit(draw(&long, &limits), "label");
+    let fits = format!("flowchart TB\n  A[{}]", "x".repeat(20));
+    assert!(draw(&fits, &limits).is_ok());
+
+    let limits = Limits {
+        max_text_chars: 50,
+        ..Limits::default()
+    };
+    let mut many = String::from("flowchart TB\n");
+    for i in 0..10 {
+        many.push_str(&format!("  n{i}[{}]\n", "y".repeat(10)));
+    }
+    is_limit(draw(&many, &limits), "text");
+}
+
+#[test]
+fn limit_scene_items() {
+    let limits = Limits {
+        max_scene_items: 10,
+        ..Limits::default()
+    };
+    is_limit(
+        draw("flowchart TB\n  A-->B-->C-->D-->E-->F-->G", &limits),
+        "shapes",
+    );
+    assert!(draw("flowchart TB\n  A", &limits).is_ok());
+}
+
+#[test]
+fn limit_dimension_and_pixels() {
+    let limits = Limits {
+        max_dimension: 300.0,
+        ..Limits::default()
+    };
+    is_limit(
+        draw("flowchart TB\n  A-->B-->C-->D-->E-->F-->G-->H", &limits),
+        "width and height",
+    );
+    let small = draw("flowchart TB\n  A", &limits).unwrap();
+    // The PNG has its own check, after scaling.
+    match small.to_png(50.0, &limits) {
+        Err(Error::Limit(m)) => assert!(m.contains("width and height"), "{m}"),
+        other => panic!("expected a limit, got {:?}", other.map(|v| v.len())),
+    }
+    let limits = Limits {
+        max_pixels: 1_000,
+        ..Limits::default()
+    };
+    match small.to_png(1.0, &limits) {
+        Err(Error::Limit(m)) => assert!(m.contains("pixels"), "{m}"),
+        other => panic!("expected a limit, got {:?}", other.map(|v| v.len())),
+    }
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            small.to_png(bad, &Limits::default()),
+            Err(Error::Output(_))
+        ));
+    }
+}
+
+#[test]
+fn limit_time() {
+    let limits = Limits {
+        max_time: Duration::ZERO,
+        ..Limits::default()
+    };
+    let mut src = String::from("flowchart TB\n");
+    for i in 0..60 {
+        src.push_str(&format!(
+            "  n{i} --> n{}\n  n{i} --> n{}\n",
+            (i * 7 + 3) % 60,
+            (i * 11 + 5) % 60
+        ));
+    }
+    is_limit(draw(&src, &limits), "time");
+    // With time, the same diagram is drawn.
+    assert!(draw(&src, &Limits::default()).is_ok());
+    let scene = draw("flowchart TB\n  A-->B", &Limits::default()).unwrap();
+    assert!(matches!(scene.to_png(1.0, &limits), Err(Error::Limit(_))));
+}
+
+// --- Malicious content -------------------------------------------------------
+
+#[test]
+fn scripts_and_links_do_not_reach_the_svg() {
+    let limits = Limits::default();
+    let cases = [
+        "flowchart TB\n  A[\"<script>alert(1)</script>Hello\"] --> B[\"<img src=x onerror=alert(1)>\"]\n  click A \"javascript:alert(1)\" \"tip\"\n  click B href \"data:text/html,<script>1</script>\"",
+        "flowchart TB\n  A[\"<a href='javascript:alert(1)'>x</a>\"]\n  A -- \"<style>*{display:none}</style>label\" --> B\n  subgraph S [\"<svg onload=alert(1)>\"]\n  B\n  end",
+        "flowchart TB\n  A[\"]]><script>x</script>\"] --> B[\"&lt;script&gt;alert(1)&lt;/script&gt;\"]\n  style A fill:url(#x),stroke:javascript:alert(1)",
+        "sequenceDiagram\n  participant A as <script>alert(1)</script>\n  A->>A: <iframe src=\"javascript:alert(1)\"></iframe>\n  Note over A: <b onclick=\"alert(1)\">bold</b>\n  link A: Evil @ javascript:alert(1)",
+        "erDiagram\n  \"<script>alert(1)</script>\" {\n    string name \"<img src=x onerror=alert(1)>\"\n  }\n  A ||--o{ B : \"<script>x</script>\"",
+        "---\ntitle: \"<script>alert(1)</script>\"\n---\nflowchart TB\n  accTitle: </title><script>alert(1)</script>\n  accDescr: </desc><script>alert(2)</script>\n  A",
+    ];
+    for src in cases {
+        let svg = survive(src, &limits).unwrap_or_else(|| panic!("no picture for {src:?}"));
+        let xml = read_xml(&svg).unwrap();
+        assert_eq!(xml.count("script"), 0);
+        for bad in [
+            "<script", "<img", "<iframe", "<a ", "onerror=", "onload=", "onclick=", "href",
+        ] {
+            assert!(!svg.contains(bad), "{bad:?} in the SVG for {src:?}");
+        }
+        for e in &xml.elements {
+            for (k, v) in &e.attributes {
+                assert!(!k.starts_with("on"), "the attribute {k}");
+                assert!(
+                    !v.to_ascii_lowercase().contains("javascript:") || k.starts_with("aria"),
+                    "{k}={v:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn json_with_wrong_values_is_refused_with_a_place() {
+    let limits = Limits::default();
+    let cases = [
+        (
+            r#"{"iteru":1,"kind":"flowchart","nodes":[{"id":"a"}],"edges":[{"from":"a","to":"b"}]}"#,
+            "/edges/0/to",
+        ),
+        (
+            r#"{"iteru":1,"kind":"flowchart","nodes":[{"id":"a"},{"id":"a"}]}"#,
+            "/nodes/1",
+        ),
+        (
+            r#"{"iteru":1,"kind":"flowchart","nodes":[{"id":"a","shape":"blob"}]}"#,
+            "/nodes/0/shape",
+        ),
+        (
+            r#"{"iteru":1,"kind":"flowchart","nodes":[{"id":"a","fill":"url(#x)"}]}"#,
+            "/nodes/0",
+        ),
+        (r#"{"iteru":2,"kind":"flowchart"}"#, ""),
+        (r#"{"iteru":1,"kind":"hologram"}"#, ""),
+        (
+            r#"{"iteru":1,"kind":"sequence","participants":[{"id":"a"}],"events":[{"type":"message","from":"a","to":"zz","text":"x"}]}"#,
+            "/events/0",
+        ),
+        (
+            r#"{"iteru":1,"kind":"er","entities":[{"id":"A"}],"relationships":[{"from":"A","to":"B","from_cardinality":"exactly-one","to_cardinality":"zero-or-more"}]}"#,
+            "/relationships/0",
+        ),
+        (
+            r#"{"iteru":1,"kind":"flowchart","nodes":[{"id":"a"}],"subgraphs":[{"id":"s","members":["t"]},{"id":"t","members":["s"]}]}"#,
+            "/subgraphs",
+        ),
+    ];
+    for (json, place) in cases {
+        match draw(json, &limits) {
+            Err(Error::Input(problems)) => {
+                assert!(!problems.is_empty());
+                assert!(
+                    problems.iter().any(|p| p.path.starts_with(place)),
+                    "{json}: the problems {problems:?} do not point to {place}"
+                );
+            }
+            other => panic!(
+                "{json}: expected an input error, got {:?}",
+                other.map(|_| ())
+            ),
+        }
+    }
+    for junk in [
+        "{",
+        "{}",
+        "[]",
+        "{\"iteru\":1}",
+        "{\"iteru\":\"1\",\"kind\":\"er\"}",
+        "null",
+        "{\"iteru\":1,\"kind\":\"er\",\"entities\":7}",
+    ] {
+        assert!(draw(junk, &limits).is_err(), "{junk} was accepted");
+    }
+}
+
+#[test]
+fn wild_numbers_in_the_config_are_tamed() {
+    let limits = Limits::default();
+    for value in [
+        "1e308",
+        "-1e308",
+        "0",
+        "-5",
+        "99999999999",
+        "\"NaN\"",
+        "null",
+        "true",
+        "[1,2]",
+        "{}",
+    ] {
+        let src = format!(
+            "%%{{init: {{\"fontSize\": {value}, \"flowchart\": {{\"nodeSpacing\": {value}, \"rankSpacing\": {value}, \"padding\": {value}, \"wrappingWidth\": {value}, \"diagramPadding\": {value}}}, \"sequence\": {{\"actorMargin\": {value}, \"width\": {value}, \"height\": {value}, \"messageMargin\": {value}}}, \"er\": {{\"minEntityWidth\": {value}, \"entityPadding\": {value}}}, \"themeVariables\": {{\"primaryColor\": {value}, \"fontSize\": {value}}}}}}}%%\n"
+        );
+        for body in [
+            "flowchart TB\n  A[One] --> B[Two]",
+            "sequenceDiagram\n  A->>B: hi",
+            "erDiagram\n  A ||--o{ B : has",
+        ] {
+            let scene =
+                draw(&format!("{src}{body}"), &limits).unwrap_or_else(|e| panic!("{value}: {e}"));
+            assert!(
+                scene.width >= 8.0 && scene.width < 20_000.0,
+                "{value}: {}",
+                scene.width
+            );
+            assert!(
+                scene.height >= 8.0 && scene.height < 20_000.0,
+                "{value}: {}",
+                scene.height
+            );
+        }
+    }
+}
+
+#[test]
+fn odd_text_does_no_harm() {
+    let limits = Limits::default();
+    let cases = [
+        "",
+        " ",
+        "\n\n\n",
+        "\u{feff}",
+        "flowchart",
+        "flowchart TB",
+        "flowchart TB\n",
+        "flowchart XX\n A",
+        "graph\nA",
+        "flowchart TB\n  A[",
+        "flowchart TB\n  A[\"unclosed",
+        "flowchart TB\n  A --",
+        "flowchart TB\n  -->",
+        "flowchart TB\n  A --> ",
+        "flowchart TB\n  subgraph",
+        "flowchart TB\n  end",
+        "flowchart TB\n  subgraph a\n  subgraph a\n  end\n  end",
+        "flowchart TB\n  A\u{0}B --> C\u{7}",
+        "flowchart TB\n  A[\u{202e}reversed\u{202c}] --> B[\u{200b}\u{200b}]",
+        "flowchart TB\n  A[😀👨‍👩‍👧‍👦 漢字 العربية עברית देवनागरी]",
+        "flowchart TB\n  A[a\u{0301}\u{0301}\u{0301}\u{0301}]",
+        "flowchart TB\n  A[\"`**unclosed bold`\"]",
+        "flowchart TB\n  A[\"&#99999999999; &#x110000; &nosuch; #35; #9999999;\"]",
+        "flowchart TB\n  A & B & C --> A & B & C",
+        "flowchart TB\n  A --> A --> A --> A",
+        "flowchart TB\n  classDef x fill:#zzz,stroke-width:1e99px\n  A:::x",
+        "flowchart TB\n  style A fill:\n  linkStyle 99 stroke:red\n  A-->B",
+        "flowchart TB\n  linkStyle -1 stroke:red\n  A-->B",
+        "sequenceDiagram",
+        "sequenceDiagram\n  A->>",
+        "sequenceDiagram\n  end",
+        "sequenceDiagram\n  loop\n",
+        "sequenceDiagram\n  else x",
+        "sequenceDiagram\n  deactivate A",
+        "sequenceDiagram\n  A->>B: x\n  deactivate A\n  deactivate A\n  destroy A\n  A->>B: again",
+        "sequenceDiagram\n  Note over A,B,C: x",
+        "sequenceDiagram\n  box\n  box\n  end",
+        "sequenceDiagram\n  autonumber 99999999999999999999 -5",
+        "erDiagram",
+        "erDiagram\n  A {",
+        "erDiagram\n  A ||--",
+        "erDiagram\n  A ||--o{ A : self",
+        "erDiagram\n  A { int }",
+        "erDiagram\n  A }{ B",
+        "%%{init: {",
+        "%%{init: {\"theme\": \"nosuch\"}}%%\nflowchart TB\n A",
+        "---\n---\n",
+        "---\ntitle: x\n",
+        "---\nconfig:\n  theme: [\n---\nflowchart TB\n A",
+        "pie\n  \"a\": 1",
+        "holo TB",
+    ];
+    for src in cases {
+        survive(src, &limits);
+    }
+    // Long runs of one character.
+    for piece in [
+        "[",
+        "]",
+        "(",
+        "{",
+        "-",
+        ">",
+        "&",
+        "|",
+        "\"",
+        "`",
+        "<",
+        "%",
+        ":",
+        ";",
+        "\n",
+        "\t",
+        "A-->",
+        "subgraph a\n",
+        "end\n",
+        "#",
+        "*",
+        "_",
+        "~",
+    ] {
+        for head in ["flowchart TB\n", "sequenceDiagram\n", "erDiagram\n"] {
+            let src = format!("{head}{}", piece.repeat(3000));
+            survive(&src, &limits);
+        }
+    }
+}
+
+#[test]
+fn large_diagrams_finish_in_time() {
+    let limits = Limits::default();
+    // A long chain, a wide fan and a dense tangle.
+    let mut chain = String::from("flowchart TB\n");
+    for i in 0..400 {
+        chain.push_str(&format!("  n{i} --> n{}\n", i + 1));
+    }
+    let mut fan = String::from("flowchart LR\n");
+    for i in 0..400 {
+        fan.push_str(&format!("  root --> leaf{i}[Leaf number {i}]\n"));
+    }
+    let mut tangle = String::from("flowchart TB\n");
+    for i in 0..120 {
+        for k in [1, 7, 31] {
+            tangle.push_str(&format!("  n{i} -- l{k} --> n{}\n", (i * k + k) % 120));
+        }
+    }
+    let mut seq = String::from("sequenceDiagram\n");
+    for i in 0..600 {
+        seq.push_str(&format!(
+            "  P{} ->> P{}: Message {i}\n",
+            i % 30,
+            (i * 7 + 1) % 30
+        ));
+    }
+    let mut er = String::from("erDiagram\n");
+    for i in 0..150 {
+        er.push_str(&format!("  E{i} ||--o{{ E{} : rel\n", (i * 13 + 1) % 150));
+    }
+    for (name, src) in [
+        ("chain", chain),
+        ("fan", fan),
+        ("tangle", tangle),
+        ("sequence", seq),
+        ("er", er),
+    ] {
+        let start = Instant::now();
+        let result = draw(&src, &limits);
+        let took = start.elapsed();
+        // Either a picture or a clean limit, and never much longer than the
+        // time limit.
+        assert!(
+            took < limits.max_time + Duration::from_secs(10),
+            "{name} took {took:?}"
+        );
+        match result {
+            Ok(scene) => {
+                let xml = read_xml(&scene.to_svg()).unwrap();
+                check_svg_is_harmless(&xml).unwrap();
+            }
+            Err(Error::Limit(_)) => {}
+            Err(e) => panic!("{name}: {e}"),
+        }
+    }
+}
+
+#[test]
+fn a_scene_from_elsewhere_cannot_hurt_the_png_writer() {
+    // A scene can be read from JSON, so the PNG writer may see anything.
+    let limits = Limits::default();
+    let json = r##"{
+      "width": 120, "height": 80, "background": "#ffffff", "kind": "flowchart",
+      "items": [
+        {"type":"shape","geom":{"kind":"rect","x":-1e30,"y":-1e30,"width":2e30,"height":2e30,"radius":1e30},"fill":"#ff0000"},
+        {"type":"shape","geom":{"kind":"rect","x":-5000,"y":-5000,"width":10000,"height":10000},"fill":"#00ff0080"},
+        {"type":"shape","geom":{"kind":"ellipse","center":[60,40],"rx":1e300,"ry":-5},"fill":"#0000ff","stroke":{"paint":"#000000","thickness":1e300,"dash":[1e-300,1e-300]}},
+        {"type":"shape","geom":{"kind":"line","from":[-1e9,40],"to":[1e9,40]},"stroke":{"paint":"#000000","thickness":3,"dash":[0,0]}},
+        {"type":"shape","geom":{"kind":"polygon","points":[]},"fill":"#000000"},
+        {"type":"shape","geom":{"kind":"path","segments":[{"line":[1,1]},"close"]},"fill":"#000000"},
+        {"type":"text","x":1e30,"y":10,"size":1e30,"width":5,"runs":[{"text":"far away","color":"#000000","width":40}]},
+        {"type":"text","x":10,"y":20,"size":12,"width":50,"rotate":1e30,"runs":[{"text":"turned","color":"#000000","width":40}]},
+        {"type":"text","x":10,"y":60,"size":12,"width":50,"runs":[{"text":"seen","color":"#000000","width":40,"underline":true,"strike":true}]}
+      ]
+    }"##;
+    let scene: iteru::Scene = match serde_json::from_str(json) {
+        Ok(s) => s,
+        Err(e) => panic!("the scene JSON of this test is wrong: {e}"),
+    };
+    let png = scene.to_png(2.0, &limits).unwrap();
+    let pic = read_png(&png);
+    assert_eq!((pic.width, pic.height), (240, 160));
+    // The green veil of the second shape lies over the whole picture.
+    let p = pic.pixel(5, 5);
+    assert!(p[1] > p[0] && p[1] > p[2], "{p:?}");
+    let xml = read_xml(&scene.to_svg()).unwrap();
+    check_svg_is_harmless(&xml).unwrap();
+}
+
+#[test]
+fn mutated_diagrams_do_no_harm() {
+    let limits = Limits {
+        max_time: Duration::from_secs(5),
+        ..Limits::default()
+    };
+    const TOKENS: &[&str] = &[
+        "-->",
+        "---",
+        "-.->",
+        "==>",
+        "~~~",
+        "--x",
+        "o--o",
+        "<-->",
+        "[",
+        "]",
+        "(",
+        ")",
+        "{",
+        "}",
+        "((",
+        "))",
+        "[[",
+        "]]",
+        "[(",
+        ")]",
+        "{{",
+        "}}",
+        "[/",
+        "/]",
+        "[\\",
+        "\\]",
+        ">",
+        "|",
+        "\"",
+        "`",
+        "&",
+        ":::",
+        "@{",
+        ";",
+        ":",
+        "\n",
+        "end\n",
+        "subgraph ",
+        "direction LR\n",
+        "classDef ",
+        "class ",
+        "style ",
+        "linkStyle ",
+        "click ",
+        "%%",
+        "%%{init: {",
+        "}}%%",
+        "loop ",
+        "alt ",
+        "else ",
+        "opt ",
+        "par ",
+        "and ",
+        "critical ",
+        "option ",
+        "break ",
+        "rect ",
+        "box ",
+        "Note over ",
+        "Note right of ",
+        "activate ",
+        "deactivate ",
+        "create participant ",
+        "destroy ",
+        "autonumber\n",
+        "->>",
+        "-->>",
+        "-x",
+        "--)",
+        "+",
+        "-",
+        "||--o{",
+        "}|..|{",
+        "|o--||",
+        " : ",
+        "PK",
+        "FK",
+        "<br/>",
+        "<b>",
+        "</b>",
+        "<script>",
+        "&amp;",
+        "#quot;",
+        "#35;",
+        "\u{0}",
+        "\u{202e}",
+        "\u{feff}",
+        "é",
+        "漢",
+        "😀",
+        "1e308",
+        "-0",
+        "999999999999999999999",
+        "---\n",
+        "title: ",
+        "accTitle: ",
+        "accDescr { ",
+        "flowchart TB\n",
+        "sequenceDiagram\n",
+        "erDiagram\n",
+    ];
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut pictures = 0;
+    let mut errors = 0;
+    for (fi, fixture) in FIXTURES.iter().enumerate() {
+        for round in 0..70 {
+            let mut text: Vec<char> = fixture.chars().collect();
+            for _ in 0..1 + rng.below(4) {
+                let at = rng.below(text.len().max(1));
+                match rng.below(6) {
+                    0 => {
+                        let n = rng.below(12).min(text.len() - at);
+                        text.drain(at..at + n);
+                    }
+                    1 | 2 => {
+                        let token: Vec<char> = TOKENS[rng.below(TOKENS.len())].chars().collect();
+                        let times = if rng.below(8) == 0 { 40 } else { 1 };
+                        for _ in 0..times {
+                            text.splice(at..at, token.iter().copied());
+                        }
+                    }
+                    3 => {
+                        text.truncate(at);
+                    }
+                    4 => {
+                        let from = rng.below(text.len().max(1));
+                        let n = rng.below(40).min(text.len() - from);
+                        let piece: Vec<char> = text[from..from + n].to_vec();
+                        text.splice(at..at, piece);
+                    }
+                    _ => {
+                        if at < text.len() {
+                            let other = rng.below(text.len());
+                            text.swap(at, other);
+                        }
+                    }
+                }
+                if text.is_empty() {
+                    break;
+                }
+            }
+            let src: String = text.into_iter().collect();
+            match survive(&src, &limits) {
+                Some(_) => pictures += 1,
+                None => errors += 1,
+            }
+            // Now and then the picture is drawn as a PNG too.
+            if round % 10 == 0
+                && let Ok(scene) = draw(&src, &limits)
+                && scene.width * scene.height < 4.0e6
+            {
+                let png = scene
+                    .to_png(1.0, &limits)
+                    .unwrap_or_else(|e| panic!("{e}\ninput: {src:?}"));
+                read_png(&png);
+            }
+        }
+        let _ = fi;
+    }
+    // The test is only worth something if both paths were taken.
+    assert!(pictures > 20, "only {pictures} pictures");
+    assert!(errors > 20, "only {errors} errors");
+}

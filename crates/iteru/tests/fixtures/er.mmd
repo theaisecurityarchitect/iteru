@@ -1,0 +1,26 @@
+erDiagram
+    CUSTOMER ||--o{ ORDER : places
+    ORDER ||--|{ LINE-ITEM : contains
+    PRODUCT ||--o{ LINE-ITEM : "is ordered in"
+    CUSTOMER }|..|{ DELIVERY-ADDRESS : uses
+    CUSTOMER {
+        int id PK
+        string name
+        string email UK "must be confirmed"
+    }
+    ORDER {
+        int id PK
+        int customer_id FK
+        date created
+        decimal total
+    }
+    LINE-ITEM {
+        int order_id PK, FK
+        int product_id PK, FK
+        int quantity
+    }
+    PRODUCT {
+        int id PK
+        string title
+        decimal price
+    }

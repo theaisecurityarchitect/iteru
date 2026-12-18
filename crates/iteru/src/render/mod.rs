@@ -1,0 +1,65 @@
+//! Turns a diagram into a scene.
+
+use crate::error::{Error, Result};
+use crate::geom::Point;
+use crate::limits::{Deadline, Limits};
+use crate::model::{Diagram, Document};
+use crate::scene::{Group, Item, Role, Scene, bounds_of};
+use crate::text::{TextBlock, TextStyle};
+use crate::theme::Config;
+
+pub mod draw;
+mod er;
+mod flowchart;
+mod sequence;
+
+/// Draws a diagram.
+pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
+    let cfg = Config::from_map(&doc.meta.config);
+    let deadline = Deadline::start(limits.max_time);
+    let mut items = match &doc.diagram {
+        Diagram::Flowchart(f) => flowchart::draw(f, &cfg, &deadline)?,
+        Diagram::Sequence(s) => sequence::draw(s, &cfg, &deadline)?,
+        Diagram::Er(e) => er::draw(e, &cfg, &deadline)?,
+    };
+    // The title stands above the diagram, centred.
+    if let Some(title) = doc.meta.title.as_deref().filter(|t| !t.trim().is_empty()) {
+        let style = TextStyle::new(cfg.theme.font_size * 1.125, cfg.theme.title);
+        let block = TextBlock::simple(title, &style);
+        let b = bounds_of(&items).unwrap_or_default();
+        let mut title_items = Vec::new();
+        block.draw_centered(
+            &mut title_items,
+            Point::new(b.x + b.w / 2.0, b.y - 12.0 - block.height / 2.0),
+        );
+        items.insert(
+            0,
+            Item::Group(Group {
+                role: Role::Title,
+                items: title_items,
+                ..Group::default()
+            }),
+        );
+    }
+    let mut scene = Scene::fit(items, cfg.padding);
+    scene.background = Some(cfg.theme.background);
+    scene.kind = doc.diagram.kind().to_string();
+    scene.title = doc
+        .meta
+        .acc_title
+        .clone()
+        .or_else(|| doc.meta.title.clone());
+    scene.description = doc.meta.acc_descr.clone();
+    Limits::check(
+        "the number of shapes in the picture",
+        scene.count(),
+        limits.max_scene_items,
+    )?;
+    if scene.width > limits.max_dimension || scene.height > limits.max_dimension {
+        return Err(Error::limit(
+            "the width and height of the picture",
+            limits.max_dimension,
+        ));
+    }
+    Ok(scene)
+}

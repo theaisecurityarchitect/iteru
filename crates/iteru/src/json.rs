@@ -1,0 +1,361 @@
+//! Diagrams as JSON: reading, writing and the JSON Schema.
+//!
+//! A diagram is one object: `"iteru"` with the format version, `"kind"`,
+//! optional `"title"`, `"acc_title"`, `"acc_descr"` and `"config"`, and the
+//! fields of its kind.
+
+use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
+
+use crate::error::{Error, Problem, Result, suggest};
+use crate::limits::Limits;
+use crate::model::{Diagram, Document, Er, FORMAT_VERSION, Flowchart, KINDS, Meta, Sequence};
+use crate::validate;
+
+const ENVELOPE: &[&str] = &["iteru", "kind", "title", "acc_title", "acc_descr", "config"];
+
+/// Turns serde's wording into a problem with a hint.
+fn problem_from(path: &str, message: &str) -> Problem {
+    // serde appends " at line 1 column 2" to messages from text.
+    let message = match message.rfind(" at line ") {
+        Some(i) if message[i..].contains(" column ") => &message[..i],
+        _ => message,
+    };
+    let mut p = Problem::at_path(path, message);
+    // "unknown field `x`, expected one of `a`, `b`" or "... expected `a` or `b`"
+    if let Some(rest) = message.strip_prefix("unknown field `") {
+        if let Some((name, tail)) = rest.split_once('`') {
+            let names: Vec<&str> = tail.split('`').skip(1).step_by(2).collect();
+            p.message = format!("unknown field \"{name}\"");
+            p.hint = suggest(name, names.iter().copied()).or_else(|| {
+                (!names.is_empty()).then(|| format!("the fields here are: {}", names.join(", ")))
+            });
+        }
+    } else if let Some(rest) = message.strip_prefix("unknown variant `") {
+        if let Some((name, tail)) = rest.split_once('`') {
+            let names: Vec<&str> = tail.split('`').skip(1).step_by(2).collect();
+            p.message = format!("\"{name}\" is not known here");
+            p.hint = suggest(name, names.iter().copied())
+                .or_else(|| (!names.is_empty()).then(|| format!("one of: {}", names.join(", "))));
+        }
+    } else if let Some((head, hint)) = message.rsplit_once(" (did you mean ") {
+        p.message = head.to_string();
+        p.hint = Some(
+            format!("did you mean {hint}")
+                .trim_end_matches(')')
+                .to_string(),
+        );
+    } else if let Some(rest) = message.strip_prefix("missing field `") {
+        let name = rest.trim_end_matches('`');
+        p.message = format!("the field \"{name}\" is missing");
+    }
+    p
+}
+
+fn pointer(path: &serde_path_to_error::Path) -> String {
+    use serde_path_to_error::Segment;
+    let mut out = String::new();
+    for seg in path {
+        match seg {
+            Segment::Seq { index } => {
+                out.push('/');
+                out.push_str(&index.to_string());
+            }
+            Segment::Map { key } => {
+                out.push('/');
+                out.push_str(&key.replace('~', "~0").replace('/', "~1"));
+            }
+            Segment::Enum { variant } => {
+                out.push('/');
+                out.push_str(variant);
+            }
+            Segment::Unknown => {}
+        }
+    }
+    out
+}
+
+fn decode<T: DeserializeOwned>(value: Value) -> Result<T> {
+    serde_path_to_error::deserialize::<_, T>(value).map_err(|e| {
+        let path = pointer(e.path());
+        Error::input(problem_from(&path, &e.inner().to_string()))
+    })
+}
+
+/// How deep arrays and objects are nested.
+fn depth(v: &Value) -> usize {
+    // serde_json itself refuses text nested deeper than 128, so this cannot
+    // run away.
+    match v {
+        Value::Array(a) => 1 + a.iter().map(depth).max().unwrap_or(0),
+        Value::Object(o) => 1 + o.values().map(depth).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Reads a diagram from JSON and checks it.
+pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
+    Limits::check(
+        "the size of the input in bytes",
+        text.len(),
+        limits.max_input_bytes,
+    )?;
+    let value: Value = serde_json::from_str(text).map_err(|e| {
+        // The JSON reader has a nesting limit of its own, far above ours.
+        if e.to_string().starts_with("recursion limit exceeded") {
+            return Error::limit("the nesting of the input", limits.max_depth * 3 + 8);
+        }
+        let mut p = Problem::at(e.line(), e.column(), format!("this is not valid JSON: {e}"));
+        p.message = p
+            .message
+            .split(" at line ")
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        Error::input(p)
+    })?;
+    // Sequence blocks nest three JSON levels for each level of the diagram.
+    Limits::check(
+        "the nesting of the input",
+        depth(&value),
+        limits.max_depth * 3 + 8,
+    )?;
+    let Value::Object(mut map) = value else {
+        return Err(Error::input(
+            Problem::at_path("", "a diagram is a JSON object")
+                .hint("start with {\"iteru\": 1, \"kind\": \"flowchart\", ...}"),
+        ));
+    };
+    match map.remove("iteru") {
+        Some(Value::Number(n)) if n.as_u64() == Some(u64::from(FORMAT_VERSION)) => {}
+        Some(other) => {
+            return Err(Error::input(
+                Problem::at_path(
+                    "/iteru",
+                    format!("this build reads format version {FORMAT_VERSION}, not {other}"),
+                )
+                .hint(format!("write \"iteru\": {FORMAT_VERSION}")),
+            ));
+        }
+        None => {
+            return Err(Error::input(
+                Problem::at_path("", "the field \"iteru\" with the format version is missing")
+                    .hint(format!("add \"iteru\": {FORMAT_VERSION}")),
+            ));
+        }
+    }
+    let kind = match map.remove("kind") {
+        Some(Value::String(s)) => s,
+        Some(_) => {
+            return Err(Error::input(Problem::at_path(
+                "/kind",
+                "the kind of diagram is a string",
+            )));
+        }
+        None => {
+            return Err(Error::input(
+                Problem::at_path("", "the field \"kind\" is missing")
+                    .hint(format!("one of: {}", KINDS.join(", "))),
+            ));
+        }
+    };
+    let mut meta_map = Map::new();
+    for key in &ENVELOPE[2..] {
+        if let Some(v) = map.remove(*key) {
+            meta_map.insert((*key).to_string(), v);
+        }
+    }
+    let meta: Meta = decode(Value::Object(meta_map))?;
+    let rest = Value::Object(map);
+    let diagram = match kind.as_str() {
+        "flowchart" => Diagram::Flowchart(decode::<Flowchart>(rest)?),
+        "sequence" => Diagram::Sequence(decode::<Sequence>(rest)?),
+        "er" => Diagram::Er(decode::<Er>(rest)?),
+        other => {
+            let shown: String = other.chars().take(40).collect();
+            return Err(Error::input(
+                Problem::at_path(
+                    "/kind",
+                    format!("\"{shown}\" is not a kind of diagram this build draws"),
+                )
+                .hint_opt(
+                    suggest(other, KINDS.iter().copied())
+                        .or_else(|| Some(format!("one of: {}", KINDS.join(", ")))),
+                ),
+            ));
+        }
+    };
+    let doc = Document { meta, diagram };
+    validate::check(&doc, limits)?;
+    Ok(doc)
+}
+
+/// Writes a diagram as JSON: the version and the kind first, then the keys in
+/// the order of the model.
+pub fn to_json(doc: &Document) -> String {
+    #[derive(serde::Serialize)]
+    struct Out<'a, T: serde::Serialize> {
+        iteru: u32,
+        kind: &'a str,
+        #[serde(flatten)]
+        meta: &'a Meta,
+        #[serde(flatten)]
+        diagram: &'a T,
+    }
+    fn write<T: serde::Serialize>(doc: &Document, diagram: &T) -> String {
+        let out = Out {
+            iteru: FORMAT_VERSION,
+            kind: doc.diagram.kind(),
+            meta: &doc.meta,
+            diagram,
+        };
+        serde_json::to_string_pretty(&out).unwrap_or_else(|_| "{}".into())
+    }
+    match &doc.diagram {
+        Diagram::Flowchart(d) => write(doc, d),
+        Diagram::Sequence(d) => write(doc, d),
+        Diagram::Er(d) => write(doc, d),
+    }
+}
+
+fn kind_schema<T: JsonSchema>(kind: &str, defs: &mut Map<String, Value>) -> Value {
+    let root = schemars::schema_for!(T);
+    let mut v = root.to_value();
+    let meta = schemars::schema_for!(Meta).to_value();
+    if let Some(obj) = v.as_object_mut() {
+        obj.remove("$schema");
+        obj.remove("title");
+        if let Some(Value::Object(d)) = obj.remove("$defs") {
+            defs.extend(d);
+        }
+        let props = obj
+            .entry("properties")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Some(props) = props.as_object_mut() {
+            props.insert(
+                "iteru".into(),
+                json!({"const": FORMAT_VERSION, "description": "The version of the format."}),
+            );
+            props.insert(
+                "kind".into(),
+                json!({"const": kind, "description": "The kind of diagram."}),
+            );
+            if let Some(mp) = meta.get("properties").and_then(Value::as_object) {
+                for (k, s) in mp {
+                    props.insert(k.clone(), s.clone());
+                }
+            }
+        }
+        let mut required = vec![json!("iteru"), json!("kind")];
+        if let Some(Value::Array(r)) = obj.get("required") {
+            required.extend(r.iter().cloned());
+        }
+        obj.insert("required".into(), Value::Array(required));
+    }
+    if let Some(Value::Object(d)) = meta.get("$defs") {
+        defs.extend(d.clone());
+    }
+    v
+}
+
+/// The JSON Schema of the diagram format, generated from the model types.
+pub fn schema() -> String {
+    let mut defs = Map::new();
+    let kinds = vec![
+        kind_schema::<Flowchart>("flowchart", &mut defs),
+        kind_schema::<Sequence>("sequence", &mut defs),
+        kind_schema::<Er>("er", &mut defs),
+    ];
+    let root = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Iteru diagram",
+        "description": "A diagram for Iteru to draw. The kind decides which other fields there are.",
+        "oneOf": kinds,
+        "$defs": defs,
+    });
+    serde_json::to_string_pretty(&root).unwrap_or_default()
+}
+
+/// The JSON Schema of a scene.
+pub fn scene_schema() -> String {
+    serde_json::to_string_pretty(&schemars::schema_for!(crate::scene::Scene)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn err(text: &str) -> Problem {
+        match from_json(text, &Limits::default()) {
+            Err(Error::Input(p)) => p[0].clone(),
+            other => panic!("expected an input error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn reads_and_writes_the_same() {
+        let text = r##"{"iteru":1,"kind":"flowchart","title":"T","config":{"theme":"forest"},
+            "direction":"LR","nodes":[{"id":"A","label":"Start","shape":"decision"},{"id":"B"}],
+            "edges":[{"from":"A","to":"B","label":"go","line":"dotted","style":{"stroke":{"paint":"#f00"}}}],
+            "subgraphs":[{"id":"S","members":["B"]}]}"##;
+        let doc = from_json(text, &Limits::default()).unwrap();
+        let out = to_json(&doc);
+        let again = from_json(&out, &Limits::default()).unwrap();
+        assert_eq!(doc, again);
+        assert!(out.contains("\"shape\": \"diamond\""));
+    }
+
+    #[test]
+    fn errors_name_the_place_and_suggest() {
+        let p = err(r#"{"iteru":1,"kind":"flowchart","nodes":[{"id":"A","lable":"x"}]}"#);
+        assert_eq!(p.path, "/nodes/0/lable");
+        assert_eq!(p.message, "unknown field \"lable\"");
+        assert_eq!(p.hint.as_deref(), Some("did you mean \"label\"?"));
+
+        let p = err(r#"{"iteru":1,"kind":"flowchart","nodes":[{"id":"A","shape":"diamnd"}]}"#);
+        assert_eq!(p.path, "/nodes/0/shape");
+        assert_eq!(p.hint.as_deref(), Some("did you mean \"diamond\"?"));
+
+        let p = err(r#"{"iteru":1,"kind":"flowchrat"}"#);
+        assert_eq!(p.hint.as_deref(), Some("did you mean \"flowchart\"?"));
+
+        let p = err(r#"{"kind":"flowchart"}"#);
+        assert!(p.message.contains("\"iteru\""));
+
+        let p = err("{\n  \"iteru\": 1,\n  oops\n}");
+        assert_eq!(p.line, 3);
+
+        let p = err(
+            r#"{"iteru":1,"kind":"flowchart","nodes":[{"id":"A"}],"edges":[{"from":"A","to":"C"}]}"#,
+        );
+        assert_eq!(p.path, "/edges/0/to");
+    }
+
+    #[test]
+    fn schema_is_valid_json_with_all_kinds() {
+        let s: Value = serde_json::from_str(&schema()).unwrap();
+        assert_eq!(s["oneOf"].as_array().unwrap().len(), KINDS.len());
+        assert!(s["$defs"]["NodeShape"]["enum"].as_array().unwrap().len() > 10);
+        assert_eq!(s["oneOf"][0]["properties"]["kind"]["const"], "flowchart");
+        let scene: Value = serde_json::from_str(&scene_schema()).unwrap();
+        assert!(scene["properties"]["items"].is_object());
+    }
+
+    #[test]
+    fn deep_nesting_is_refused() {
+        let mut text = String::from(r#"{"iteru":1,"kind":"flowchart","config":"#);
+        text.push_str(&"[".repeat(120));
+        text.push_str(&"]".repeat(120));
+        text.push('}');
+        assert!(matches!(
+            from_json(&text, &Limits::default()),
+            Err(Error::Limit(_))
+        ));
+        let deeper = format!("{}{}", "[".repeat(5000), "]".repeat(5000));
+        assert!(matches!(
+            from_json(&deeper, &Limits::default()),
+            Err(Error::Limit(_))
+        ));
+    }
+}

@@ -1,0 +1,478 @@
+//! Checks a diagram before it is drawn: names that are used exist, numbers
+//! are sane, and nothing is larger than the limits allow.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::error::{Error, Problem, Result, suggest};
+use crate::limits::Limits;
+use crate::model::{Diagram, Document, Er, Flowchart, NotePosition, SeqEvent, Sequence, Style};
+
+/// The longest name a node, participant or class may have, in characters.
+pub const MAX_ID_CHARS: usize = 256;
+
+struct Checker<'a> {
+    limits: &'a Limits,
+    problems: Vec<Problem>,
+    text_chars: usize,
+}
+
+impl Checker<'_> {
+    fn problem(&mut self, path: String, message: String, hint: Option<String>) {
+        if self.problems.len() < 20 {
+            self.problems
+                .push(Problem::at_path(path, message).hint_opt(hint));
+        }
+    }
+
+    fn id(&mut self, path: &str, id: &str) {
+        if id.is_empty() {
+            self.problem(path.to_string(), "a name must not be empty".into(), None);
+        } else if id.chars().count() > MAX_ID_CHARS {
+            self.problem(
+                path.to_string(),
+                format!("a name has at most {MAX_ID_CHARS} characters"),
+                None,
+            );
+        }
+        self.text_chars += id.len();
+    }
+
+    fn label(&mut self, path: &str, text: &str) -> Result<()> {
+        let n = text.chars().count();
+        if n > self.limits.max_label_chars {
+            return Err(Error::limit(
+                "the length of a label in characters",
+                self.limits.max_label_chars,
+            ));
+        }
+        self.text_chars += n;
+        let _ = path;
+        Ok(())
+    }
+
+    fn opt_label(&mut self, path: &str, text: Option<&String>) -> Result<()> {
+        match text {
+            Some(t) => self.label(path, t),
+            None => Ok(()),
+        }
+    }
+
+    fn style(&mut self, path: &str, s: &Style) {
+        let mut bad = |field: &str, what: &str| {
+            self.problem(format!("{path}/{field}"), what.to_string(), None);
+        };
+        if s.size.is_some_and(|v| !(1.0..=200.0).contains(&v)) {
+            bad("size", "a font size is a number from 1 to 200");
+        }
+        if s.weight.is_some_and(|w| !(1..=1000).contains(&w)) {
+            bad("weight", "a font weight is a number from 1 to 1000");
+        }
+        if s.opacity.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
+            bad("opacity", "an opacity is a number from 0 to 1");
+        }
+        if let Some(st) = &s.stroke {
+            if st.thickness.is_some_and(|v| !(0.0..=100.0).contains(&v)) {
+                bad("stroke/thickness", "a line width is a number from 0 to 100");
+            }
+            if let Some(d) = &st.dash
+                && (d.len() > 16 || d.iter().any(|v| !(0.0..=1000.0).contains(v)))
+            {
+                bad(
+                    "stroke/dash",
+                    "a dash pattern has at most 16 numbers from 0 to 1000",
+                );
+            }
+        }
+    }
+
+    fn unknown(&mut self, path: String, what: &str, name: &str, known: &HashSet<&str>) {
+        let shown: String = name.chars().take(40).collect();
+        let mut names: Vec<&str> = known.iter().copied().collect();
+        names.sort_unstable();
+        let hint = suggest(name, names.iter().copied());
+        self.problem(path, format!("there is no {what} named \"{shown}\""), hint);
+    }
+
+    fn flowchart(&mut self, f: &Flowchart) -> Result<()> {
+        let l = self.limits;
+        Limits::check(
+            "the number of nodes and subgraphs",
+            f.nodes.len() + f.subgraphs.len(),
+            l.max_nodes,
+        )?;
+        Limits::check("the number of edges", f.edges.len(), l.max_edges)?;
+        Limits::check("the number of classes", f.classes.len(), l.max_nodes)?;
+        let mut names: HashSet<&str> = HashSet::new();
+        for (i, n) in f.nodes.iter().enumerate() {
+            self.id(&format!("/nodes/{i}/id"), &n.id);
+            if !names.insert(&n.id) {
+                self.problem(
+                    format!("/nodes/{i}/id"),
+                    format!("the name \"{}\" is used twice", short(&n.id)),
+                    None,
+                );
+            }
+            self.opt_label(&format!("/nodes/{i}/label"), n.label.as_ref())?;
+            self.opt_label(&format!("/nodes/{i}/tooltip"), n.tooltip.as_ref())?;
+            self.opt_label(&format!("/nodes/{i}/link"), n.link.as_ref())?;
+            self.style(&format!("/nodes/{i}/style"), &n.style);
+            Limits::check("the number of classes of a node", n.classes.len(), 32)?;
+        }
+        for (i, s) in f.subgraphs.iter().enumerate() {
+            self.id(&format!("/subgraphs/{i}/id"), &s.id);
+            if !names.insert(&s.id) {
+                self.problem(
+                    format!("/subgraphs/{i}/id"),
+                    format!("the name \"{}\" is used twice", short(&s.id)),
+                    None,
+                );
+            }
+            self.opt_label(&format!("/subgraphs/{i}/label"), s.label.as_ref())?;
+            self.style(&format!("/subgraphs/{i}/style"), &s.style);
+            Limits::check(
+                "the number of members of a subgraph",
+                s.members.len(),
+                l.max_nodes,
+            )?;
+        }
+        for (i, e) in f.edges.iter().enumerate() {
+            for (field, name) in [("from", &e.from), ("to", &e.to)] {
+                if !names.contains(name.as_str()) {
+                    self.unknown(
+                        format!("/edges/{i}/{field}"),
+                        "node or subgraph",
+                        name,
+                        &names,
+                    );
+                }
+            }
+            if !(1..=64).contains(&e.length) {
+                self.problem(
+                    format!("/edges/{i}/length"),
+                    "the length of an edge is a number from 1 to 64".into(),
+                    None,
+                );
+            }
+            self.opt_label(&format!("/edges/{i}/label"), e.label.as_ref())?;
+            self.style(&format!("/edges/{i}/style"), &e.style);
+        }
+        for (name, st) in &f.classes {
+            self.id("/classes", name);
+            self.style(&format!("/classes/{name}"), st);
+        }
+        self.style("/edge_style", &f.edge_style);
+        // Every node and subgraph is in at most one subgraph, and no
+        // subgraph is inside itself.
+        let mut parent: HashMap<&str, usize> = HashMap::new();
+        for (i, s) in f.subgraphs.iter().enumerate() {
+            for (j, m) in s.members.iter().enumerate() {
+                if !names.contains(m.as_str()) {
+                    self.unknown(
+                        format!("/subgraphs/{i}/members/{j}"),
+                        "node or subgraph",
+                        m,
+                        &names,
+                    );
+                } else if m == &s.id {
+                    self.problem(
+                        format!("/subgraphs/{i}/members/{j}"),
+                        "a subgraph cannot be a member of itself".into(),
+                        None,
+                    );
+                } else if let Some(prev) = parent.insert(m, i)
+                    && prev != i
+                {
+                    self.problem(
+                        format!("/subgraphs/{i}/members/{j}"),
+                        format!(
+                            "\"{}\" is already in subgraph \"{}\"",
+                            short(m),
+                            short(&f.subgraphs[prev].id)
+                        ),
+                        None,
+                    );
+                }
+            }
+        }
+        let index: HashMap<&str, usize> = f
+            .subgraphs
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.id.as_str(), i))
+            .collect();
+        for (i, s) in f.subgraphs.iter().enumerate() {
+            let mut depth = 1;
+            let mut cur = s.id.as_str();
+            while let Some(&p) = parent.get(cur) {
+                depth += 1;
+                if depth > f.subgraphs.len() + 1 {
+                    self.problem(
+                        format!("/subgraphs/{i}"),
+                        "subgraphs contain one another in a ring".into(),
+                        None,
+                    );
+                    break;
+                }
+                cur = f.subgraphs[p].id.as_str();
+            }
+            let _ = index;
+            if depth <= f.subgraphs.len() + 1 {
+                Limits::check("the nesting of subgraphs", depth, l.max_depth)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn events(
+        &mut self,
+        path: &str,
+        events: &[SeqEvent],
+        names: &HashSet<&str>,
+        depth: usize,
+        count: &mut usize,
+    ) -> Result<()> {
+        Limits::check("the nesting of blocks", depth, self.limits.max_depth)?;
+        for (i, ev) in events.iter().enumerate() {
+            *count += 1;
+            Limits::check(
+                "the number of messages, notes and blocks",
+                *count,
+                self.limits.max_edges,
+            )?;
+            let here = format!("{path}/{i}");
+            let who = |c: &mut Self, field: &str, name: &str| {
+                if !names.contains(name) {
+                    c.unknown(format!("{here}/{field}"), "participant", name, names);
+                }
+            };
+            match ev {
+                SeqEvent::Message { from, to, text, .. } => {
+                    who(self, "from", from);
+                    who(self, "to", to);
+                    self.label(&here, text)?;
+                }
+                SeqEvent::Note {
+                    position,
+                    participants,
+                    text,
+                } => {
+                    let ok = match position {
+                        NotePosition::Over => (1..=2).contains(&participants.len()),
+                        _ => participants.len() == 1,
+                    };
+                    if !ok {
+                        self.problem(
+                            format!("{here}/participants"),
+                            "a note names one participant, or two when it is over them".into(),
+                            None,
+                        );
+                    }
+                    for (j, p) in participants.iter().enumerate() {
+                        who(self, &format!("participants/{j}"), p);
+                    }
+                    self.label(&here, text)?;
+                }
+                SeqEvent::Activate { participant }
+                | SeqEvent::Deactivate { participant }
+                | SeqEvent::Create { participant }
+                | SeqEvent::Destroy { participant } => who(self, "participant", participant),
+                SeqEvent::Block { sections, .. } => {
+                    if sections.is_empty() {
+                        self.problem(
+                            format!("{here}/sections"),
+                            "a block has at least one section".into(),
+                            None,
+                        );
+                    }
+                    Limits::check("the number of sections of a block", sections.len(), 256)?;
+                    for (j, s) in sections.iter().enumerate() {
+                        self.label(&here, &s.label)?;
+                        self.events(
+                            &format!("{here}/sections/{j}/events"),
+                            &s.events,
+                            names,
+                            depth + 1,
+                            count,
+                        )?;
+                    }
+                }
+                SeqEvent::Autonumber { step, .. } => {
+                    if *step == Some(0) {
+                        self.problem(
+                            format!("{here}/step"),
+                            "the step of the numbering must not be 0".into(),
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn sequence(&mut self, s: &Sequence) -> Result<()> {
+        Limits::check(
+            "the number of participants",
+            s.participants.len(),
+            self.limits.max_nodes,
+        )?;
+        Limits::check("the number of boxes", s.boxes.len(), self.limits.max_nodes)?;
+        let mut names: HashSet<&str> = HashSet::new();
+        for (i, p) in s.participants.iter().enumerate() {
+            self.id(&format!("/participants/{i}/id"), &p.id);
+            if !names.insert(&p.id) {
+                self.problem(
+                    format!("/participants/{i}/id"),
+                    format!("the name \"{}\" is used twice", short(&p.id)),
+                    None,
+                );
+            }
+            self.opt_label(&format!("/participants/{i}/label"), p.label.as_ref())?;
+            self.opt_label(&format!("/participants/{i}/link"), p.link.as_ref())?;
+        }
+        let order: HashMap<&str, usize> = s
+            .participants
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.id.as_str(), i))
+            .collect();
+        let mut boxed: HashSet<&str> = HashSet::new();
+        for (i, b) in s.boxes.iter().enumerate() {
+            self.opt_label(&format!("/boxes/{i}/label"), b.label.as_ref())?;
+            Limits::check(
+                "the number of participants in a box",
+                b.participants.len(),
+                self.limits.max_nodes,
+            )?;
+            let mut places = Vec::new();
+            for (j, p) in b.participants.iter().enumerate() {
+                match order.get(p.as_str()) {
+                    None => self.unknown(
+                        format!("/boxes/{i}/participants/{j}"),
+                        "participant",
+                        p,
+                        &names,
+                    ),
+                    Some(&at) => {
+                        places.push(at);
+                        if !boxed.insert(p) {
+                            self.problem(
+                                format!("/boxes/{i}/participants/{j}"),
+                                format!("\"{}\" is in more than one box", short(p)),
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
+            places.sort_unstable();
+            if places.windows(2).any(|w| w[1] != w[0] + 1) {
+                self.problem(
+                    format!("/boxes/{i}/participants"),
+                    "the participants of a box must follow one another in the list of participants"
+                        .into(),
+                    None,
+                );
+            }
+        }
+        let mut count = 0;
+        self.events("/events", &s.events, &names, 1, &mut count)
+    }
+
+    fn er(&mut self, e: &Er) -> Result<()> {
+        Limits::check(
+            "the number of entities",
+            e.entities.len(),
+            self.limits.max_nodes,
+        )?;
+        Limits::check(
+            "the number of relationships",
+            e.relationships.len(),
+            self.limits.max_edges,
+        )?;
+        Limits::check(
+            "the number of classes",
+            e.classes.len(),
+            self.limits.max_nodes,
+        )?;
+        let mut names: HashSet<&str> = HashSet::new();
+        let mut rows = 0usize;
+        for (i, en) in e.entities.iter().enumerate() {
+            self.id(&format!("/entities/{i}/id"), &en.id);
+            if !names.insert(&en.id) {
+                self.problem(
+                    format!("/entities/{i}/id"),
+                    format!("the name \"{}\" is used twice", short(&en.id)),
+                    None,
+                );
+            }
+            self.opt_label(&format!("/entities/{i}/label"), en.label.as_ref())?;
+            self.style(&format!("/entities/{i}/style"), &en.style);
+            rows += en.attributes.len();
+            Limits::check(
+                "the number of attributes",
+                rows,
+                self.limits.max_nodes.saturating_mul(10),
+            )?;
+            for (j, a) in en.attributes.iter().enumerate() {
+                let p = format!("/entities/{i}/attributes/{j}");
+                self.label(&p, &a.ty)?;
+                self.label(&p, &a.name)?;
+                self.opt_label(&p, a.comment.as_ref())?;
+                Limits::check("the number of keys of an attribute", a.keys.len(), 3)?;
+            }
+        }
+        for (i, r) in e.relationships.iter().enumerate() {
+            for (field, name) in [("from", &r.from), ("to", &r.to)] {
+                if !names.contains(name.as_str()) {
+                    self.unknown(
+                        format!("/relationships/{i}/{field}"),
+                        "entity",
+                        name,
+                        &names,
+                    );
+                }
+            }
+            self.label(&format!("/relationships/{i}/label"), &r.label)?;
+        }
+        for (name, st) in &e.classes {
+            self.id("/classes", name);
+            self.style(&format!("/classes/{name}"), st);
+        }
+        Ok(())
+    }
+}
+
+fn short(s: &str) -> String {
+    s.chars().take(40).collect()
+}
+
+/// Checks a diagram against the limits and against itself.
+pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
+    let mut c = Checker {
+        limits,
+        problems: Vec::new(),
+        text_chars: 0,
+    };
+    for text in [&doc.meta.title, &doc.meta.acc_title, &doc.meta.acc_descr]
+        .into_iter()
+        .flatten()
+    {
+        c.label("", text)?;
+    }
+    match &doc.diagram {
+        Diagram::Flowchart(f) => c.flowchart(f)?,
+        Diagram::Sequence(s) => c.sequence(s)?,
+        Diagram::Er(e) => c.er(e)?,
+    }
+    Limits::check(
+        "the amount of text in characters",
+        c.text_chars,
+        limits.max_text_chars,
+    )?;
+    if c.problems.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Input(c.problems))
+    }
+}

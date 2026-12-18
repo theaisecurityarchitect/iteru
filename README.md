@@ -16,5 +16,60 @@ JSON.
 - **Safe with hostile input.** Nothing in the input is executed. No network, no
   files beyond those handed over, and limits everywhere.
 
-Iteru is at its very beginning. What works is ticked in the
+Iteru draws flowcharts, sequence diagrams and entity relationship diagrams.
+The other kinds follow; what works is ticked in the
 [roadmap](docs/ROADMAP.md).
+
+## Use
+
+```sh
+iteru render order.mmd -o order.svg
+iteru render order.mmd -o order.png --scale 2
+iteru render order.json --format scene        # the shapes, as JSON
+iteru check order.mmd                         # what is wrong, and where
+iteru convert order.mmd                       # the diagram as JSON
+iteru schema                                  # the JSON Schema of diagrams
+```
+
+The input is a file or `-` for standard input, in the Mermaid notation or in
+[JSON](docs/JSON.md); Iteru tells them apart by itself.
+
+```mermaid
+flowchart LR
+    A([Start]) --> B{In stock?}
+    B -- yes --> C[Pack]
+    B -- no --> D[Order from supplier] --> C
+```
+
+In Rust:
+
+```rust
+let limits = iteru::Limits::default();
+let diagram = iteru::read("flowchart LR\n  A --> B", &limits)?;
+let scene = iteru::render(&diagram, &limits)?;
+let svg = scene.to_svg();
+let png = scene.to_png(2.0, &limits)?;
+```
+
+An error says where and why, and what was probably meant:
+
+```text
+line 1, column 1: "flowchrt" is not a kind of diagram (did you mean "flowchart"?)
+line 3, column 10: the text that starts with [ is not closed (end it with ])
+/nodes/0/lable: unknown field "lable" (did you mean "label"?)
+```
+
+## Good to know
+
+- Text is measured and, in a PNG, drawn with the bundled Liberation Sans. It
+  is as wide as Arial, so an SVG also fits where only Arial or Helvetica is
+  installed. Characters the font lacks get the room they will most likely
+  need, and the viewer of an SVG picks a font for them; in a PNG they are
+  missing.
+- Links in a diagram are kept as data and are not written into the SVG.
+- [Limits](crates/iteru/src/limits.rs) bound the size of the input, the
+  number of parts, the nesting, the size of the picture and the time. They
+  can be changed by the caller.
+
+Design decisions are in [docs/DESIGN.md](docs/DESIGN.md), licences of
+included material in [NOTICE](NOTICE).

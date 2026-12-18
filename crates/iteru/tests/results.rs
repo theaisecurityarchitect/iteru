@@ -1,0 +1,342 @@
+//! Tests that look at the finished files: the SVG is read back as XML, the
+//! PNG is decoded, the scene and the diagram are read back from their JSON.
+
+mod common;
+
+use common::{check_svg_is_harmless, read_png, read_xml};
+use iteru::scene::{Item, Role, Scene};
+use iteru::{Diagram, Limits};
+
+const FLOWCHART: &str = include_str!("fixtures/flowchart.mmd");
+const SHAPES: &str = include_str!("fixtures/flowchart_shapes.mmd");
+const SEQUENCE: &str = include_str!("fixtures/sequence.mmd");
+const ER: &str = include_str!("fixtures/er.mmd");
+
+const ALL: &[(&str, &str)] = &[
+    ("flowchart", FLOWCHART),
+    ("flowchart_shapes", SHAPES),
+    ("sequence", SEQUENCE),
+    ("er", ER),
+];
+
+fn scene_of(src: &str) -> Scene {
+    let limits = Limits::default();
+    let doc = iteru::read(src, &limits).expect("the diagram reads");
+    iteru::render(&doc, &limits).expect("the diagram is drawn")
+}
+
+fn groups(items: &[Item], role: Role, out: &mut Vec<iteru::scene::Group>) {
+    for item in items {
+        if let Item::Group(g) = item {
+            if g.role == role {
+                out.push(g.clone());
+            }
+            groups(&g.items, role, out);
+        }
+    }
+}
+
+fn texts(items: &[Item], out: &mut Vec<String>) {
+    for item in items {
+        match item {
+            Item::Group(g) => texts(&g.items, out),
+            Item::Text(t) => out.push(t.runs.iter().map(|r| r.text.as_str()).collect()),
+            Item::Shape(_) => {}
+        }
+    }
+}
+
+#[test]
+fn svg_is_well_formed_and_harmless() {
+    for (name, src) in ALL {
+        let scene = scene_of(src);
+        let svg = scene.to_svg();
+        let xml = read_xml(&svg).unwrap_or_else(|e| panic!("{name}: {e}"));
+        check_svg_is_harmless(&xml).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(xml.elements[0].name, "svg", "{name}");
+        assert_eq!(
+            xml.attribute("svg", "xmlns"),
+            ["http://www.w3.org/2000/svg"],
+            "{name}"
+        );
+        // The size in the file is the size of the scene.
+        let width: f64 = xml.attribute("svg", "width")[0].parse().unwrap();
+        let height: f64 = xml.attribute("svg", "height")[0].parse().unwrap();
+        assert!((width - scene.width).abs() < 0.01, "{name}");
+        assert!((height - scene.height).abs() < 0.01, "{name}");
+        assert!(xml.count("text") > 3, "{name}");
+    }
+}
+
+#[test]
+fn svg_shows_every_label() {
+    let xml = read_xml(&scene_of(FLOWCHART).to_svg()).unwrap();
+    for label in [
+        "Order handling",
+        "Order arrives",
+        "In stock?",
+        "Purchasing department",
+        "Wait for delivery",
+        "Stock database",
+        "Archive",
+        "Yes",
+        "No",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    let xml = read_xml(&scene_of(SEQUENCE).to_svg()).unwrap();
+    for label in [
+        "User",
+        "Web shop",
+        "Payment service",
+        "Orders",
+        "Place order",
+        "Checks the card",
+        "with the bank",
+        "alt",
+        "[Payment declined]",
+        "loop",
+        "Shipping notice",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    let xml = read_xml(&scene_of(ER).to_svg()).unwrap();
+    for label in [
+        "CUSTOMER",
+        "LINE-ITEM",
+        "DELIVERY-ADDRESS",
+        "customer_id",
+        "PK, FK",
+        "must be confirmed",
+        "is ordered in",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+}
+
+#[test]
+fn scene_has_one_group_for_each_thing() {
+    let scene = scene_of(FLOWCHART);
+    let mut nodes = Vec::new();
+    groups(&scene.items, Role::Node, &mut nodes);
+    let mut ids: Vec<&str> = nodes.iter().filter_map(|g| g.id.as_deref()).collect();
+    ids.sort_unstable();
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(FLOWCHART, &limits).unwrap();
+    let Diagram::Flowchart(flow) = &doc.diagram else {
+        panic!("a flowchart")
+    };
+    let mut want: Vec<&str> = flow.nodes.iter().map(|n| n.id.as_str()).collect();
+    want.sort_unstable();
+    assert_eq!(ids, want);
+    let mut edges = Vec::new();
+    groups(&scene.items, Role::Edge, &mut edges);
+    assert_eq!(edges.len(), flow.edges.len());
+    for e in &edges {
+        assert!(e.from.is_some() && e.to.is_some());
+    }
+    let mut clusters = Vec::new();
+    groups(&scene.items, Role::Cluster, &mut clusters);
+    assert_eq!(clusters.len(), flow.subgraphs.len());
+
+    // Everything lies inside the picture.
+    fn inside(items: &[Item], w: f64, h: f64) {
+        for item in items {
+            match item {
+                Item::Group(g) => inside(&g.items, w, h),
+                Item::Text(t) => {
+                    let b = t.bounds();
+                    assert!(
+                        b.x >= -0.5 && b.y >= -0.5 && b.x + b.w <= w + 0.5 && b.y + b.h <= h + 0.5,
+                        "text {:?} is outside: {b:?} in {w} x {h}",
+                        t.runs.first().map(|r| r.text.clone())
+                    );
+                }
+                Item::Shape(_) => {}
+            }
+        }
+    }
+    for (_, src) in ALL {
+        let scene = scene_of(src);
+        inside(&scene.items, scene.width, scene.height);
+    }
+}
+
+#[test]
+fn png_decodes_and_has_ink() {
+    let limits = Limits::default();
+    for (name, src) in ALL {
+        let scene = scene_of(src);
+        let png = scene.to_png(1.0, &limits).unwrap();
+        let pic = read_png(&png);
+        assert_eq!(pic.width, scene.width.ceil() as u32, "{name}");
+        assert_eq!(pic.height, scene.height.ceil() as u32, "{name}");
+        // The corner is the white background, and a fair part is drawn on.
+        assert_eq!(pic.pixel(0, 0), [255, 255, 255, 255], "{name}");
+        let ink = pic.count_unlike([255, 255, 255, 255]);
+        let all = (pic.width * pic.height) as usize;
+        assert!(ink > all / 50, "{name}: only {ink} of {all} pixels drawn");
+        assert!(ink < all * 9 / 10, "{name}: {ink} of {all} pixels drawn");
+        // Twice the scale is twice the size.
+        let big = read_png(&scene.to_png(2.0, &limits).unwrap());
+        assert_eq!(big.width, (scene.width * 2.0).ceil() as u32, "{name}");
+        assert_eq!(big.height, (scene.height * 2.0).ceil() as u32, "{name}");
+    }
+}
+
+#[test]
+fn png_draws_text_where_the_scene_says() {
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid("flowchart TB\n  A[WWWWWWWW]", &limits).unwrap();
+    let scene = iteru::render(&doc, &limits).unwrap();
+    let pic = read_png(&scene.to_png(4.0, &limits).unwrap());
+    // Find the line of text in the scene and count dark pixels in its box and
+    // around it.
+    fn find(items: &[Item]) -> Option<iteru::geom::Rect> {
+        items.iter().find_map(|i| match i {
+            Item::Group(g) => find(&g.items),
+            Item::Text(t) => Some(t.bounds()),
+            Item::Shape(_) => None,
+        })
+    }
+    let b = find(&scene.items).expect("a line of text");
+    let dark = |x0: f64, y0: f64, x1: f64, y1: f64| -> usize {
+        let mut n = 0;
+        for y in (y0 * 4.0) as u32..(y1 * 4.0) as u32 {
+            for x in (x0 * 4.0) as u32..(x1 * 4.0) as u32 {
+                let p = pic.pixel(x.min(pic.width - 1), y.min(pic.height - 1));
+                if u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]) < 300 {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    let inside = dark(b.x, b.y, b.x + b.w, b.y + b.h);
+    assert!(inside > 300, "only {inside} dark pixels in the text box");
+    // Nothing dark between the text and the frame of the node.
+    let above = dark(b.x, b.y - 6.0, b.x + b.w, b.y);
+    assert_eq!(above, 0, "dark pixels above the text");
+    // The letters fill the measured width: there is ink in the first and in
+    // the last tenth of the box.
+    assert!(dark(b.x, b.y, b.x + b.w / 10.0, b.y + b.h) > 10);
+    assert!(dark(b.x + b.w * 0.9, b.y, b.x + b.w, b.y + b.h) > 10);
+}
+
+#[test]
+fn transparent_background_stays_transparent() {
+    let limits = Limits::default();
+    let mut scene = scene_of(ER);
+    scene.background = None;
+    let pic = read_png(&scene.to_png(1.0, &limits).unwrap());
+    assert_eq!(pic.pixel(0, 0), [0, 0, 0, 0]);
+    let xml = read_xml(&scene.to_svg()).unwrap();
+    check_svg_is_harmless(&xml).unwrap();
+}
+
+#[test]
+fn scene_json_reads_back_the_same() {
+    for (name, src) in ALL {
+        let scene = scene_of(src);
+        let json = scene.to_json();
+        let back: Scene = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // Numbers are written with three places, so compare the second trip.
+        assert_eq!(back.to_json(), json, "{name}");
+        assert_eq!(back.to_svg(), scene.to_svg(), "{name}");
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        texts(&scene.items, &mut a);
+        texts(&back.items, &mut b);
+        assert_eq!(a, b, "{name}");
+    }
+}
+
+#[test]
+fn json_and_mermaid_give_the_same_picture() {
+    let limits = Limits::default();
+    for (name, src) in ALL {
+        let doc = iteru::from_mermaid(src, &limits).unwrap();
+        let json = doc.to_json();
+        let again = iteru::from_json(&json, &limits).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(again, doc, "{name}");
+        assert_eq!(again.to_json(), json, "{name}");
+        let a = iteru::render(&doc, &limits).unwrap().to_svg();
+        let b = iteru::render(&again, &limits).unwrap().to_svg();
+        assert_eq!(a, b, "{name}");
+        // `read` tells the two forms apart by itself.
+        assert_eq!(iteru::read(&json, &limits).unwrap(), doc, "{name}");
+    }
+}
+
+#[test]
+fn same_input_gives_the_same_bytes() {
+    let limits = Limits::default();
+    for (name, src) in ALL {
+        let first = scene_of(src);
+        for _ in 0..3 {
+            let next = scene_of(src);
+            assert_eq!(next.to_svg(), first.to_svg(), "{name}");
+            assert_eq!(next.to_json(), first.to_json(), "{name}");
+        }
+        assert_eq!(
+            first.to_png(1.0, &limits).unwrap(),
+            first.to_png(1.0, &limits).unwrap(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn schema_accepts_what_iteru_writes() {
+    // The schema is JSON, names all kinds, and every key a written diagram
+    // uses is a property the schema knows.
+    let schema: serde_json::Value = serde_json::from_str(&iteru::schema()).unwrap();
+    let text = schema.to_string();
+    let limits = Limits::default();
+    for (name, src) in ALL {
+        let doc = iteru::from_mermaid(src, &limits).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&doc.to_json()).unwrap();
+        fn keys(v: &serde_json::Value, out: &mut Vec<String>) {
+            match v {
+                serde_json::Value::Object(m) => {
+                    for (k, v) in m {
+                        // The keys of `config` are Mermaid's, and those of
+                        // `classes` are names the diagram chose.
+                        if k == "config" || (k == "classes" && v.is_object()) {
+                            out.push(k.clone());
+                            continue;
+                        }
+                        out.push(k.clone());
+                        keys(v, out);
+                    }
+                }
+                serde_json::Value::Array(a) => a.iter().for_each(|v| keys(v, out)),
+                _ => {}
+            }
+        }
+        let mut used = Vec::new();
+        keys(&value, &mut used);
+        for k in used {
+            assert!(
+                text.contains(&format!("\"{k}\":")),
+                "{name}: the schema does not know the key {k:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn title_and_description_reach_the_svg() {
+    let limits = Limits::default();
+    let src =
+        "flowchart LR\n  accTitle: Ordering\n  accDescr: How an order <moves> & ends\n  A --> B";
+    let doc = iteru::from_mermaid(src, &limits).unwrap();
+    let scene = iteru::render(&doc, &limits).unwrap();
+    assert_eq!(scene.title.as_deref(), Some("Ordering"));
+    let xml = read_xml(&scene.to_svg()).unwrap();
+    assert_eq!(xml.count("title"), 1);
+    assert_eq!(xml.count("desc"), 1);
+    assert!(xml.text.contains("Ordering"));
+    assert!(xml.text.contains("How an order <moves> & ends"));
+    assert_eq!(xml.attribute("svg", "role"), ["img"]);
+}

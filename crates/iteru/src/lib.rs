@@ -1,1 +1,92 @@
-//! Draw Mermaid diagrams without a browser. See `docs/ROADMAP.md` for what is planned.
+//! Draw Mermaid diagrams without a browser.
+//!
+//! Iteru reads a diagram in the Mermaid notation or as JSON, lays it out and
+//! gives back a [`Scene`]: positioned shapes, lines and text. A scene can be
+//! written as SVG or PNG, or handed on as it is.
+//!
+//! ```
+//! let limits = iteru::Limits::default();
+//! let doc = iteru::read("flowchart LR\n  A[Start] --> B{Ready?}", &limits).unwrap();
+//! let scene = iteru::render(&doc, &limits).unwrap();
+//! let svg = scene.to_svg();
+//! assert!(svg.starts_with("<svg"));
+//! let png = scene.to_png(2.0, &limits).unwrap();
+//! assert_eq!(&png[1..4], b"PNG");
+//! ```
+//!
+//! The input is data. Nothing in it is run, no file is opened and no network
+//! connection is made; [`Limits`] bound what a diagram may ask for.
+
+pub mod error;
+pub mod font;
+pub mod geom;
+pub mod json;
+pub mod layout;
+pub mod limits;
+pub mod model;
+pub mod parse;
+pub mod png;
+pub mod render;
+pub mod scene;
+pub mod svg;
+pub mod text;
+pub mod theme;
+pub mod validate;
+
+pub use error::{Error, Problem, Result};
+pub use limits::Limits;
+pub use model::{Diagram, Document};
+pub use scene::Scene;
+
+/// Reads a diagram in the Mermaid notation.
+pub fn from_mermaid(text: &str, limits: &Limits) -> Result<Document> {
+    parse::parse(text, limits)
+}
+
+/// Reads a diagram written as JSON.
+pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
+    json::from_json(text, limits)
+}
+
+/// Reads a diagram in either form: text that starts with `{` is JSON,
+/// everything else is the Mermaid notation.
+pub fn read(text: &str, limits: &Limits) -> Result<Document> {
+    if text
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .starts_with('{')
+    {
+        from_json(text, limits)
+    } else {
+        from_mermaid(text, limits)
+    }
+}
+
+/// Lays a diagram out and draws it.
+pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
+    render::render(doc, limits)
+}
+
+/// The JSON Schema of the diagram format.
+pub fn schema() -> String {
+    json::schema()
+}
+
+impl Document {
+    /// The diagram as JSON.
+    pub fn to_json(&self) -> String {
+        json::to_json(self)
+    }
+}
+
+impl Scene {
+    /// The scene as an SVG document.
+    pub fn to_svg(&self) -> String {
+        svg::to_svg(self)
+    }
+
+    /// The scene as a PNG file with `scale` pixels for each unit.
+    pub fn to_png(&self, scale: f64, limits: &Limits) -> Result<Vec<u8>> {
+        png::to_png(self, scale, limits)
+    }
+}

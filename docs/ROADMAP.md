@@ -2,31 +2,46 @@
 
 The goal: every kind of diagram Mermaid has, read from its notation and drawn
 at least as well, without a browser or JavaScript.
-An item is ticked when it works, is tested and is documented.
+An item is ticked when it works, is tested and is documented. A ticked item
+that names kinds of diagram holds for the kinds that are ticked in part 3.
 
 ## 1. Foundation
-- [ ] Parser for the notation with errors that name line, column, reason and a suggestion
-- [ ] The same diagrams as JSON, with a version and a JSON Schema generated from the Rust types
-- [ ] Library API and command line program: `render`, `check`, `schema`
-- [ ] Scene of shapes, lines and text, independent of the output; SVG, PNG
-- [ ] Text measured with real fonts; line breaks, Markdown in labels, formulas, icons
-- [ ] Themes and theme variables, `classDef`, `style`, `linkStyle`, front matter and `init` settings
-- [ ] Limits for input size, depth, counts, pictures and time; hostile input tests and fuzzing
-- [ ] The same input gives the same bytes
-- [ ] Links and scripts in diagrams are data: nothing is loaded, no script reaches the SVG
+- [x] Parser for the notation with errors that name line, column, reason and a suggestion
+- [x] The same diagrams as JSON, with a version and a JSON Schema generated from the Rust types ([format](JSON.md))
+- [x] Library API and command line program: `render`, `check`, `convert`, `schema`
+- [x] Scene of shapes, lines and text, independent of the output; SVG, PNG, scene as JSON
+- [x] Text measured with a real font and shaped (kerning, ligatures, marks); line breaks; Markdown in labels
+- [ ] Text in scripts the bundled font lacks: fallback fonts, fonts supplied by the caller, right-to-left text mixed with left-to-right
+- [ ] Formulas in labels
+- [ ] Icons and pictures in labels and nodes
+- [x] Themes (`default`, `neutral`, `dark`, `forest`, `base`) and theme variables, `classDef`, `style`, `linkStyle`, front matter and `init` settings
+- [ ] The hand-drawn look
+- [x] Limits for input size, depth, counts, pictures and time, each with a test that reaches it; tests with hostile and mutated input
+- [ ] Fuzzing with coverage feedback, run regularly
+- [x] The same input gives the same bytes
+- [x] Links and scripts in diagrams are data: nothing is loaded, no script reaches the SVG
+- [ ] Links as an option of the SVG output, for callers that want them (only `http`, `https`, `mailto`)
 - [ ] Comparison with published example diagrams of every kind
+- [ ] Embedded diagrams: one diagram inside a node of another
 
 ## 2. Layout
-- [ ] Layered layout with few crossings, all directions, subgraphs with their own direction
-- [ ] Routing of edges: curved, straight, right-angled; labels that cover nothing
+- [x] Layered layout with few crossings, in all four directions, with nested subgraphs, cycles and self-loops
+- [ ] Subgraphs with their own direction (read, not yet used by the layout)
+- [ ] Edges that keep clear of the titles of subgraphs
+- [x] Curved edges (`basis`) and labels on edges with room of their own
+- [ ] The other curve styles checked by eye and tested: straight, rounded, right-angled, smooth
+- [ ] Labels that cover nothing in dense diagrams
+- [ ] Faster ranking for very large graphs (thousands of edges within the time limit)
 - [ ] Tree, radial, force-directed and grid layouts where a kind needs them
 
 ## 3. Kinds of diagram
-- [ ] Flowchart with all shapes, edges and subgraphs
-- [ ] Sequence diagram: participants, messages, activation, loops, alternatives, parallel parts, notes, boxes, numbering
+- [x] Flowchart: the fourteen bracket shapes, all kinds of edges and arrowheads, edge labels, chains and `&`, subgraphs, classes and styles
+- [ ] Flowchart: the further shapes of `@{ shape: ... }`, icons and images, edge animation
+- [x] Sequence diagram: participants of all eight kinds, messages, activation, loops, alternatives, parallel and critical parts, breaks, coloured regions, notes, boxes, numbering, creating and destroying
+- [ ] Sequence diagram: the newer arrows (half heads, central connections), menus on participants
+- [x] Entity relationship diagram: entities with attributes, keys and comments, relationships with all cardinalities, aliases, direction, classes and styles
 - [ ] Class diagram
 - [ ] State diagram
-- [ ] Entity relationship diagram
 - [ ] Gantt chart
 - [ ] Pie chart
 - [ ] XY chart
@@ -45,9 +60,20 @@ An item is ticked when it works, is tested and is documented.
 - [ ] Kanban board
 - [ ] Treemap
 - [ ] ZenUML
-- [ ] Any kind added to Mermaid since this list was written
+- [ ] Agent flow
+- [ ] Cynefin
+- [ ] Event modeling
+- [ ] Ishikawa (fishbone)
+- [ ] JSON and YAML as a diagram
+- [ ] Railroad diagram
+- [ ] Swimlanes
+- [ ] Tree view
+- [ ] Use case diagram
+- [ ] Venn diagram
+- [ ] Wardley map
+- [ ] Any kind added to Mermaid since this list was checked (last check: Mermaid 13.0, December 2026)
 
 ## 4. Use in documents
 - [ ] Scene as vectors in Medu's PDFs
 - [ ] Scene as editable shapes for Kheru and Hieratic
-- [ ] Accessible title and description
+- [x] Accessible title and description, in the scene and in the SVG

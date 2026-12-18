@@ -1,0 +1,926 @@
+//! What a diagram says, apart from how it is written.
+//!
+//! The Mermaid notation and the JSON format are two ways to write the same
+//! values. The types here are those values; the JSON Schema is generated
+//! from them.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::error::suggest;
+use crate::geom::Color;
+
+/// The version of the JSON format this build reads and writes.
+pub const FORMAT_VERSION: u32 = 1;
+
+/// Declares an enum that is written as a string, with other spellings that
+/// are read as well, and an error that suggests the closest name.
+macro_rules! string_enum {
+    ($(#[$m:meta])* $vis:vis enum $name:ident {
+        $( $(#[$vm:meta])* $var:ident = $s:literal $(| $alias:literal)* ),+ $(,)?
+    }) => {
+        $(#[$m])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        $vis enum $name { $( $(#[$vm])* $var ),+ }
+
+        impl $name {
+            /// The names as written in JSON.
+            pub const NAMES: &'static [&'static str] = &[$($s),+];
+
+            /// The name as written in JSON.
+            pub fn as_str(self) -> &'static str {
+                match self { $(Self::$var => $s),+ }
+            }
+
+            /// Reads a name or one of its other spellings.
+            pub fn parse(s: &str) -> Option<Self> {
+                match s { $( $s $(| $alias)* => Some(Self::$var), )+ _ => None }
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                let s = String::deserialize(d)?;
+                Self::parse(&s).ok_or_else(|| {
+                    let shown: String = s.chars().take(40).collect();
+                    let hint = suggest(&s, Self::NAMES.iter().copied())
+                        .map(|h| format!(" ({h})"))
+                        .unwrap_or_default();
+                    serde::de::Error::custom(format!(
+                        "\"{shown}\" is not one of {}{hint}",
+                        Self::NAMES.join(", ")
+                    ))
+                })
+            }
+        }
+
+        impl JsonSchema for $name {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($name).into()
+            }
+            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                schemars::json_schema!({ "type": "string", "enum": Self::NAMES })
+            }
+        }
+    };
+}
+
+string_enum! {
+    /// The direction a diagram flows in.
+    #[derive(Default)]
+    pub enum Direction {
+        /// Top to bottom.
+        #[default]
+        Tb = "TB" | "TD" | "tb" | "td",
+        /// Bottom to top.
+        Bt = "BT" | "bt",
+        /// Left to right.
+        Lr = "LR" | "lr",
+        /// Right to left.
+        Rl = "RL" | "rl",
+    }
+}
+
+/// A line style as written in JSON: a colour, or its parts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StrokeParts {
+    /// The colour of the line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint: Option<Color>,
+    /// The width of the line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thickness: Option<f64>,
+    /// Lengths of dashes and gaps in turn; empty for a solid line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dash: Option<Vec<f64>>,
+}
+
+/// How something looks where it differs from the theme. The words are the
+/// ones Medu uses for the same things.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Style {
+    /// The colour inside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Color>,
+    /// The line around.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<StrokeParts>,
+    /// The text colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Color>,
+    /// The font size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+    /// The font weight from 100 to 900; 600 and more is drawn bold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u16>,
+    /// Whether the text is italic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+    /// The opacity of fill and line, from 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+}
+
+impl Style {
+    /// Whether nothing is set.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Lays `over` on top: what it sets wins.
+    pub fn apply(&mut self, over: &Self) {
+        if over.fill.is_some() {
+            self.fill = over.fill;
+        }
+        if let Some(s) = &over.stroke {
+            let mine = self.stroke.get_or_insert_with(StrokeParts::default);
+            if s.paint.is_some() {
+                mine.paint = s.paint;
+            }
+            if s.thickness.is_some() {
+                mine.thickness = s.thickness;
+            }
+            if s.dash.is_some() {
+                mine.dash.clone_from(&s.dash);
+            }
+        }
+        if over.color.is_some() {
+            self.color = over.color;
+        }
+        if over.size.is_some() {
+            self.size = over.size;
+        }
+        if over.weight.is_some() {
+            self.weight = over.weight;
+        }
+        if over.italic.is_some() {
+            self.italic = over.italic;
+        }
+        if over.opacity.is_some() {
+            self.opacity = over.opacity;
+        }
+    }
+
+    /// Reads style as Mermaid writes it: CSS properties separated by commas
+    /// or semicolons, such as `fill:#f9f,stroke:#333,stroke-width:4px`.
+    /// Properties Iteru does not draw are skipped.
+    pub fn from_css(css: &str) -> Self {
+        let mut st = Self::default();
+        let mut depth = 0u32;
+        let mut start = 0;
+        let mut parts = Vec::new();
+        for (i, ch) in css.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                ',' | ';' if depth == 0 => {
+                    parts.push(&css[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        parts.push(&css[start..]);
+        for part in parts.into_iter().take(64) {
+            let Some((name, value)) = part.split_once(':') else {
+                continue;
+            };
+            let name = name.trim().to_ascii_lowercase();
+            let value = value.trim().trim_end_matches("!important").trim();
+            let px = || crate::theme::parse_px(value).filter(|v| *v >= 0.0 && *v <= 1000.0);
+            match name.as_str() {
+                "fill" | "background" | "background-color" => {
+                    st.fill = Color::parse(value).or(st.fill)
+                }
+                "stroke" | "border-color" => {
+                    if let Some(c) = Color::parse(value) {
+                        st.stroke.get_or_insert_with(StrokeParts::default).paint = Some(c);
+                    }
+                }
+                "stroke-width" => {
+                    if let Some(w) = px() {
+                        st.stroke.get_or_insert_with(StrokeParts::default).thickness = Some(w);
+                    }
+                }
+                "stroke-dasharray" => {
+                    let dash: Vec<f64> = value
+                        .split([' ', ','])
+                        .filter_map(crate::theme::parse_px)
+                        .filter(|v| *v >= 0.0 && *v <= 1000.0)
+                        .take(16)
+                        .collect();
+                    if !dash.is_empty() || value == "none" {
+                        st.stroke.get_or_insert_with(StrokeParts::default).dash = Some(dash);
+                    }
+                }
+                "color" => st.color = Color::parse(value).or(st.color),
+                "font-size" => st.size = px().filter(|v| *v >= 1.0).or(st.size),
+                "font-weight" => {
+                    st.weight = match value {
+                        "bold" | "bolder" => Some(700),
+                        "normal" | "lighter" => Some(400),
+                        v => v.parse::<u16>().ok().filter(|w| (1..=1000).contains(w)),
+                    }
+                    .or(st.weight);
+                }
+                "font-style" => st.italic = Some(matches!(value, "italic" | "oblique")),
+                "opacity" => {
+                    st.opacity = value
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| (0.0..=1.0).contains(v))
+                        .or(st.opacity)
+                }
+                _ => {}
+            }
+        }
+        st
+    }
+}
+
+/// What every diagram may carry besides its content.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Meta {
+    /// A title shown above the diagram.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// A title for people who cannot see the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acc_title: Option<String>,
+    /// A description for people who cannot see the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acc_descr: Option<String>,
+    /// Settings under Mermaid's names, such as `{"theme": "forest",
+    /// "themeVariables": {"lineColor": "#f00"}, "flowchart": {"curve":
+    /// "linear"}}`. Names Iteru does not know are ignored.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub config: Map<String, Value>,
+}
+
+// ---------------------------------------------------------------------------
+// Flowchart
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// The outline of a flowchart node. The names are Mermaid's.
+    #[derive(Default)]
+    pub enum NodeShape {
+        /// A box.
+        #[default]
+        Rect = "rect" | "rectangle" | "proc" | "process" | "square",
+        /// A box with rounded corners.
+        Rounded = "rounded" | "event",
+        /// A box with half-circle ends.
+        Stadium = "stadium" | "pill" | "terminal",
+        /// A box with a second line inside each side.
+        Subroutine = "fr-rect" | "subroutine" | "subprocess" | "subproc" | "framed-rectangle",
+        /// A standing cylinder.
+        Cylinder = "cyl" | "cylinder" | "db" | "database",
+        /// A circle.
+        Circle = "circle" | "circ",
+        /// A box with a notch cut into its left side.
+        Odd = "odd" | "asymmetric",
+        /// A diamond.
+        Diamond = "diamond" | "diam" | "decision" | "question" | "rhombus",
+        /// A hexagon.
+        Hexagon = "hex" | "hexagon" | "prepare",
+        /// A box leaning to the right.
+        LeanRight = "lean-r" | "lean-right" | "in-out" | "parallelogram",
+        /// A box leaning to the left.
+        LeanLeft = "lean-l" | "lean-left" | "out-in" | "parallelogram-alt",
+        /// A trapezoid, wider at the bottom.
+        Trapezoid = "trap-b" | "trapezoid" | "trapezoid-bottom" | "priority",
+        /// A trapezoid, wider at the top.
+        InvTrapezoid = "trap-t" | "inv-trapezoid" | "trapezoid-top" | "manual" | "trapezoid-alt",
+        /// A circle with a second circle around it.
+        DoubleCircle = "dbl-circ" | "double-circle",
+        /// Text without an outline.
+        Text = "text",
+        /// A small filled circle.
+        SmallCircle = "sm-circ" | "small-circle" | "start",
+        /// A filled circle with a ring around it.
+        FramedCircle = "fr-circ" | "framed-circle" | "stop",
+        /// A filled circle.
+        FilledCircle = "f-circ" | "filled-circle" | "junction",
+        /// A thick bar.
+        Fork = "fork" | "join",
+    }
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+/// A flowchart node.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Node {
+    /// The name edges and subgraphs use for the node.
+    pub id: String,
+    /// The text in the node. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the label is Markdown.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub markdown: bool,
+    /// The outline.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub shape: NodeShape,
+    /// Names of classes whose style the node takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Style of this node alone.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+    /// A link attached to the node. It is data and is never opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// A short text shown when pointing at the node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<String>,
+}
+
+string_enum! {
+    /// How the line of an edge is drawn.
+    #[derive(Default)]
+    pub enum EdgeLine {
+        /// A normal line.
+        #[default]
+        Solid = "solid" | "normal",
+        /// A dotted line.
+        Dotted = "dotted" | "dashed",
+        /// A thick line.
+        Thick = "thick",
+        /// No line: the edge only shapes the layout.
+        Invisible = "invisible",
+    }
+}
+
+string_enum! {
+    /// What is drawn at an end of an edge.
+    pub enum ArrowHead {
+        /// Nothing.
+        None = "none",
+        /// An arrowhead.
+        Arrow = "arrow" | "point",
+        /// A circle.
+        Circle = "circle",
+        /// A cross.
+        Cross = "cross",
+    }
+}
+
+fn arrow_default() -> ArrowHead {
+    ArrowHead::Arrow
+}
+
+fn arrow_none() -> ArrowHead {
+    ArrowHead::None
+}
+
+fn is_arrow(a: &ArrowHead) -> bool {
+    *a == ArrowHead::Arrow
+}
+
+fn is_no_arrow(a: &ArrowHead) -> bool {
+    *a == ArrowHead::None
+}
+
+fn one() -> u32 {
+    1
+}
+
+fn is_one(v: &u32) -> bool {
+    *v == 1
+}
+
+/// A connection between two flowchart nodes or subgraphs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Edge {
+    /// A name for the edge, if it needs one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The node or subgraph the edge starts at.
+    pub from: String,
+    /// The node or subgraph the edge ends at.
+    pub to: String,
+    /// The text on the edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the label is Markdown.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub markdown: bool,
+    /// How the line is drawn.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub line: EdgeLine,
+    /// What is drawn at the start. Nothing by default.
+    #[serde(default = "arrow_none", skip_serializing_if = "is_no_arrow")]
+    pub arrow_start: ArrowHead,
+    /// What is drawn at the end. An arrowhead by default.
+    #[serde(default = "arrow_default", skip_serializing_if = "is_arrow")]
+    pub arrow_end: ArrowHead,
+    /// The least number of ranks the edge spans, from 1.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub length: u32,
+    /// Style of this edge alone.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+impl Edge {
+    /// A plain arrow from one node to another.
+    pub fn new(from: impl Into<String>, to: impl Into<String>) -> Self {
+        Self {
+            id: None,
+            from: from.into(),
+            to: to.into(),
+            label: None,
+            markdown: false,
+            line: EdgeLine::Solid,
+            arrow_start: ArrowHead::None,
+            arrow_end: ArrowHead::Arrow,
+            length: 1,
+            style: Style::default(),
+        }
+    }
+}
+
+/// A frame around nodes and other subgraphs.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Subgraph {
+    /// The name edges and other subgraphs use for it.
+    pub id: String,
+    /// The title. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the title is Markdown.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub markdown: bool,
+    /// The direction inside, if it differs. It takes effect when no edge
+    /// joins a member to something outside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    /// The names of the nodes and subgraphs in it.
+    #[serde(default)]
+    pub members: Vec<String>,
+    /// Names of classes whose style the subgraph takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Style of this subgraph alone.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// A flowchart.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Flowchart {
+    /// The direction of flow.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub direction: Direction,
+    /// The nodes.
+    #[serde(default)]
+    pub nodes: Vec<Node>,
+    /// The edges.
+    #[serde(default)]
+    pub edges: Vec<Edge>,
+    /// The subgraphs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subgraphs: Vec<Subgraph>,
+    /// Styles by class name. The class "default" applies to every node.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Style>,
+    /// Style of every edge.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub edge_style: Style,
+}
+
+// ---------------------------------------------------------------------------
+// Sequence diagram
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// How a participant of a sequence diagram is drawn.
+    #[derive(Default)]
+    pub enum ParticipantKind {
+        /// A box.
+        #[default]
+        Participant = "participant",
+        /// A stick figure.
+        Actor = "actor",
+        /// A boundary symbol.
+        Boundary = "boundary",
+        /// A control symbol.
+        Control = "control",
+        /// An entity symbol.
+        Entity = "entity",
+        /// A database symbol.
+        Database = "database",
+        /// A stack of boxes.
+        Collections = "collections",
+        /// A queue symbol.
+        Queue = "queue",
+    }
+}
+
+/// Someone or something that sends and receives messages.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Participant {
+    /// The name messages use.
+    pub id: String,
+    /// The text shown. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// How it is drawn.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub kind: ParticipantKind,
+    /// A link attached to it. It is data and is never opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+}
+
+/// A frame around participants that belong together.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ParticipantBox {
+    /// The title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The fill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Color>,
+    /// The names of the participants in it. They must follow one another.
+    pub participants: Vec<String>,
+}
+
+string_enum! {
+    /// The line of a message.
+    #[derive(Default)]
+    pub enum MessageLine {
+        /// A solid line.
+        #[default]
+        Solid = "solid",
+        /// A dotted line, as for replies.
+        Dotted = "dotted" | "dashed",
+    }
+}
+
+string_enum! {
+    /// The end of a message.
+    #[derive(Default)]
+    pub enum MessageHead {
+        /// No arrowhead.
+        None = "none",
+        /// A filled arrowhead.
+        #[default]
+        Arrow = "arrow",
+        /// An open arrowhead, as for messages that do not wait.
+        Open = "open" | "async",
+        /// A cross, as for messages that are lost.
+        Cross = "cross",
+    }
+}
+
+string_enum! {
+    /// Where a note stands.
+    pub enum NotePosition {
+        /// Left of a participant.
+        LeftOf = "left-of",
+        /// Right of a participant.
+        RightOf = "right-of",
+        /// Over one participant or from one to another.
+        Over = "over",
+    }
+}
+
+string_enum! {
+    /// The kinds of frames around messages.
+    pub enum BlockKind {
+        /// Messages that repeat.
+        Loop = "loop",
+        /// One of several courses; further sections are "else".
+        Alt = "alt",
+        /// Messages that may happen.
+        Opt = "opt",
+        /// Courses at the same time; further sections are "and".
+        Par = "par",
+        /// Messages that must not be interrupted; further sections are "option".
+        Critical = "critical",
+        /// Messages that end the surrounding course.
+        Break = "break",
+        /// A coloured background.
+        Rect = "rect",
+    }
+}
+
+/// One part of a frame: a condition and what happens under it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Section {
+    /// The condition or description.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// What happens.
+    #[serde(default)]
+    pub events: Vec<SeqEvent>,
+}
+
+/// Something that happens in a sequence diagram, from top to bottom.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SeqEvent {
+    /// A message from one participant to another, or to itself.
+    Message {
+        /// The sender.
+        from: String,
+        /// The receiver.
+        to: String,
+        /// The text.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+        /// The line.
+        #[serde(default, skip_serializing_if = "is_default")]
+        line: MessageLine,
+        /// The end at the receiver.
+        #[serde(default, skip_serializing_if = "is_default")]
+        head: MessageHead,
+        /// Whether there is the same end at the sender too.
+        #[serde(default, skip_serializing_if = "is_false")]
+        both_ways: bool,
+        /// Whether the receiver becomes active.
+        #[serde(default, skip_serializing_if = "is_false")]
+        activate: bool,
+        /// Whether the sender stops being active.
+        #[serde(default, skip_serializing_if = "is_false")]
+        deactivate: bool,
+    },
+    /// A note.
+    Note {
+        /// Where it stands.
+        position: NotePosition,
+        /// One participant, or two for a note that spans from one to another.
+        participants: Vec<String>,
+        /// The text.
+        text: String,
+    },
+    /// A participant becomes active.
+    Activate {
+        /// Who.
+        participant: String,
+    },
+    /// A participant stops being active.
+    Deactivate {
+        /// Who.
+        participant: String,
+    },
+    /// A participant comes into being with the next message to it.
+    Create {
+        /// Who.
+        participant: String,
+    },
+    /// A participant ends with the next message to or from it.
+    Destroy {
+        /// Who.
+        participant: String,
+    },
+    /// A frame around messages.
+    Block {
+        /// The kind of frame.
+        kind: BlockKind,
+        /// Its parts. Only "alt", "par" and "critical" have more than one.
+        sections: Vec<Section>,
+        /// For "rect": the fill.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fill: Option<Color>,
+    },
+    /// Switches the numbering of messages on or off.
+    Autonumber {
+        /// Whether messages are numbered from here.
+        #[serde(default = "yes")]
+        on: bool,
+        /// The number of the next message.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<i64>,
+        /// The difference from one number to the next.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<i64>,
+    },
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A sequence diagram.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Sequence {
+    /// The participants from left to right. Every participant an event names
+    /// must be in this list; the Mermaid reader adds them as it meets them.
+    #[serde(default)]
+    pub participants: Vec<Participant>,
+    /// Frames around participants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boxes: Vec<ParticipantBox>,
+    /// What happens, from top to bottom.
+    #[serde(default)]
+    pub events: Vec<SeqEvent>,
+}
+
+// ---------------------------------------------------------------------------
+// Entity relationship diagram
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// A key role of an attribute.
+    pub enum AttributeKey {
+        /// Primary key.
+        Pk = "PK" | "pk",
+        /// Foreign key.
+        Fk = "FK" | "fk",
+        /// Unique key.
+        Uk = "UK" | "uk",
+    }
+}
+
+/// A row of an entity.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Attribute {
+    /// The data type.
+    #[serde(rename = "type")]
+    pub ty: String,
+    /// The name.
+    pub name: String,
+    /// Key roles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<AttributeKey>,
+    /// A remark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+}
+
+/// A thing data is kept about.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Entity {
+    /// The name relationships use.
+    pub id: String,
+    /// The text shown. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attributes: Vec<Attribute>,
+    /// Names of classes whose style the entity takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Style of this entity alone.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+string_enum! {
+    /// How many of one entity belong to one of the other.
+    pub enum Cardinality {
+        /// None or one.
+        ZeroOrOne = "zero-or-one" | "one-or-zero",
+        /// Exactly one.
+        ExactlyOne = "exactly-one" | "only-one" | "one",
+        /// Any number.
+        ZeroOrMore = "zero-or-more" | "zero-or-many" | "many",
+        /// At least one.
+        OneOrMore = "one-or-more" | "one-or-many",
+    }
+}
+
+/// A relationship between two entities.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Relationship {
+    /// The first entity.
+    pub from: String,
+    /// The second entity.
+    pub to: String,
+    /// How many of the first entity belong to one of the second.
+    pub from_cardinality: Cardinality,
+    /// How many of the second entity belong to one of the first.
+    pub to_cardinality: Cardinality,
+    /// Whether the second cannot exist without the first (a solid line).
+    #[serde(default = "yes")]
+    pub identifying: bool,
+    /// The text on the line.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+}
+
+/// An entity relationship diagram.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Er {
+    /// The direction of layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    /// The entities.
+    #[serde(default)]
+    pub entities: Vec<Entity>,
+    /// The relationships.
+    #[serde(default)]
+    pub relationships: Vec<Relationship>,
+    /// Styles by class name. The class "default" applies to every entity.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Style>,
+}
+
+// ---------------------------------------------------------------------------
+// All kinds
+// ---------------------------------------------------------------------------
+
+/// The content of a diagram, by kind.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Diagram {
+    /// A flowchart.
+    Flowchart(Flowchart),
+    /// A sequence diagram.
+    Sequence(Sequence),
+    /// An entity relationship diagram.
+    Er(Er),
+}
+
+/// The kinds of diagram as named in JSON.
+pub const KINDS: &[&str] = &["flowchart", "sequence", "er"];
+
+impl Diagram {
+    /// The kind as named in JSON.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Flowchart(_) => "flowchart",
+            Self::Sequence(_) => "sequence",
+            Self::Er(_) => "er",
+        }
+    }
+}
+
+/// A diagram with everything that belongs to it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Document {
+    /// Title, description and settings.
+    pub meta: Meta,
+    /// The content.
+    pub diagram: Diagram,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_css_style() {
+        let s = Style::from_css(
+            "fill:#f9f,stroke:rgb(1, 2, 3),stroke-width:4px;color:white,stroke-dasharray: 5 5,font-weight:bold, bogus:1, behavior:url(x)",
+        );
+        assert_eq!(s.fill, Some(Color::rgb(255, 153, 255)));
+        let st = s.stroke.unwrap();
+        assert_eq!(st.paint, Some(Color::rgb(1, 2, 3)));
+        assert_eq!(st.thickness, Some(4.0));
+        assert_eq!(st.dash, Some(vec![5.0, 5.0]));
+        assert_eq!(s.color, Some(Color::WHITE));
+        assert_eq!(s.weight, Some(700));
+    }
+
+    #[test]
+    fn enums_suggest() {
+        let e = serde_json::from_str::<NodeShape>("\"diamnd\"")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("did you mean \"diamond\""), "{e}");
+        assert_eq!(
+            serde_json::from_str::<NodeShape>("\"decision\"").unwrap(),
+            NodeShape::Diamond
+        );
+        assert_eq!(
+            serde_json::to_string(&NodeShape::Diamond).unwrap(),
+            "\"diamond\""
+        );
+    }
+}
