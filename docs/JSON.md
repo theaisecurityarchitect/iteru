@@ -7,7 +7,8 @@ prints the JSON Schema, and `iteru check` says what is wrong with a file.
 The rules are the same everywhere:
 
 - A diagram is one object. `"iteru": 1` is the version of the format and
-  `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie` or `gantt`.
+  `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt` or
+  `xychart`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -33,7 +34,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie` and `gantt`. Numbers are kept within sensible bounds. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt` and `xyChart`. Numbers are kept within sensible bounds. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -336,6 +337,52 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   a `click` that asks for a script to be called is ignored. The chart is
   always as wide as it needs to be for a time axis of 860 units; the
   tasks are not ordered or coloured by the date of today.
+
+## XY chart
+
+```json
+{
+  "iteru": 1,
+  "kind": "xychart",
+  "title": "Visitors and sales",
+  "x_axis": {"title": "Month", "categories": ["Jan", "Feb", "Mar"]},
+  "y_axis": {"title": "Thousands", "min": 0, "max": 80},
+  "series": [
+    {"type": "bar", "name": "Visitors", "values": [20, 35, 40]},
+    {"type": "bar", "name": "Buyers", "values": [5, 10, 10]},
+    {"type": "line", "name": "Plan", "values": [25, 30, 35]}
+  ]
+}
+```
+
+- A series is of the `type` `bar` or `line`. Its `values` stand at the places
+  along the x-axis, the first value at the first place. A value is a number
+  from -1e15 to 1e15.
+- The x-axis has `categories`, a name for each place, or `min` and `max`: then
+  the first place is `min`, the last is `max`, and round numbers are written
+  between them. With neither, the places have no names. A series must not
+  have more values than there are `categories`.
+- The y-axis runs from `min` to `max`. An end that is left out comes from the
+  values and is moved to a round number; a chart with bars then includes 0.
+  A bar or a point beyond an end that is given is drawn at that end.
+- The bars of several series stand side by side at each place. Lines are
+  drawn over the bars, with a dot on each value where there is room.
+- A series with a `name` gets an entry in a legend above the chart.
+- `horizontal` lays the chart on its side: the x-axis runs down the left and
+  the values run to the right.
+- Names along the x-axis that would run into each other are left out in
+  turn, and a line with far more values than the chart is wide is drawn
+  through the highest and lowest of them.
+- The settings in the group `xyChart` are `width` and `height` (700 and 500),
+  `showDataLabel` (the value at the end of each bar), `chartOrientation`
+  (`horizontal`), and for `xAxis` and `yAxis` each `showLabel`, `showTitle`,
+  `showTick`, `showAxisLine`, `labelFontSize` and `titleFontSize`. The theme
+  variables in the group `xyChart` are `plotColorPalette` (colours with
+  commas between them, one for each series), and for each axis
+  `xAxisLabelColor`, `xAxisTitleColor`, `xAxisTickColor` and `xAxisLineColor`
+  (and the same with `yAxis`).
+- From Mermaid text, `xychart` and `xychart-beta` start the chart, and
+  `horizontal` may follow on the same line.
 
 ## The scene
 

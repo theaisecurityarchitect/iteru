@@ -25,6 +25,9 @@ const MAX_PEN: f32 = 128.0;
 
 /// The most points one outline may have.
 const MAX_PATH_POINTS: usize = 200_000;
+/// A solid line of more straight pieces than twice this is drawn in parts
+/// of this many.
+const LINE_PART: usize = 1024;
 
 /// The picture being drawn: straight (not premultiplied) RGBA, row by row.
 struct Canvas {
@@ -223,39 +226,49 @@ fn tame(
 }
 
 impl Canvas {
-    /// Paints a path in one colour. `grow` is how far the paint may reach
-    /// beyond the points of the path (half the pen width, more at corners).
-    fn paint(&mut self, commands: &mut [Command], style: Style<'_>, grow: f32, color: Color) {
-        if color.a == 0 || commands.len() > MAX_PATH_POINTS {
-            return;
+    /// How much of each pixel a path covers. `grow` is how far the paint may
+    /// reach beyond the points of the path (half the pen width, more at
+    /// corners). Returns the sheet with where its corner lies in the
+    /// picture, its width and its height.
+    fn cover(
+        &self,
+        commands: &mut [Command],
+        style: Style<'_>,
+        grow: f32,
+    ) -> Option<(Vec<u8>, i64, i64, usize, usize)> {
+        if commands.len() > MAX_PATH_POINTS {
+            return None;
         }
         let (cw, ch) = (self.width as f32, self.height as f32);
         let lo = Vector::new(-OUTSIDE, -OUTSIDE);
         let hi = Vector::new(cw + OUTSIDE, ch + OUTSIDE);
-        let Some((x0, y0, x1, y1)) = tame(commands, lo, hi, None) else {
-            return;
-        };
+        let (x0, y0, x1, y1) = tame(commands, lo, hi, None)?;
         if x1 + grow < 0.0 || y1 + grow < 0.0 || x0 - grow > cw || y0 - grow > ch {
-            return;
+            return None;
         }
         // The shape is drawn at the corner of a sheet of its own size and
         // then laid onto the picture where it belongs. The move is by whole
         // pixels, so the edges come out the same.
         let (tx, ty) = ((x0 - grow).floor(), (y0 - grow).floor());
-        if tame(commands, lo, hi, Some(Vector::new(tx, ty))).is_none() {
-            return;
-        }
+        tame(commands, lo, hi, Some(Vector::new(tx, ty)))?;
         let mut mask = Mask::new(&*commands);
         mask.style(style);
         let (alpha, place) = mask.render();
         let (mw, mh) = (place.width as usize, place.height as usize);
         if mw == 0 || mh == 0 || alpha.len() < mw * mh {
-            return;
+            return None;
         }
-        let (left, top) = (
+        Some((
+            alpha,
             i64::from(place.left) + tx as i64,
             i64::from(place.top) + ty as i64,
-        );
+            mw,
+            mh,
+        ))
+    }
+
+    /// Lays a sheet of coverage onto the picture in one colour.
+    fn lay(&mut self, alpha: &[u8], left: i64, top: i64, mw: usize, mh: usize, color: Color) {
         for row in 0..mh {
             let y = top + row as i64;
             if y < 0 || y >= self.height as i64 {
@@ -276,7 +289,76 @@ impl Canvas {
         }
     }
 
-    fn shape(&mut self, s: &Shape) {
+    /// Paints a path in one colour.
+    fn paint(&mut self, commands: &mut [Command], style: Style<'_>, grow: f32, color: Color) {
+        if color.a == 0 {
+            return;
+        }
+        if let Some((alpha, left, top, mw, mh)) = self.cover(commands, style, grow) {
+            self.lay(&alpha, left, top, mw, mh, color);
+        }
+    }
+
+    /// Draws a long line of straight pieces a part at a time, so that the
+    /// clock can be asked in between. The parts are gathered on one sheet
+    /// and laid onto the picture together: where they overlap, a colour one
+    /// can see through is still painted once.
+    fn long_line(
+        &mut self,
+        commands: &[Command],
+        pen: &dyn Fn() -> PenStroke<'static>,
+        grow: f32,
+        color: Color,
+        deadline: &Deadline,
+    ) -> Result<()> {
+        if color.a == 0 || commands.len() > MAX_PATH_POINTS {
+            return Ok(());
+        }
+        let (w, h) = (self.width, self.height);
+        let mut sheet: Vec<u8> = Vec::new();
+        let mut start = 0;
+        while start + 1 < commands.len() {
+            deadline.check()?;
+            let end = (start + LINE_PART).min(commands.len());
+            let mut part: Vec<Command> = commands[start..end].to_vec();
+            if let Command::LineTo(p) = part[0] {
+                part[0] = Command::MoveTo(p);
+            }
+            if let Some((alpha, left, top, mw, mh)) =
+                self.cover(&mut part, Style::Stroke(pen()), grow)
+            {
+                if sheet.is_empty() {
+                    sheet = vec![0; w * h];
+                }
+                for row in 0..mh {
+                    let y = top + row as i64;
+                    if y < 0 || y >= h as i64 {
+                        continue;
+                    }
+                    for col in 0..mw {
+                        let x = left + col as i64;
+                        if x < 0 || x >= w as i64 {
+                            continue;
+                        }
+                        let at = y as usize * w + x as usize;
+                        sheet[at] = sheet[at].max(alpha[row * mw + col]);
+                    }
+                }
+            }
+            if end == commands.len() {
+                break;
+            }
+            // The next part begins one piece back, so that the corner
+            // between two parts is drawn as a corner.
+            start = end - 2;
+        }
+        if !sheet.is_empty() {
+            self.lay(&sheet, 0, 0, w, h, color);
+        }
+        Ok(())
+    }
+
+    fn shape(&mut self, s: &Shape, deadline: &Deadline) -> Result<()> {
         let map = Map {
             scale: self.scale,
             turn: None,
@@ -291,11 +373,6 @@ impl Canvas {
             && st.thickness > 0.0
         {
             let width = ((st.thickness * self.scale) as f32).min(MAX_PEN);
-            let mut pen = PenStroke::new(width);
-            if st.round {
-                pen.cap(Cap::Round);
-                pen.join(Join::Round);
-            }
             // A pattern shorter than half a pixel would show as a grey line
             // at best; it is drawn solid.
             let mut dash: Vec<f32> = Vec::new();
@@ -303,17 +380,31 @@ impl Canvas {
             if pattern.iter().sum::<f64>() * self.scale >= 0.5 {
                 dash = pattern.iter().map(|v| (*v * self.scale) as f32).collect();
             }
-            if !dash.is_empty() {
-                pen.dash(&dash, 0.0);
-            }
+            let round = st.round;
+            let solid = || {
+                let mut pen = PenStroke::new(width);
+                if round {
+                    pen.cap(Cap::Round);
+                    pen.join(Join::Round);
+                }
+                pen
+            };
             // A mitred corner reaches out up to the mitre limit of 4 half widths.
-            self.paint(
-                &mut commands,
-                Style::Stroke(pen),
-                width * 2.0 + 1.0,
-                st.paint,
-            );
+            let grow = width * 2.0 + 1.0;
+            let straight = commands
+                .iter()
+                .all(|c| matches!(c, Command::MoveTo(_) | Command::LineTo(_)));
+            if dash.is_empty() && straight && commands.len() > 2 * LINE_PART {
+                self.long_line(&commands, &solid, grow, st.paint, deadline)?;
+            } else {
+                let mut pen = solid();
+                if !dash.is_empty() {
+                    pen.dash(&dash, 0.0);
+                }
+                self.paint(&mut commands, Style::Stroke(pen), grow, st.paint);
+            }
         }
+        Ok(())
     }
 
     fn text(&mut self, t: &TextLine) {
@@ -392,7 +483,7 @@ impl Canvas {
             deadline.check()?;
             match item {
                 Item::Group(g) => self.items(&g.items, depth + 1, deadline)?,
-                Item::Shape(s) => self.shape(s),
+                Item::Shape(s) => self.shape(s, deadline)?,
                 Item::Text(t) => self.text(t),
             }
         }

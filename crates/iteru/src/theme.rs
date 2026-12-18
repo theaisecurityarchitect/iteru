@@ -506,6 +506,20 @@ impl Theme {
         }
     }
 
+    /// The colour of the series `i` of a chart: strong colours that can be
+    /// told apart as thin lines too, lighter ones on a dark background.
+    pub fn series_colour(&self, i: usize) -> Color {
+        const LIGHT: [u32; 10] = [
+            0x3b6fd4, 0xe8743b, 0x19a979, 0xd14b8f, 0x945ecf, 0x13a4b4, 0xd9a013, 0x6c8893,
+            0xe05252, 0x2f4f8f,
+        ];
+        const DARK: [u32; 10] = [
+            0x6ea8fe, 0xffa366, 0x4fd1a5, 0xf27fb5, 0xb794f4, 0x4fd1e0, 0xffd166, 0xa0b3bd,
+            0xff8a8a, 0x8fb8de,
+        ];
+        c(if self.dark { DARK } else { LIGHT }[i % 10])
+    }
+
     /// The theme with a name, changed by theme variables. An unknown name
     /// gives the default theme.
     pub fn resolve(name: &str, vars: &Map<String, Value>) -> Self {
@@ -835,7 +849,13 @@ impl Default for Config {
     }
 }
 
-fn num(map: Option<&Map<String, Value>>, key: &str, default: f64, min: f64, max: f64) -> f64 {
+pub(crate) fn num(
+    map: Option<&Map<String, Value>>,
+    key: &str,
+    default: f64,
+    min: f64,
+    max: f64,
+) -> f64 {
     map.and_then(|m| m.get(key))
         .and_then(|v| match v {
             Value::Number(n) => n.as_f64(),
@@ -854,7 +874,7 @@ fn text_of(map: Option<&Map<String, Value>>, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn flag(map: Option<&Map<String, Value>>, key: &str, default: bool) -> bool {
+pub(crate) fn flag(map: Option<&Map<String, Value>>, key: &str, default: bool) -> bool {
     map.and_then(|m| m.get(key))
         .and_then(|v| match v {
             Value::Bool(b) => Some(*b),

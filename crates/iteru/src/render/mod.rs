@@ -16,6 +16,7 @@ mod gantt;
 mod pie;
 mod sequence;
 mod state;
+mod xychart;
 
 /// Draws a diagram.
 pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
@@ -29,6 +30,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::State(s) => state::draw(s, &cfg, limits, &deadline)?,
         Diagram::Pie(p) => pie::draw(p, &cfg, &deadline)?,
         Diagram::Gantt(g) => gantt::draw(g, &cfg, limits, &deadline)?,
+        Diagram::XyChart(x) => xychart::draw(x, &cfg, &doc.meta.config, &deadline)?,
     };
     // The title stands above the diagram, centred.
     if let Some(title) = doc.meta.title.as_deref().filter(|t| !t.trim().is_empty()) {

@@ -15,6 +15,7 @@ const CLASS: &str = include_str!("fixtures/class.mmd");
 const STATE: &str = include_str!("fixtures/state.mmd");
 const PIE: &str = include_str!("fixtures/pie.mmd");
 const GANTT: &str = include_str!("fixtures/gantt.mmd");
+const XYCHART: &str = include_str!("fixtures/xychart.mmd");
 
 const ALL: &[(&str, &str)] = &[
     ("flowchart", FLOWCHART),
@@ -25,6 +26,7 @@ const ALL: &[(&str, &str)] = &[
     ("state", STATE),
     ("pie", PIE),
     ("gantt", GANTT),
+    ("xychart", XYCHART),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -916,4 +918,195 @@ fn gantt_charts_at_the_edges() {
         "{svg}"
     );
     assert!(scene.height < 400.0 && scene.width < 2000.0);
+}
+
+/// The boxes of the shapes of each series, by the name of the series.
+fn series_of(scene: &Scene) -> Vec<(String, Vec<iteru::geom::Rect>)> {
+    let mut nodes = Vec::new();
+    groups(&scene.items, Role::Node, &mut nodes);
+    nodes
+        .iter()
+        .map(|g| {
+            let boxes = g
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Shape(s) => s.geom.bounds(),
+                    _ => None,
+                })
+                .collect();
+            (g.id.clone().unwrap(), boxes)
+        })
+        .collect()
+}
+
+#[test]
+fn xy_chart_shows_what_was_written() {
+    let scene = scene_of(XYCHART);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "Visitors and sales",
+        "Month",
+        "Thousands",
+        "Jan",
+        "Apr (fair)",
+        "Jun",
+        "Visitors",
+        "Buyers",
+        "Plan",
+        // The marks of the axis and the values on the bars.
+        "0",
+        "10",
+        "80",
+        "35",
+        "5",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    assert!(!xml.text.contains("counted"));
+    // The title of the axis of the values stands upright.
+    assert!(svg.contains("rotate(-90"), "{svg}");
+
+    let series = series_of(&scene);
+    let names: Vec<&str> = series.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["Visitors", "Buyers", "Plan"]);
+    let (visitors, buyers, plan) = (&series[0].1, &series[1].1, &series[2].1);
+    assert_eq!((visitors.len(), buyers.len()), (6, 6));
+    let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    // All bars stand on one line, and their heights are as the values.
+    let floor = visitors[0].y + visitors[0].h;
+    let unit = visitors[0].h / 20.0;
+    for (boxes, values) in [
+        (visitors, [20.0, 35.0, 40.0, 80.0, 60.0, 30.0]),
+        (buyers, [5.0, 10.0, 10.0, 40.0, 20.0, 10.0]),
+    ] {
+        for (b, v) in boxes.iter().zip(values) {
+            assert!(near(b.y + b.h, floor), "{b:?}");
+            assert!(near(b.h, v * unit), "{b:?} for {v}");
+        }
+    }
+    // The bars of one month stand side by side, the months in a row.
+    for i in 0..6 {
+        assert!(near(buyers[i].x, visitors[i].x + visitors[i].w));
+        assert!(near(buyers[i].w, visitors[i].w));
+        if i > 0 {
+            assert!(visitors[i].x > buyers[i - 1].x + buyers[i - 1].w);
+        }
+    }
+    // The line runs over the middle of each month, at the height of its
+    // values: its box reaches from the lowest to the highest.
+    let line = plan[0];
+    assert!(near(line.x, buyers[0].x) && near(line.x + line.w, buyers[5].x));
+    assert!(near(line.h, 35.0 * unit) && near(line.y + line.h, floor - 25.0 * unit));
+    // A dot for each value of the line.
+    assert_eq!(plan.len(), 7);
+
+    // The same picture comes from the JSON form.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(XYCHART, &limits).unwrap();
+    let json = doc.to_json();
+    assert!(json.contains("\"type\": \"bar\"") && json.contains("\"categories\""));
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+
+    // Lying down, the bars start at one line on the left and are as long as
+    // the values.
+    let lying = iteru::read(
+        &json.replace(
+            "\"kind\": \"xychart\",",
+            "\"kind\": \"xychart\", \"horizontal\": true,",
+        ),
+        &limits,
+    )
+    .unwrap();
+    let scene = iteru::render(&lying, &limits).unwrap();
+    let series = series_of(&scene);
+    let visitors = &series[0].1;
+    let unit = visitors[0].w / 20.0;
+    for (b, v) in visitors.iter().zip([20.0, 35.0, 40.0, 80.0, 60.0, 30.0]) {
+        assert!(near(b.x, visitors[0].x) && near(b.w, v * unit), "{b:?}");
+    }
+    assert!(visitors[1].y > visitors[0].y);
+    let png = read_png(&scene.to_png(1.0, &limits).unwrap());
+    assert!(png.width > 600 && png.height > 400);
+}
+
+#[test]
+fn xy_charts_at_the_edges() {
+    let limits = Limits::default();
+    let draw = |body: &str| {
+        let src = format!(r#"{{"iteru":1,"kind":"xychart",{body}}}"#);
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        let xml = read_xml(&svg).unwrap();
+        check_svg_is_harmless(&xml).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}: {svg}");
+        assert!(scene.width < 4200.0 && scene.height < 1500.0, "{src}");
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+        (scene, xml)
+    };
+    // Nothing at all, series of nothing, and one value.
+    draw(r#""series":[]"#);
+    draw(r#""series":[{"type":"bar","values":[]},{"type":"line","values":[]}]"#);
+    let (scene, _) = draw(r#""series":[{"type":"line","values":[3]}]"#);
+    assert_eq!(series_of(&scene)[0].1.len(), 1);
+    assert_eq!(series_of(&scene)[0].0, "series 1");
+    // Values that are all the same, all nothing, very large, very small,
+    // and on both sides of nothing.
+    for values in [
+        "[5,5,5]",
+        "[0,0]",
+        "[1e15,-1e15]",
+        "[1e-300,2e-300]",
+        "[1e15,1e15]",
+        "[-3,-2,-1]",
+        "[0.1,0.2,0.30000000000000004]",
+    ] {
+        for kind in ["bar", "line"] {
+            for extra in ["", r#""horizontal":true,"#] {
+                draw(&format!(
+                    r#"{extra}"series":[{{"type":"{kind}","values":{values}}}]"#
+                ));
+            }
+        }
+    }
+    // A range the values do not fit into: the bars end at its edges.
+    let (scene, _) =
+        draw(r#""y_axis":{"min":10,"max":20},"series":[{"type":"bar","values":[0,15,40,-5]}]"#);
+    let bars = &series_of(&scene)[0].1;
+    assert_eq!(bars[0].h, 0.0);
+    assert!(bars[2].h > bars[1].h * 1.9 && bars[2].h < bars[1].h * 2.1);
+    assert!((bars[2].y + bars[2].h - (bars[1].y + bars[1].h)).abs() < 0.01);
+    // Numbers along the x-axis, from the first value to the last.
+    let (_, xml) = draw(
+        r#""x_axis":{"title":"Height","min":150,"max":200},"series":[{"type":"line","values":[1,4,9,4,1,0]}]"#,
+    );
+    assert!(xml.text.contains("150") && xml.text.contains("200") && xml.text.contains("Height"));
+    // More names than have room: some are left out, none overlap.
+    let names: Vec<String> = (0..300).map(|i| format!("\"name {i}\"")).collect();
+    let values: Vec<String> = (0..300).map(|i| (i % 17).to_string()).collect();
+    let (scene, xml) = draw(&format!(
+        r#""x_axis":{{"categories":[{}]}},"series":[{{"type":"bar","values":[{}]}}]"#,
+        names.join(","),
+        values.join(",")
+    ));
+    assert!(xml.text.contains("name 0") && !xml.text.contains("name 1 "));
+    assert!(xml.text.matches("name ").count() < 20);
+    assert_eq!(series_of(&scene)[0].1.len(), 300);
+    // What a label holds is text.
+    let (_, xml) = draw(
+        r#""title":"<b>Bold</b>","x_axis":{"title":"<script>alert(1)</script>X","categories":["<img src=x onerror=alert(2)>A & B"]},"series":[{"type":"bar","name":"<i>N</i><script>alert(3)</script>","values":[1]}]"#,
+    );
+    assert!(xml.text.contains("A & B") && !xml.text.contains("alert"));
+    // Settings and theme variables are taken and kept in bounds.
+    let (scene, xml) = draw(
+        r##""config":{"theme":"dark","xyChart":{"width":99999,"height":-1,"chartOrientation":"horizontal","showDataLabel":"true","xAxis":{"showLabel":false,"labelFontSize":900},"yAxis":{"showTick":false,"showAxisLine":false,"titleFontSize":"x"}},"themeVariables":{"xyChart":{"plotColorPalette":"#123456, nonsense ,#abcdef","yAxisLabelColor":"#00ff00"}}},"x_axis":{"categories":["Hidden"]},"series":[{"type":"bar","values":[1]},{"type":"line","values":[2]}]"##,
+    );
+    let svg = scene.to_svg();
+    assert!(svg.contains("#123456") && svg.contains("#abcdef") && svg.contains("#00ff00"));
+    assert!(!xml.text.contains("Hidden"));
+    assert!(scene.width > 3000.0 && scene.width < 4200.0 && scene.height < 300.0);
 }

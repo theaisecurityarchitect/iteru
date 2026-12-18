@@ -17,6 +17,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/state.mmd"),
     include_str!("fixtures/pie.mmd"),
     include_str!("fixtures/gantt.mmd"),
+    include_str!("fixtures/xychart.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -651,6 +652,15 @@ fn mutated_diagrams_do_no_harm() {
         "stateDiagram-v2\n",
         "pie ",
         "gantt\n",
+        "xychart-beta\n",
+        "x-axis ",
+        "y-axis ",
+        " --> ",
+        "bar [",
+        "line [",
+        "1e308, ",
+        "-0, ",
+        "horizontal",
         "dateFormat ",
         "axisFormat %",
         "tickInterval 1",
@@ -1471,4 +1481,194 @@ fn gantt_charts_are_checked_and_bounded() {
         Err(e) => panic!("{e}"),
     }
     assert!(started.elapsed() < d.max_time);
+}
+
+#[test]
+fn xy_charts_are_checked_and_bounded() {
+    let few = Limits {
+        max_nodes: 2,
+        max_layout_points: 5,
+        max_label_chars: 30,
+        ..Limits::default()
+    };
+    let read = |src: &str| iteru::read(src, &few).map(|_| ());
+    is_limit_of(read("xychart\n bar [1]\n bar [1]\n line [1]"), "series");
+    is_limit_of(read("xychart\n bar [1,2,3]\n line [1,2,3]"), "values");
+    is_limit_of(read("xychart\n x-axis [a,b,c,d,e,f]"), "names");
+    let long = "x".repeat(31);
+    is_limit_of(read(&format!("xychart\n x-axis [{long}]")), "length of");
+    is_limit_of(read(&format!("xychart\n y-axis \"{long}\"")), "length of");
+    is_limit_of(read(&format!("xychart\n bar \"{long}\" [1]")), "length of");
+    let json = |body: &str| {
+        iteru::read(&format!(r#"{{"iteru":1,"kind":"xychart",{body}}}"#), &few).map(|_| ())
+    };
+    let one = r#"{"type":"bar","values":[1]}"#;
+    is_limit_of(json(&format!(r#""series":[{one},{one},{one}]"#)), "series");
+    is_limit_of(
+        json(r#""series":[{"type":"bar","values":[1,2,3,4,5,6]}]"#),
+        "values",
+    );
+    is_limit_of(
+        json(r#""x_axis":{"categories":["a","b","c","d","e","f"]},"series":[]"#),
+        "names",
+    );
+
+    let d = Limits::default();
+    let problem = |body: &str| {
+        let src = format!(r#"{{"iteru":1,"kind":"xychart",{body}}}"#);
+        match iteru::read(&src, &d) {
+            Err(Error::Input(p)) => p[0].clone(),
+            Err(e) => panic!("{e}"),
+            Ok(_) => panic!("read: {src}"),
+        }
+    };
+    for (body, path) in [
+        (
+            r#""series":[{"type":"bar","values":[1,1e16]}]"#,
+            "/series/0/values/1",
+        ),
+        (r#""y_axis":{"min":5,"max":5},"series":[]"#, "/y_axis"),
+        (r#""y_axis":{"min":5,"max":1},"series":[]"#, "/y_axis"),
+        (r#""y_axis":{"max":-1e16},"series":[]"#, "/y_axis/max"),
+        (
+            r#""y_axis":{"categories":["a"]},"series":[]"#,
+            "/y_axis/categories",
+        ),
+        (
+            r#""x_axis":{"categories":["a"],"min":1,"max":2},"series":[]"#,
+            "/x_axis",
+        ),
+        (
+            r#""x_axis":{"categories":["a"]},"series":[{"type":"line","values":[1]},{"type":"line","values":[1,2]}]"#,
+            "/series/1/values",
+        ),
+        (
+            r#""series":[{"type":"area","values":[1]}]"#,
+            "/series/0/type",
+        ),
+        (r#""series":[{"values":[1]}]"#, "/series/0"),
+        (
+            r#""series":[{"type":"bar","values":["1"]}]"#,
+            "/series/0/values/0",
+        ),
+        (
+            r#""series":[{"type":"bar","values":[null]}]"#,
+            "/series/0/values/0",
+        ),
+    ] {
+        let p = problem(body);
+        assert_eq!(p.path, path, "{}: {body}", p.message);
+    }
+    let p = problem(r#""xAxis":{},"series":[]"#);
+    assert_eq!(p.hint.as_deref(), Some("did you mean \"x_axis\"?"));
+    let p = problem(r#""series":[{"type":"bar","label":"a","values":[1]}]"#);
+    assert!(p.message.contains("unknown field"), "{}", p.message);
+
+    // From text the problem is shown where it was written.
+    let at = |src: &str| match iteru::read(src, &d) {
+        Err(Error::Input(p)) => (p[0].line, p[0].column),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(at("xychart\n x-axis [a]\n\n  bar [1, 2]"), (4, 3));
+    assert_eq!(at("xychart\n y-axis 5 --> 1\n bar [1]"), (2, 2));
+    assert_eq!(at("xychart\n bar [1, 1e300]"), (2, 2));
+
+    // As many values as are allowed are drawn in time, or refused for a
+    // limit, and never anything else.
+    for kind in ["bar", "line"] {
+        let values: Vec<String> = (0..50_000)
+            .map(|i| ((i * 7919) % 1000).to_string())
+            .collect();
+        let names: Vec<String> = (0..50_000).map(|i| format!("n{i}")).collect();
+        let src = format!(
+            "xychart\n x-axis [{}]\n {kind} [{}]\n {kind} [{}]\n",
+            names.join(","),
+            values.join(","),
+            values.join(",")
+        );
+        let started = std::time::Instant::now();
+        match draw(&src, &d) {
+            Ok(scene) => {
+                assert!(scene.width <= d.max_dimension);
+                read_png(&scene.to_png(1.0, &d).unwrap());
+            }
+            Err(Error::Limit(_)) => {}
+            Err(e) => panic!("{e}"),
+        }
+        assert!(started.elapsed() < d.max_time, "{kind}");
+    }
+    let mut src = String::from("xychart\n");
+    for i in 0..2000 {
+        src.push_str(&format!(" bar \"series {i}\" [{}, {}]\n", i % 9, i % 5));
+    }
+    let started = std::time::Instant::now();
+    match draw(&src, &d) {
+        Ok(scene) => assert!(scene.height <= d.max_dimension),
+        Err(Error::Limit(_)) => {}
+        Err(e) => panic!("{e}"),
+    }
+    assert!(started.elapsed() < d.max_time);
+}
+
+#[test]
+fn a_very_long_line_is_painted_in_time_and_once() {
+    use iteru::geom::{Color, Point};
+    use iteru::scene::{Geom, Item, Scene, Shape, Stroke};
+    let zigzag = |n: usize, w: f64, h: f64| -> Vec<Point> {
+        (0..n)
+            .map(|i| Point::new(i as f64 * w / n as f64, if i % 2 == 0 { 0.0 } else { h }))
+            .collect()
+    };
+    let scene = |points: Vec<Point>, paint: &str, w: f64, h: f64| Scene {
+        width: w,
+        height: h,
+        background: Color::parse("#ffffff"),
+        kind: String::new(),
+        title: None,
+        description: None,
+        items: vec![Item::Shape(Shape::new(
+            Geom::Polyline { points },
+            None,
+            Some(Stroke::new(Color::parse(paint).unwrap(), 2.0)),
+        ))],
+    };
+    // A colour one can see through is painted once everywhere, also where
+    // the parts the line is drawn in overlap: half red over white never
+    // gets darker than half.
+    let limits = Limits::default();
+    let s = scene(zigzag(6000, 300.0, 40.0), "#ff000080", 300.0, 40.0);
+    let png = read_png(&s.to_png(1.0, &limits).unwrap());
+    let mut painted = 0;
+    for px in png.data.chunks(4) {
+        assert!(px[1] >= 126, "painted twice: {px:?}");
+        if px[1] < 250 {
+            painted += 1;
+        }
+    }
+    assert!(painted > 300 * 40 / 2, "{painted}");
+    // The same picture as when the line is short enough to be drawn at once.
+    let short = scene(zigzag(1500, 300.0, 40.0), "#000000", 300.0, 40.0);
+    let png = read_png(&short.to_png(1.0, &limits).unwrap());
+    assert!(png.data.chunks(4).filter(|px| px[0] < 128).count() > 1000);
+
+    // Far more ink than there is time for: the clock is asked while the
+    // line is drawn.
+    let quick = Limits {
+        max_time: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    let s = scene(zigzag(150_000, 2000.0, 2000.0), "#000000", 2000.0, 2000.0);
+    let started = Instant::now();
+    match s.to_png(1.0, &quick) {
+        Ok(bytes) => {
+            read_png(&bytes);
+        }
+        Err(Error::Limit(m)) => assert!(m.contains("time"), "{m}"),
+        Err(e) => panic!("{e}"),
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
 }

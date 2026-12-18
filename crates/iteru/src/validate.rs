@@ -7,7 +7,7 @@ use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
     ClassDiagram, Diagram, Document, Er, Flowchart, NotePosition, Pie, SeqEvent, Sequence,
-    StateDiagram, StateKind, Style,
+    StateDiagram, StateKind, Style, XyChart,
 };
 
 /// The longest name a node, participant or class may have, in characters.
@@ -901,6 +901,90 @@ impl Checker<'_> {
     }
 }
 
+impl Checker<'_> {
+    fn xychart(&mut self, d: &XyChart) -> Result<()> {
+        Limits::check(
+            "the number of series",
+            d.series.len(),
+            self.limits.max_nodes,
+        )?;
+        Limits::check(
+            "the number of values",
+            d.series.iter().map(|s| s.values.len()).sum(),
+            self.limits.max_layout_points,
+        )?;
+        Limits::check(
+            "the number of names on the axis",
+            d.x_axis.categories.len(),
+            self.limits.max_layout_points,
+        )?;
+        for (name, axis) in [("x_axis", &d.x_axis), ("y_axis", &d.y_axis)] {
+            self.opt_label(&format!("/{name}/title"), axis.title.as_ref())?;
+            for (end, v) in [("min", axis.min), ("max", axis.max)] {
+                if v.is_some_and(|v| v.is_nan() || v.abs() > MAX_SLICE_VALUE) {
+                    self.problem(
+                        format!("/{name}/{end}"),
+                        "an end of an axis is a number from -1e15 to 1e15".into(),
+                        None,
+                    );
+                }
+            }
+            if let (Some(min), Some(max)) = (axis.min, axis.max)
+                && (min.is_nan() || max.is_nan() || max - min <= min.abs().max(max.abs()) * 1e-9)
+            {
+                self.problem(
+                    format!("/{name}"),
+                    "the axis must end above where it starts".into(),
+                    Some("give \"min\" a smaller number than \"max\"".into()),
+                );
+            }
+        }
+        if !d.y_axis.categories.is_empty() {
+            self.problem(
+                "/y_axis/categories".into(),
+                "the y-axis has numbers, not names".into(),
+                Some("give the names to \"x_axis\"; for bars that lie, set \"horizontal\"".into()),
+            );
+        }
+        let names = d.x_axis.categories.len();
+        if names > 0 && (d.x_axis.min.is_some() || d.x_axis.max.is_some()) {
+            self.problem(
+                "/x_axis".into(),
+                "the x-axis has names or a range of numbers, not both".into(),
+                Some("leave out \"categories\", or \"min\" and \"max\"".into()),
+            );
+        }
+        for (i, c) in d.x_axis.categories.iter().enumerate() {
+            self.label(&format!("/x_axis/categories/{i}"), c)?;
+        }
+        for (i, s) in d.series.iter().enumerate() {
+            self.opt_label(&format!("/series/{i}/name"), s.name.as_ref())?;
+            if let Some(j) = s
+                .values
+                .iter()
+                .position(|v| v.is_nan() || v.abs() > MAX_SLICE_VALUE)
+            {
+                self.problem(
+                    format!("/series/{i}/values/{j}"),
+                    "a value is a number from -1e15 to 1e15".into(),
+                    None,
+                );
+            }
+            if names > 0 && s.values.len() > names {
+                self.problem(
+                    format!("/series/{i}/values"),
+                    format!(
+                        "the series has {} values, but the x-axis has only {names} names",
+                        s.values.len()
+                    ),
+                    Some("give the x-axis a name for each value".into()),
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The largest value a slice of a pie chart may have.
 pub const MAX_SLICE_VALUE: f64 = 1e15;
 
@@ -928,6 +1012,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::Class(d) => c.class(d)?,
         Diagram::State(d) => c.state(d)?,
         Diagram::Pie(p) => c.pie(p)?,
+        Diagram::XyChart(x) => c.xychart(x)?,
         Diagram::Gantt(g) => {
             let deadline = crate::limits::Deadline::start(limits.max_time);
             match crate::gantt::schedule(g, limits, &deadline) {

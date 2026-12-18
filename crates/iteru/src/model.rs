@@ -1212,6 +1212,73 @@ pub struct Pie {
 }
 
 // ---------------------------------------------------------------------------
+// XY chart
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// How a series of values is drawn.
+    pub enum SeriesType {
+        /// A bar for each value.
+        Bar = "bar",
+        /// A line through the values.
+        Line = "line",
+    }
+}
+
+/// An axis of an XY chart.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct XyAxis {
+    /// The text along the axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The names of the places along the x-axis, one for each value of a
+    /// series. Not for the y-axis.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
+    /// Where the axis starts. Without it, the values decide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    /// Where the axis ends. Without it, the values decide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+}
+
+/// A series of values in an XY chart.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct XySeries {
+    /// Bars or a line.
+    #[serde(rename = "type")]
+    pub kind: SeriesType,
+    /// The name in the legend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The values, one for each place along the x-axis.
+    #[serde(default)]
+    pub values: Vec<f64>,
+}
+
+/// An XY chart: bars and lines over two axes.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct XyChart {
+    /// Whether the bars lie: the x-axis runs down the left side and the
+    /// values run to the right.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub horizontal: bool,
+    /// The axis the series run along.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub x_axis: XyAxis,
+    /// The axis of the values.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub y_axis: XyAxis,
+    /// The series, drawn in this order.
+    #[serde(default)]
+    pub series: Vec<XySeries>,
+}
+
+// ---------------------------------------------------------------------------
 // Gantt chart
 // ---------------------------------------------------------------------------
 
@@ -1371,6 +1438,8 @@ pub enum Diagram {
     Pie(Pie),
     /// A Gantt chart.
     Gantt(Gantt),
+    /// An XY chart.
+    XyChart(XyChart),
 }
 
 /// The kinds of diagram as named in JSON.
@@ -1382,6 +1451,7 @@ pub const KINDS: &[&str] = &[
     "state",
     "pie",
     "gantt",
+    "xychart",
 ];
 
 impl Diagram {
@@ -1395,6 +1465,7 @@ impl Diagram {
             Self::State(_) => "state",
             Self::Pie(_) => "pie",
             Self::Gantt(_) => "gantt",
+            Self::XyChart(_) => "xychart",
         }
     }
 }
