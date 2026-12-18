@@ -73,8 +73,16 @@ pub(super) fn draw(
     );
     let opacity = num(vars, "curveOpacity", 0.5, 0.0, 1.0);
     let curve_width = num(vars, "curveStrokeWidth", 2.0, 0.0, 20.0);
-    let label_style = TextStyle::new(num(vars, "axisLabelFontSize", 12.0, 4.0, 96.0), theme.text);
-    let legend_style = TextStyle::new(num(vars, "legendFontSize", 12.0, 4.0, 96.0), theme.text);
+    // No text is larger than an eighth of the chart.
+    let most = (width.min(height) / 8.0).max(4.0);
+    let label_style = TextStyle::new(
+        num(vars, "axisLabelFontSize", 12.0, 4.0, 96.0).min(most),
+        theme.text,
+    );
+    let legend_style = TextStyle::new(
+        num(vars, "legendFontSize", 12.0, 4.0, 96.0).min(most),
+        theme.text,
+    );
     let square = num(vars, "legendBoxSize", 12.0, 2.0, 100.0);
 
     let n = r.axes.len();
@@ -87,15 +95,8 @@ pub(super) fn draw(
         let (cos, sin) = dir(i);
         Point::new(far * cos, far * sin)
     };
-    let min = r.min.unwrap_or(0.0);
-    let highest = r
-        .series
-        .iter()
-        .flat_map(|s| &s.values)
-        .copied()
-        .filter(|v| v.is_finite())
-        .fold(f64::NEG_INFINITY, f64::max);
-    let mut max = r.max.unwrap_or(highest);
+    let min = r.floor();
+    let mut max = r.max.or(r.highest()).unwrap_or(f64::NEG_INFINITY);
     if !(max - min > min.abs().max(max.abs()) * 1e-9 && max - min >= 1e-290) {
         // Nothing to tell apart: any rim will do.
         max = min + min.abs().max(1.0);

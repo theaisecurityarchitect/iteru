@@ -88,7 +88,7 @@ impl Deadline {
     pub fn check(&self) -> Result<()> {
         if self.passed() {
             Err(Error::Limit(format!(
-                "layout time is limited to {} ms",
+                "the time to draw one diagram is limited to {} ms",
                 self.max.as_millis()
             )))
         } else {

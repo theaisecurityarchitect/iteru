@@ -594,6 +594,10 @@ fn as_written(key: &str) -> String {
         "week_start" => "weekday".to_string(),
         "x_axis" => "x-axis".to_string(),
         "y_axis" => "y-axis".to_string(),
+        "top_right" => "quadrant-1".to_string(),
+        "top_left" => "quadrant-2".to_string(),
+        "bottom_left" => "quadrant-3".to_string(),
+        "bottom_right" => "quadrant-4".to_string(),
         _ => {
             // tick_interval is written tickInterval.
             let mut out = String::with_capacity(key.len());
@@ -627,7 +631,12 @@ fn in_words(path: &str, doc: &Document) -> String {
         match (seg.parse::<usize>(), list.take()) {
             (Ok(i), Some(name)) => {
                 let one = if name == "series" {
-                    name.clone()
+                    // A radar chart calls them curves.
+                    if matches!(doc.diagram, crate::model::Diagram::Radar(_)) {
+                        "curve".to_string()
+                    } else {
+                        name.clone()
+                    }
                 } else if name == "axes" {
                     "axis".to_string()
                 } else if let Some(stem) = name.strip_suffix("ies") {
@@ -807,6 +816,24 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
                     })
                     .collect(),
             ),
+            // A text that is too long: say where it was written.
+            Error::Limit(message) => {
+                let place = message
+                    .split_once(" at /")
+                    .and_then(|(head, tail)| Some((head, tail.split_once(" in characters")?)));
+                match place {
+                    Some((head, (path, tail))) => {
+                        let path = format!("/{path}");
+                        let words = in_words(&path, &doc);
+                        let line = marks
+                            .find(&path)
+                            .map(|pos| format!("line {}: ", c.line_col(pos).0))
+                            .unwrap_or_default();
+                        Error::Limit(format!("{line}{head} of {words} in characters{tail}"))
+                    }
+                    None => Error::Limit(message),
+                }
+            }
             other => other,
         });
     }

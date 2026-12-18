@@ -1725,3 +1725,351 @@ fn characters_that_turn_text_around_stay_out_of_the_svg() {
         }
     }
 }
+
+// --- What the fifth review found: XY, quadrant and radar charts --------------
+
+/// The boxes of the shapes of the groups with a role, by the name of the group.
+fn shapes_of(
+    scene: &iteru::Scene,
+    role: iteru::scene::Role,
+) -> Vec<(String, Vec<iteru::geom::Rect>)> {
+    groups_of(&scene.items, role)
+        .iter()
+        .map(|g| {
+            let boxes = g
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    iteru::scene::Item::Shape(s) => s.geom.bounds(),
+                    _ => None,
+                })
+                .collect();
+            (g.id.clone().unwrap_or_default(), boxes)
+        })
+        .collect()
+}
+
+/// The boxes of the texts of the groups with a role, by the name of the group.
+fn texts_of(
+    scene: &iteru::Scene,
+    role: iteru::scene::Role,
+) -> Vec<(String, Vec<iteru::geom::Rect>)> {
+    groups_of(&scene.items, role)
+        .iter()
+        .map(|g| {
+            let boxes = g
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    iteru::scene::Item::Text(t) => Some(t.bounds()),
+                    _ => None,
+                })
+                .collect();
+            (g.id.clone().unwrap_or_default(), boxes)
+        })
+        .collect()
+}
+
+fn overlap(a: &iteru::geom::Rect, b: &iteru::geom::Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+#[test]
+fn an_end_of_the_value_axis_that_is_given_stays() {
+    let limits = Limits::default();
+    // The lower end above all values: it was drawn as the upper end.
+    let texts = |src: &str| {
+        read_xml(&draw(src, &limits).unwrap().to_svg())
+            .unwrap()
+            .text
+    };
+    let t = texts(
+        r#"{"iteru":1,"kind":"xychart","y_axis":{"min":100},"series":[{"type":"line","values":[1,5,10]}]}"#,
+    );
+    assert!(
+        t.contains("100") && !t.contains(" 10 ") && !t.contains("50"),
+        "{t}"
+    );
+    // The upper end below all values: the bars had no height at all, and
+    // the axis ran from -100 to 0. Now it ends at -100 and starts lower.
+    let scene = draw(
+        r#"{"iteru":1,"kind":"xychart","y_axis":{"max":-100},"series":[{"type":"bar","name":"b","values":[1,5,10]}]}"#,
+        &limits,
+    )
+    .unwrap();
+    let t = read_xml(&scene.to_svg()).unwrap().text;
+    assert!(t.contains("-100") && !t.contains("-50"), "{t}");
+    // One end of the x-axis alone says nothing and is refused.
+    let e = input_error(
+        r#"{"iteru":1,"kind":"xychart","x_axis":{"min":5},"series":[{"type":"bar","values":[1,2]}]}"#,
+    );
+    assert!(e.contains("/x_axis") && e.contains("only one"), "{e}");
+    // Ends too close together to tell apart are refused, not moved.
+    let e = input_error(
+        r#"{"iteru":1,"kind":"xychart","y_axis":{"min":1e-320,"max":2e-320},"series":[]}"#,
+    );
+    assert!(e.contains("/y_axis"), "{e}");
+    // The numbers of one axis are written in one way, without noise.
+    let t =
+        texts(r#"{"iteru":1,"kind":"xychart","series":[{"type":"line","values":[-1e15,1e15]}]}"#);
+    assert!(
+        t.contains("5e14") && t.contains("-1e15") && !t.contains("500000000000000"),
+        "{t}"
+    );
+    let t = texts(
+        r#"{"iteru":1,"kind":"xychart","series":[{"type":"line","values":[1e-300,2e-300]}]}"#,
+    );
+    assert!(!t.contains("99999") && !t.contains("0.000000000"), "{t}");
+}
+
+#[test]
+fn xy_text_from_the_fifth_review_is_read_as_meant() {
+    // Keywords in any case.
+    let m = model("xychart-beta\n X-AXIS [a, b]\n Y-Axis 0 --> 5\n Line [1, 2]\n BAR [2, 1]\n");
+    assert_eq!(m["series"][0]["type"], "line");
+    assert_eq!(m["series"][1]["type"], "bar");
+    assert_eq!(m["x_axis"]["categories"][1], "b");
+    // An apostrophe in a name is a letter; a quote at the start is a quote.
+    let m = model("xychart\n x-axis [Don't, 'b, c', d\"e]\n line [1, 2, 3]\n");
+    assert_eq!(
+        m["x_axis"]["categories"],
+        serde_json::json!(["Don't", "b, c", "d\"e"])
+    );
+    // A second line for an axis adds to the first.
+    let m = model(
+        "xychart\n x-axis \"T\" [a]\n x-axis [b, c]\n y-axis 0 --> 1\n y-axis \"only title\"\n line [1, 2]\n",
+    );
+    assert_eq!(m["x_axis"]["title"], "T");
+    assert_eq!(m["x_axis"]["categories"], serde_json::json!(["b", "c"]));
+    assert_eq!(m["y_axis"]["title"], "only title");
+    assert_eq!(
+        (m["y_axis"]["min"].as_f64(), m["y_axis"]["max"].as_f64()),
+        (Some(0.0), Some(1.0))
+    );
+    // A range that runs down is refused in words of the notation.
+    let e = input_error("xychart\n y-axis 10 --> 0\n line [1]\n");
+    assert!(
+        e.contains("line 2") && !e.contains("\"min\"") && !e.contains("\"max\""),
+        "{e}"
+    );
+}
+
+#[test]
+fn values_on_bars_do_not_run_into_each_other() {
+    let limits = Limits::default();
+    let mut src = String::from(
+        "---\nconfig:\n  xyChart:\n    showDataLabel: true\n---\nxychart\n x-axis [a,b,c,d,e,f,g,h,i,j,k,l]\n",
+    );
+    src.push_str(" bar \"one\" [4000000,3975000,1234567.5,-300000,5,6,7,8,9,10,11,12]\n");
+    src.push_str(" bar \"two\" [3975000,4000000,2234567.5,-200000,5,6,7,8,9,10,11,12]\n");
+    let scene = draw(&src, &limits).unwrap();
+    let texts = texts_of(&scene, iteru::scene::Role::Node);
+    let all: Vec<iteru::geom::Rect> = texts.iter().flat_map(|(_, t)| t.clone()).collect();
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            assert!(!overlap(a, b), "{a:?} and {b:?} overlap");
+        }
+    }
+    // Short values on the same bars are still written.
+    assert!(read_xml(&scene.to_svg()).unwrap().text.contains("12"));
+
+    // Bars far thinner than can be seen are drawn as one for each unit of
+    // width: the picture is the same and far smaller.
+    let values: Vec<String> = (0..100_000).map(|i| ((i % 100) - 30).to_string()).collect();
+    let src = format!("xychart\n bar [{}]\n", values.join(","));
+    let svg = draw(&src, &limits).unwrap().to_svg();
+    assert!(svg.len() < 400_000, "{} bytes", svg.len());
+    assert!(svg.matches("<rect").count() > 300);
+}
+
+#[test]
+fn quadrant_text_from_the_fifth_review_is_read_as_meant() {
+    // Brackets and colons inside a quoted text; keywords in any case.
+    let m = model(
+        "quadrantChart\n \"c[1]: d\": [0.1, 0.2]\n \"e\":::k: [0.3, 0.4]\n QUADRANT-1 Top\n X-Axis low --> high\n ClassDef k color: red\n",
+    );
+    assert_eq!(m["points"][0]["label"], "c[1]: d");
+    assert_eq!(m["points"][1]["label"], "e");
+    assert_eq!(m["points"][1]["classes"][0], "k");
+    assert_eq!(m["top_right"], "Top");
+    assert_eq!(m["x_axis"]["high"], "high");
+    assert!(m["classes"]["k"].is_object());
+    // A class nobody described changes nothing and is no error.
+    let limits = Limits::default();
+    draw("quadrantChart\n A:::nope: [0.5, 0.5]\n", &limits).unwrap();
+    // Sizes that are too large are refused where they are written, in the
+    // words of the notation.
+    let e = input_error("quadrantChart\n classDef big radius: 500\n");
+    assert!(
+        e.contains("line 2") && e.contains("radius is at most 200"),
+        "{e}"
+    );
+    let e = input_error("quadrantChart\n A: [0.5, 0.5] stroke-width: 500px\n");
+    assert!(
+        e.contains("line 2") && e.contains("stroke-width is at most 100"),
+        "{e}"
+    );
+    assert!(!e.contains("thickness"), "{e}");
+}
+
+#[test]
+fn the_texts_of_points_keep_clear() {
+    let limits = Limits::default();
+    let scene = draw(
+        "quadrantChart\n quadrant-1 Expand\n quadrant-2 Promote\n quadrant-3 Evaluate\n quadrant-4 Improve\n x-axis Low --> High\n y-axis Bad --> Good\n Left edge: [0, 0.5]\n Right edge: [1, 0.5]\n Bottom: [0.5, 0]\n Top: [0.5, 1]\n Under a title: [0.25, 0.97]\n Twin one: [0.7, 0.3]\n Twin two: [0.7, 0.3]\n Big: [0.75, 0.02] radius: 60\n",
+        &limits,
+    )
+    .unwrap();
+    let points = texts_of(&scene, iteru::scene::Role::Node);
+    let titles = texts_of(&scene, iteru::scene::Role::Cluster);
+    let frame = shapes_of(&scene, iteru::scene::Role::Cluster)
+        .iter()
+        .flat_map(|(_, b)| b.clone())
+        .reduce(|a, b| a.union(&b))
+        .unwrap();
+    let all: Vec<(String, iteru::geom::Rect)> = points
+        .iter()
+        .flat_map(|(n, t)| t.iter().map(move |b| (n.clone(), *b)))
+        .collect();
+    assert_eq!(all.len(), 8);
+    for (i, (name, a)) in all.iter().enumerate() {
+        // Inside the chart, so not over the texts of the axes.
+        assert!(
+            a.x >= frame.x - 0.5 && a.x + a.w <= frame.x + frame.w + 0.5,
+            "{name}: {a:?} leaves {frame:?}"
+        );
+        assert!(
+            a.y >= frame.y - 0.5 && a.y + a.h <= frame.y + frame.h + 0.5,
+            "{name}: {a:?}"
+        );
+        for (other, b) in &all[i + 1..] {
+            assert!(!overlap(a, b), "{name} and {other} overlap");
+        }
+        for (title, boxes) in &titles {
+            for b in boxes {
+                assert!(!overlap(a, b), "{name} runs into the title {title}");
+            }
+        }
+    }
+}
+
+#[test]
+fn radar_charts_from_the_fifth_review() {
+    let limits = Limits::default();
+    // A scale that starts above every value showed nothing and said nothing.
+    let e = input_error("radar-beta\n axis A\n axis B\n curve c{1,2}\n min 5\n");
+    assert!(
+        e.contains("line 5") && e.contains("above every value"),
+        "{e}"
+    );
+    let e = input_error(
+        r#"{"iteru":1,"kind":"radar","axes":["a","b","c"],"min":3.5,"series":[{"name":"s","values":[1,2,3]}]}"#,
+    );
+    assert!(e.contains("/min"), "{e}");
+    // An end that is not above the start names its line and uses no JSON word.
+    let e = input_error("radar-beta\n axis A\n curve c{1}\n max 0\n");
+    assert!(e.contains("line 4") && !e.contains("\"min\""), "{e}");
+    // A wrong number of values is said in the words of the notation.
+    let e = input_error("radar-beta\n axis A, B\n curve j{1}\n");
+    assert!(e.contains("curve \"j\"") && !e.contains("series"), "{e}");
+    // Values below nothing: the scale starts at the lowest of them, so
+    // that the curves can be told apart.
+    let scene = draw(
+        "radar-beta\n axis A,B,C,D\n curve c1{-5,5,-10,10}\n curve c2{0,0,0,0}\n graticule polygon\n",
+        &limits,
+    )
+    .unwrap();
+    let curves = shapes_of(&scene, iteru::scene::Role::Node);
+    let (c1, c2) = (curves[0].1[0], curves[1].1[0]);
+    // From -10 at the middle to 10 at the rim: -5 is a quarter of the way.
+    assert!(close(c1.w, 437.5) && close(c1.h, 62.5), "{c1:?}");
+    assert!(
+        c2.w > 100.0 && close(c2.w, c2.h),
+        "zero is not the middle: {c2:?}"
+    );
+    // All the same and nothing at all still draw.
+    for body in [
+        r#""axes":["a","b","c"],"series":[{"name":"s","values":[0,0,0]}]"#,
+        r#""axes":["a","b","c"],"min":2,"series":[{"name":"s","values":[2,2,2]}]"#,
+        r#""axes":["a","b","c"],"series":[{"name":"s","values":[-3,-3,-3]}]"#,
+    ] {
+        let svg = draw(&format!(r#"{{"iteru":1,"kind":"radar",{body}}}"#), &limits)
+            .unwrap()
+            .to_svg();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"));
+    }
+}
+
+#[test]
+fn messages_from_the_fifth_review_can_be_understood() {
+    // A text that is too long names its line and what it is, not a path.
+    let long = "x".repeat(5000);
+    for (src, words) in [
+        (
+            format!("quadrantChart\n\n quadrant-1 {long}\n"),
+            "\"quadrant-1\"",
+        ),
+        (
+            format!("quadrantChart\n a: [0,0]\n {long}: [0.5,0.5]\n"),
+            "point 2",
+        ),
+        (format!("radar-beta\n axis a[\"{long}\"]\n"), "axis 1"),
+        (format!("xychart\n x-axis [a, {long}]\n"), "x-axis"),
+    ] {
+        match iteru::read(&src, &Limits::default()) {
+            Err(Error::Limit(m)) => {
+                assert!(m.contains(words) && !m.contains(" at /"), "{m}");
+            }
+            other => panic!("expected a limit, got {:?}", other.map(|_| ())),
+        }
+    }
+    match iteru::read(
+        &format!("quadrantChart\n a: [0,0]\n {long}: [0.5,0.5]\n"),
+        &Limits::default(),
+    ) {
+        Err(Error::Limit(m)) => assert!(m.starts_with("line 3: "), "{m}"),
+        other => panic!("expected a limit, got {:?}", other.map(|_| ())),
+    }
+    // JSON: no names of types of the programming language.
+    let e =
+        input_error(r#"{"iteru":1,"kind":"quadrant","points":[{"label":"a","x":"0.5","y":0}]}"#);
+    assert!(e.contains("expected a number") && !e.contains("f64"), "{e}");
+    let e = input_error(r#"{"iteru":1,"kind":"packet","fields":[{"label":"a","bits":"8"}]}"#);
+    assert!(e.contains("whole number") && !e.contains("u32"), "{e}");
+    // Half see-through is written as a half.
+    let svg = draw("quadrantChart\n A: [0.5, 0.5]\n", &Limits::default())
+        .unwrap()
+        .to_svg();
+    assert!(!svg.contains("0.502"));
+    let svg = draw(
+        r#"{"iteru":1,"kind":"quadrant","points":[{"label":"a","x":0.5,"y":0.5,"style":{"opacity":0.5}}]}"#,
+        &Limits::default(),
+    )
+    .unwrap()
+    .to_svg();
+    assert!(svg.contains("fill-opacity=\"0.5\""), "{svg}");
+    // A title is read like a label: tags are dropped.
+    let svg = draw(
+        "xychart\n title \"T<script>alert(1)</script> and <b>bold</b>\"\n line [1,2]\n",
+        &Limits::default(),
+    )
+    .unwrap()
+    .to_svg();
+    let text = read_xml(&svg).unwrap().text;
+    assert!(
+        text.contains("bold") && !text.contains("alert") && !text.contains("<b>"),
+        "{text}"
+    );
+    // Texts are no larger than the chart can hold.
+    let scene = draw(
+        r#"{"iteru":1,"kind":"quadrant","config":{"quadrantChart":{"chartWidth":100,"chartHeight":100,"quadrantLabelFontSize":96,"pointLabelFontSize":96}},"top_left":"A","points":[{"label":"p","x":0.5,"y":0.5}]}"#,
+        &Limits::default(),
+    )
+    .unwrap();
+    assert!(
+        scene.width < 400.0 && scene.height < 400.0,
+        "{} x {}",
+        scene.width,
+        scene.height
+    );
+}

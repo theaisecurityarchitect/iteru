@@ -1414,6 +1414,31 @@ pub struct Radar {
     pub show_legend: bool,
 }
 
+impl Radar {
+    /// The value at the middle of the chart: `min` if it is given, else 0,
+    /// or the lowest value if there are values below 0.
+    pub fn floor(&self) -> f64 {
+        self.min.unwrap_or_else(|| {
+            self.series
+                .iter()
+                .flat_map(|s| &s.values)
+                .copied()
+                .filter(|v| v.is_finite())
+                .fold(0.0, f64::min)
+        })
+    }
+
+    /// The highest value of all curves, if there is one.
+    pub fn highest(&self) -> Option<f64> {
+        self.series
+            .iter()
+            .flat_map(|s| &s.values)
+            .copied()
+            .filter(|v| v.is_finite())
+            .reduce(f64::max)
+    }
+}
+
 impl Default for Radar {
     fn default() -> Self {
         Self {

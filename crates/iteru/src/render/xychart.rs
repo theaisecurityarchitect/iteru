@@ -34,6 +34,7 @@ fn axis_look(
     vars: Option<&Map<String, Value>>,
     name: &str,
     cfg: &Config,
+    most: f64,
 ) -> AxisLook {
     let own = settings
         .and_then(|m| m.get(name))
@@ -51,11 +52,11 @@ fn axis_look(
         show_tick: flag(own, "showTick", true),
         show_line: flag(own, "showAxisLine", true),
         label: TextStyle::new(
-            num(own, "labelFontSize", 14.0, 4.0, 96.0),
+            num(own, "labelFontSize", 14.0, 4.0, 96.0).min(most),
             colour("Label", theme.text),
         ),
         title: TextStyle::new(
-            num(own, "titleFontSize", 16.0, 4.0, 96.0),
+            num(own, "titleFontSize", 16.0, 4.0, 96.0).min(most),
             colour("Title", theme.text),
         ),
         tick: colour("Tick", theme.text),
@@ -101,9 +102,18 @@ fn ticks(lo: f64, hi: f64, step: f64) -> Vec<f64> {
 
 /// A number on an axis, with as many decimals as the distance between
 /// marks needs.
-fn number(v: f64, step: f64) -> String {
-    if v != 0.0 && (v.abs() >= 1e15 || step < 1e-9) {
-        return format!("{v:e}");
+/// `scale` is the largest number on the axis: all its numbers are written
+/// the same way.
+fn number(v: f64, step: f64, scale: f64) -> String {
+    if scale >= 1e12 || step < 1e-9 {
+        if v == 0.0 {
+            return "0".into();
+        }
+        // A power of ten, with no more digits than tell the marks apart.
+        let text = format!("{v:.3e}");
+        let (digits, power) = text.split_once('e').unwrap_or((&text, "0"));
+        let digits = digits.trim_end_matches('0').trim_end_matches('.');
+        return format!("{digits}e{power}");
     }
     let decimals = (-step.log10().floor()).clamp(0.0, 9.0) as usize;
     format!("{v:.decimals$}")
@@ -209,8 +219,10 @@ pub(super) fn draw(
             .and_then(|m| m.get("chartOrientation"))
             .and_then(Value::as_str)
             == Some("horizontal");
-    let x_look = axis_look(settings, vars, "xAxis", cfg);
-    let y_look = axis_look(settings, vars, "yAxis", cfg);
+    // No text is larger than an eighth of the chart.
+    let most = (width.min(height) / 8.0).max(4.0);
+    let x_look = axis_look(settings, vars, "xAxis", cfg, most);
+    let y_look = axis_look(settings, vars, "yAxis", cfg, most);
     // The colours of the series: those of the chart, or those of the theme.
     let own: Vec<Color> = vars
         .and_then(|m| m.get("plotColorPalette"))
@@ -271,8 +283,20 @@ pub(super) fn draw(
         hi = hi.max(0.0);
     }
     let fixed = (chart.y_axis.min, chart.y_axis.max);
-    let (lo, hi) = (fixed.0.unwrap_or(lo), fixed.1.unwrap_or(hi));
-    let (mut lo, mut hi) = widen(lo.min(hi), hi.max(lo));
+    // An end that is given stays where it is; the other gives way to it.
+    let (lo, hi) = match fixed {
+        (Some(a), Some(b)) => (a.min(b), b.max(a)),
+        (Some(a), None) => (a, hi.max(a)),
+        (None, Some(b)) => (lo.min(b), b),
+        (None, None) => (lo, hi),
+    };
+    let (mut lo, mut hi) = widen(lo, hi);
+    if let Some(a) = fixed.0.filter(|a| *a < hi) {
+        lo = a;
+    }
+    if let Some(b) = fixed.1.filter(|b| *b > lo) {
+        hi = b;
+    }
     let about = if horizontal {
         (width / 90.0) as usize
     } else {
@@ -300,7 +324,7 @@ pub(super) fn draw(
     let v_labels: Vec<TextBlock> = if v_look.show_label {
         marks
             .iter()
-            .map(|&t| TextBlock::simple(&number(t, step), &v_look.label))
+            .map(|&t| TextBlock::simple(&number(t, step, lo.abs().max(hi.abs())), &v_look.label))
             .collect()
     } else {
         Vec::new()
@@ -312,7 +336,10 @@ pub(super) fn draw(
             let step = nice_step(b - a, 8);
             for t in ticks(a, b, step) {
                 let at = inset + (t - a) / (b - a) * (1.0 - 2.0 * inset);
-                c_labels.push((at, TextBlock::simple(&number(t, step), &c_look.label)));
+                c_labels.push((
+                    at,
+                    TextBlock::simple(&number(t, step, a.abs().max(b.abs())), &c_look.label),
+                ));
             }
         } else {
             for (i, name) in x.categories.iter().enumerate() {
@@ -439,7 +466,52 @@ pub(super) fn draw(
                 let from = -band * 0.4 + bar_index as f64 * each;
                 bar_index += 1;
                 let base = up(0.0);
+                let bar_px = each * if horizontal { plot.h } else { plot.w };
+                if bar_px < 0.5 {
+                    // Bars far thinner than can be seen: for each unit of
+                    // width one bar, from the lowest to the highest of them.
+                    let mut run: Option<(i64, f64, f64)> = None;
+                    let flush = |run: Option<(i64, f64, f64)>, items: &mut Vec<Item>| {
+                        if let Some((unit, low, high)) = run {
+                            let c0 = unit as f64 / band_px.max(1e-9) * band;
+                            let c1 = (unit + 1) as f64 / band_px.max(1e-9) * band;
+                            let (a, b) = (at(c0, low), at(c1.min(1.0), high));
+                            items.push(Item::Shape(Shape::rect(
+                                Rect::new(
+                                    a.x.min(b.x),
+                                    a.y.min(b.y),
+                                    (a.x - b.x).abs(),
+                                    (a.y - b.y).abs(),
+                                ),
+                                0.0,
+                                Some(fill),
+                                None,
+                            )));
+                        }
+                    };
+                    for (i, &v) in s.values.iter().enumerate().take(n) {
+                        if i % 1024 == 0 {
+                            deadline.check()?;
+                        }
+                        if !v.is_finite() {
+                            continue;
+                        }
+                        let unit = ((along(i) + from) / band * band_px).floor() as i64;
+                        let (low, high) = (base.min(up(v)), base.max(up(v)));
+                        run = match run {
+                            Some((u, l, h)) if u == unit => Some((u, l.min(low), h.max(high))),
+                            other => {
+                                flush(other, &mut items);
+                                Some((unit, low, high))
+                            }
+                        };
+                    }
+                    flush(run, &mut items);
+                }
                 for (i, &v) in s.values.iter().enumerate().take(n) {
+                    if bar_px < 0.5 {
+                        break;
+                    }
                     if i % 1024 == 0 {
                         deadline.check()?;
                     }
@@ -455,8 +527,14 @@ pub(super) fn draw(
                         (a.y - b.y).abs(),
                     );
                     items.push(Item::Shape(Shape::rect(r, 0.0, Some(fill), None)));
-                    if show_data && each * (if horizontal { plot.h } else { plot.w }) >= 6.0 {
+                    if show_data && bar_px >= 6.0 {
                         let text = TextBlock::simple(&plain(v), &data_style);
+                        // A value that is wider than its bar would run into
+                        // its neighbours: it is left out.
+                        let room = if horizontal { text.height } else { text.width };
+                        if room > bar_px + 2.0 {
+                            continue;
+                        }
                         let end = at(c0 + each / 2.0, up(v));
                         let below = v < 0.0;
                         if horizontal {
@@ -751,12 +829,17 @@ mod tests {
 
     #[test]
     fn numbers_on_the_axis() {
-        assert_eq!(number(5000.0, 1000.0), "5000");
-        assert_eq!(number(0.5, 0.5), "0.5");
-        assert_eq!(number(1.0, 0.25), "1.0");
-        assert_eq!(number(0.0, 0.2), "0.0");
-        assert_eq!(number(1e15, 1e14), "1e15");
-        assert_eq!(number(2e-12, 1e-12), "2e-12");
+        assert_eq!(number(5000.0, 1000.0, 5000.0), "5000");
+        assert_eq!(number(0.5, 0.5, 1.0), "0.5");
+        assert_eq!(number(1.0, 0.25, 1.0), "1.0");
+        assert_eq!(number(0.0, 0.2, 1.0), "0.0");
+        assert_eq!(number(1e15, 1e14, 1e15), "1e15");
+        // All numbers of one axis are written the same way, without noise.
+        assert_eq!(number(5e14, 1e14, 1e15), "5e14");
+        assert_eq!(number(-2.5e14, 5e13, 1e15), "-2.5e14");
+        assert_eq!(number(0.0, 1e14, 1e15), "0");
+        assert_eq!(number(1.9999999999999999e-290, 1e-290, 2e-290), "2e-290");
+        assert_eq!(number(2e-12, 1e-12, 4e-12), "2e-12");
         assert_eq!(plain(42.5), "42.5");
         assert_eq!(plain(7.0), "7");
     }

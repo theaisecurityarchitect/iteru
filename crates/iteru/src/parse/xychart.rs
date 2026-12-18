@@ -54,7 +54,9 @@ fn list(s: &str) -> std::result::Result<(Vec<&str>, &str), &'static str> {
         match (quote, ch) {
             (Some(q), _) if ch == q => quote = None,
             (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(ch),
+            // A quote opens a text only at the start of an entry, so that
+            // an apostrophe inside a word is just a character.
+            (None, '"' | '\'') if body[start..i].trim().is_empty() => quote = Some(ch),
             (None, ',') => {
                 entries.push(body[start..i].trim());
                 start = i + 1;
@@ -139,10 +141,23 @@ impl Reader<'_, '_> {
         }
         self.marks
             .at(format!("/{}", if x { "x_axis" } else { "y_axis" }), at);
-        if x {
-            self.chart.x_axis = axis;
+        // A second line for the same axis adds to the first: what it does
+        // not say stays as it was.
+        let old = if x {
+            &mut self.chart.x_axis
         } else {
-            self.chart.y_axis = axis;
+            &mut self.chart.y_axis
+        };
+        if axis.title.is_some() {
+            old.title = axis.title;
+        }
+        if !axis.categories.is_empty() {
+            old.categories = axis.categories;
+            (old.min, old.max) = (None, None);
+        }
+        if axis.min.is_some() {
+            (old.min, old.max) = (axis.min, axis.max);
+            old.categories.clear();
         }
         Ok(())
     }
@@ -201,7 +216,7 @@ impl Reader<'_, '_> {
             Some(i) => (&line[..i], line[i..].trim()),
             None => (line, ""),
         };
-        match word {
+        match word.to_ascii_lowercase().as_str() {
             "title" => {
                 let text = unquote(rest);
                 if !text.is_empty() {

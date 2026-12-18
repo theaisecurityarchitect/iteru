@@ -1100,14 +1100,10 @@ impl Checker<'_> {
             }
             self.style(&format!("{path}/style"), &p.style);
             Limits::check("the number of classes of a point", p.classes.len(), 32)?;
+            // A class that is not described changes nothing, as in a
+            // flowchart.
             for (j, class) in p.classes.iter().enumerate() {
-                if !q.classes.contains_key(class) {
-                    self.problem(
-                        format!("{path}/classes/{j}"),
-                        format!("there is no class named {class:?}"),
-                        Some("describe it under \"classes\" or with a classDef line".into()),
-                    );
-                }
+                self.id(&format!("{path}/classes/{j}"), class);
             }
         }
         Ok(())
@@ -1170,14 +1166,30 @@ impl Checker<'_> {
                 );
             }
         }
-        let min = r.min.unwrap_or(0.0);
+        let min = r.floor();
         if let Some(max) = r.max
             && (max.is_nan() || min.is_nan() || max - min <= max.abs().max(min.abs()) * 1e-9)
         {
             self.problem(
                 "/max".into(),
-                "the scale must end above where it starts".into(),
-                Some("give \"min\" a smaller number than \"max\"".into()),
+                format!(
+                    "the scale must end above where it starts, at {}",
+                    crate::render::draw::plain_number(min)
+                ),
+                Some("the end of the scale is a larger number than its start".into()),
+            );
+        } else if let (Some(min), None, Some(highest)) = (r.min, r.max, r.highest())
+            && highest < min
+        {
+            // Every curve would be a dot in the middle.
+            self.problem(
+                "/min".into(),
+                format!(
+                    "the scale starts at {}, above every value; the highest is {}",
+                    crate::render::draw::plain_number(min),
+                    crate::render::draw::plain_number(highest)
+                ),
+                Some("start the scale lower, or give it an end above its start".into()),
             );
         }
         if r.ticks
@@ -1220,14 +1232,24 @@ impl Checker<'_> {
                 }
             }
             if let (Some(min), Some(max)) = (axis.min, axis.max)
-                && (min.is_nan() || max.is_nan() || max - min <= min.abs().max(max.abs()) * 1e-9)
+                && (min.is_nan()
+                    || max.is_nan()
+                    || max - min <= min.abs().max(max.abs()) * 1e-9
+                    || max - min < 1e-280)
             {
                 self.problem(
                     format!("/{name}"),
                     "the axis must end above where it starts".into(),
-                    Some("give \"min\" a smaller number than \"max\"".into()),
+                    Some("the lower end comes first and is the smaller number".into()),
                 );
             }
+        }
+        if d.x_axis.min.is_some() != d.x_axis.max.is_some() {
+            self.problem(
+                "/x_axis".into(),
+                "the x-axis has only one of its two ends".into(),
+                Some("give both ends, or names for the places, or neither".into()),
+            );
         }
         if !d.y_axis.categories.is_empty() {
             self.problem(

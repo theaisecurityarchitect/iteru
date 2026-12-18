@@ -62,7 +62,9 @@ fn color_attr(out: &mut String, name: &str, c: Color) {
         out.push(' ');
         out.push_str(name);
         out.push_str("-opacity=\"");
-        num(out, c.alpha());
+        // To two places: a colour has 256 steps of opacity, and 0.5 that
+        // was asked for should not come out as 0.502.
+        num(out, (c.alpha() * 100.0).round() / 100.0);
         out.push('"');
     }
 }

@@ -75,6 +75,16 @@ fn problem_from(path: &str, message: &str) -> Problem {
     } else if let Some(rest) = message.strip_prefix("missing field `") {
         let name = rest.trim_end_matches('`');
         p.message = format!("the field \"{name}\" is missing");
+    } else if let Some((head, kind)) = message.rsplit_once(", expected ") {
+        // Say what is wanted in words, not as the name of a type.
+        let wanted = match kind {
+            "f64" | "f32" => "a number",
+            "u8" | "u16" | "u32" | "u64" | "usize" => "a whole number that is not negative",
+            "i8" | "i16" | "i32" | "i64" | "isize" => "a whole number",
+            "a boolean" | "bool" => "true or false",
+            other => other,
+        };
+        p.message = shown(&format!("{head}, expected {wanted}"), 300);
     }
     p
 }

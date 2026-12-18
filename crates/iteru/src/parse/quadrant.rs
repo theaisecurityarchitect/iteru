@@ -7,6 +7,8 @@ use crate::limits::Limits;
 use crate::model::{Diagram, Meta, PointClass, Quadrant, QuadrantAxis, QuadrantPoint, StrokeParts};
 use crate::theme::parse_px;
 
+/// The widest line around a point.
+const MAX_LINE: f64 = 100.0;
 const POINT_HINT: &str = "a point looks like: Campaign A: [0.3, 0.6]";
 const LOOK_HINT: &str = "the look of a point is written like: radius: 12, color: #ff3300, stroke-color: #000000, stroke-width: 2px";
 
@@ -26,13 +28,18 @@ fn look(text: &str) -> std::result::Result<PointClass, String> {
         let (key, value) = (key.trim(), value.trim());
         let colour =
             || Color::parse(value).ok_or_else(|| format!("\"{}\" is not a colour", excerpt(value)));
-        let number = || {
-            parse_px(value)
+        // A size, no larger than the checks of the diagram allow.
+        let number = |most: f64| {
+            let v = parse_px(value)
                 .filter(|v| *v >= 0.0)
-                .ok_or_else(|| format!("\"{}\" is not a size", excerpt(value)))
+                .ok_or_else(|| format!("\"{}\" is not a size", excerpt(value)))?;
+            if v > most {
+                return Err(format!("{key} is at most {most}, not {}", excerpt(value)));
+            }
+            Ok(v)
         };
         match key {
-            "radius" => out.radius = Some(number()?),
+            "radius" => out.radius = Some(number(200.0)?),
             "color" => out.style.fill = Some(colour()?),
             "stroke-color" => {
                 out.style
@@ -44,7 +51,7 @@ fn look(text: &str) -> std::result::Result<PointClass, String> {
                 out.style
                     .stroke
                     .get_or_insert_with(StrokeParts::default)
-                    .thickness = Some(number()?);
+                    .thickness = Some(number(MAX_LINE)?);
             }
             _ => {
                 return Err(format!(
@@ -100,19 +107,37 @@ pub(super) fn parse(
         // A word of the notation with a colon after it is the text of a
         // point.
         let setting = !rest.starts_with(':') && !word.ends_with(':');
-        match word {
+        match word.to_ascii_lowercase().as_str() {
             "title" if setting => {
                 if !rest.is_empty() {
                     meta.title = Some(unquote(rest).to_string());
                 }
             }
-            "x-axis" if setting => q.x_axis = axis(rest),
-            "y-axis" if setting => q.y_axis = axis(rest),
-            "quadrant-1" if setting => q.top_right = Some(unquote(rest).to_string()),
-            "quadrant-2" if setting => q.top_left = Some(unquote(rest).to_string()),
-            "quadrant-3" if setting => q.bottom_left = Some(unquote(rest).to_string()),
-            "quadrant-4" if setting => q.bottom_right = Some(unquote(rest).to_string()),
-            "classDef" if setting => {
+            "x-axis" if setting => {
+                marks.at("/x_axis".to_string(), at);
+                q.x_axis = axis(rest);
+            }
+            "y-axis" if setting => {
+                marks.at("/y_axis".to_string(), at);
+                q.y_axis = axis(rest);
+            }
+            "quadrant-1" if setting => {
+                marks.at("/top_right".to_string(), at);
+                q.top_right = Some(unquote(rest).to_string());
+            }
+            "quadrant-2" if setting => {
+                marks.at("/top_left".to_string(), at);
+                q.top_left = Some(unquote(rest).to_string());
+            }
+            "quadrant-3" if setting => {
+                marks.at("/bottom_left".to_string(), at);
+                q.bottom_left = Some(unquote(rest).to_string());
+            }
+            "quadrant-4" if setting => {
+                marks.at("/bottom_right".to_string(), at);
+                q.bottom_right = Some(unquote(rest).to_string());
+            }
+            "classdef" if setting => {
                 let (name, text) = match rest.find([' ', '\t']) {
                     Some(i) => (&rest[..i], rest[i..].trim()),
                     None => (rest, ""),
@@ -141,7 +166,13 @@ pub(super) fn parse(
             _ => {
                 // A point: text, perhaps a class, a colon, a place, and
                 // perhaps how it looks.
-                let Some(open) = line.find('[') else {
+                // A text in quotes may hold brackets and colons: the place
+                // is looked for after it.
+                let text_end = match line.chars().next() {
+                    Some(q @ ('"' | '\'')) => line[1..].find(q).map_or(0, |i| i + 2),
+                    _ => 0,
+                };
+                let Some(open) = line[text_end..].find('[').map(|i| i + text_end) else {
                     return fail(
                         c,
                         at,
@@ -158,8 +189,11 @@ pub(super) fn parse(
                         POINT_HINT,
                     );
                 };
-                let (label, class) = match head.split_once(":::") {
-                    Some((label, class)) => (label.trim(), Some(class.trim())),
+                let (label, class) = match head[text_end..].split_once(":::") {
+                    Some((_, class)) => (
+                        head[..head.len() - class.len() - 3].trim(),
+                        Some(class.trim()),
+                    ),
                     None => (head.trim(), None),
                 };
                 let label = unquote(label);

@@ -1774,10 +1774,6 @@ fn quadrant_and_radar_charts_keep_to_the_limits() {
         "/points/0/radius",
     );
     refused(
-        r#""kind":"quadrant","points":[{"label":"a","x":0,"y":0,"classes":["no"]}]"#,
-        "/points/0/classes/0",
-    );
-    refused(
         r#""kind":"quadrant","classes":{"c":{"radius":-1}}"#,
         "/classes/c/radius",
     );

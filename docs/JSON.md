@@ -392,29 +392,41 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   from -1e15 to 1e15.
 - The x-axis has `categories`, a name for each place, or `min` and `max`: then
   the first place is `min`, the last is `max`, and round numbers are written
-  between them. With neither, the places have no names. A series must not
-  have more values than there are `categories`.
+  between them. With neither, the places have no names; one of the two ends
+  alone is refused. A series must not have more values than there are
+  `categories`.
 - The y-axis runs from `min` to `max`. An end that is left out comes from the
   values and is moved to a round number; a chart with bars then includes 0.
-  A bar or a point beyond an end that is given is drawn at that end.
+  An end that is given stays where it is, also beyond all values, and the
+  other end gives way to it. A bar or a point beyond an end that is given
+  is drawn at that end, with nothing to show that it goes on.
+- An axis runs upwards: `min` is the smaller number, and the two must be
+  far enough apart to tell them apart.
 - The bars of several series stand side by side at each place. Lines are
   drawn over the bars, with a dot on each value where there is room.
-- A series with a `name` gets an entry in a legend above the chart.
+- A series with a `name` gets an entry in a legend above the chart; the
+  legend has at most 200 entries.
 - `horizontal` lays the chart on its side: the x-axis runs down the left and
   the values run to the right.
 - Names along the x-axis that would run into each other are left out in
-  turn, and a line with far more values than the chart is wide is drawn
-  through the highest and lowest of them.
+  turn. A line with far more values than the chart is wide is drawn
+  through the highest and lowest of them, and bars far thinner than can be
+  seen are drawn as one for each unit of width.
 - The settings in the group `xyChart` are `width` and `height` (700 and 500),
-  `showDataLabel` (the value at the end of each bar), `chartOrientation`
+  `showDataLabel` (the value at the end of each bar; a value wider than its
+  bar is left out), `chartOrientation`
   (`horizontal`), and for `xAxis` and `yAxis` each `showLabel`, `showTitle`,
   `showTick`, `showAxisLine`, `labelFontSize` and `titleFontSize`. The theme
   variables in the group `xyChart` are `plotColorPalette` (colours with
   commas between them, one for each series), and for each axis
   `xAxisLabelColor`, `xAxisTitleColor`, `xAxisTickColor` and `xAxisLineColor`
   (and the same with `yAxis`).
+- No text is larger than an eighth of the chart, whatever the settings say.
 - From Mermaid text, `xychart` and `xychart-beta` start the chart, and
-  `horizontal` may follow on the same line.
+  `horizontal` or `vertical` may follow on the same line. The words
+  `x-axis`, `y-axis`, `bar`, `line` and `title` may be written in any case.
+  A second line for the same axis adds to the first. A name in a list may
+  hold an apostrophe; a name with a comma is put in quotes.
 
 ## Quadrant chart
 
@@ -443,12 +455,15 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - An axis has a text at its `low` end and one at its `high` end. With only
   one of them, the text stands in the middle of the axis.
 - A point stands at `x` and `y`, each from 0 to 1: 0 is the low end of the
-  axis, 1 the high end. Its `label` is written under it, or over it at the
-  bottom edge.
+  axis, 1 the high end. Its `label` is written under it, or where there is
+  room if another text or point is there: over it, beside it, or further
+  down or up. The text stays on the chart.
 - A point may have a `radius` (0 to 200) and a `style` with `fill`,
   `opacity` and a `stroke` (`paint`, `thickness`). It takes the look of the
   `classes` it names first, and what it says itself wins. A class that is
-  named must be described under `classes`.
+  not described under `classes` changes nothing. The other parts a style
+  can have elsewhere (`color`, `size`, `weight`, `italic`, a dashed line)
+  do nothing to a point.
 - With points, the texts of the quarters stand at the top of their quarter;
   without, in the middle.
 - The settings in the group `quadrantChart` are `chartWidth` and
@@ -462,7 +477,10 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - From Mermaid text, a point is `Name: [0.3, 0.6]`, with `:::class` after
   the name and `radius: 12, color: #ff3300, stroke-color: #000,
   stroke-width: 2px` after the place; `classDef name color: ..., radius: ...`
-  describes a class. The texts of the x-axis always stand under the chart.
+  describes a class. The words of the notation may be written in any
+  case, and a text with brackets or a colon in it is put in quotes. The
+  texts of the x-axis always stand under the chart. No text is larger than
+  an eighth of the chart.
 
 ## Radar chart
 
@@ -488,11 +506,14 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - A series is a curve around the middle. It has one value for each axis, in
   the order of the axes; a value is a number from -1e15 to 1e15. Each
   series has a `name` and an entry in the legend at the top right, unless
-  `show_legend` is `false`.
-- The scale runs from `min` (0 if left out) at the middle to `max` at the
-  outer ring; without `max`, the largest value is the outer ring. A value
-  outside the scale is drawn at its end.
-- `ticks` is the number of rings (5 if left out, at most 100). `graticule`
+  `show_legend` is `false`. The legend has at most 200 entries.
+- The scale runs from `min` at the middle to `max` at the outer ring.
+  Without `min` the middle is 0, or the lowest value if there are values
+  below 0; without `max`, the largest value is the outer ring. A value
+  outside the scale is drawn at its end. A `min` above every value, with
+  no `max`, is refused: every curve would be a dot.
+- `ticks` is the number of rings, a whole number (5 if left out, at most
+  100). `graticule`
   is `circle`, for round rings and round curves, or `polygon`, for rings and
   curves with a corner on each axis.
 - The settings in the group `radar` are `width` and `height` (600 each),
@@ -502,8 +523,11 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - From Mermaid text, `radar-beta` or `radar` starts the chart. `axis
   m["Math"], s["Science"]` names axes, `curve a["Alice"]{85, 90}` gives a
   curve its values in the order of the axes, and `curve b{s: 75, m: 70}`
-  gives them by the names of the axes. `max`, `min`, `ticks`, `graticule`
-  and `showLegend` each take their value on a line of their own.
+  gives them by the names of the axes, with or without the colon. The
+  values of a curve may run over several lines, and several axes or curves
+  may share a line. `max`, `min`, `ticks`, `graticule` and `showLegend`
+  take their value after them, on a line each or with commas between
+  them. A colon may follow `radar-beta`.
 
 ## Timeline
 

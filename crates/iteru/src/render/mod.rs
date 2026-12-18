@@ -56,7 +56,8 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
             ),
             _ => TextStyle::new(cfg.theme.font_size * 1.125, cfg.theme.title),
         };
-        let block = TextBlock::simple(title, &style);
+        // Read like every label: tags are dropped, <br> breaks the line.
+        let block = TextBlock::layout(&crate::text::RichText::parse(title, false), &style, None);
         let b = bounds_of(&items).unwrap_or_default();
         let mut title_items = Vec::new();
         block.draw_centered(
@@ -79,7 +80,16 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         .meta
         .acc_title
         .clone()
-        .or_else(|| doc.meta.title.clone());
+        // The title as it is shown: without its tags, on one line.
+        .or_else(|| {
+            doc.meta.title.as_deref().map(|t| {
+                crate::text::RichText::parse(t, false)
+                    .to_plain()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+        });
     scene.description = doc.meta.acc_descr.clone();
     Limits::check(
         "the number of shapes in the picture",
