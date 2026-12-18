@@ -9,7 +9,7 @@ The rules are the same everywhere:
 - A diagram is one object. `"iteru": 1` is the version of the format and
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
   `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
-  `kanban`, `treemap` or `sankey`.
+  `kanban`, `treemap`, `sankey` or `mindmap`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -35,7 +35,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap` and `sankey`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey` and `mindmap`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -744,6 +744,49 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   line after it is one flow: `Source,Target,10`. A name with a comma stands
   in `"quotes"`, and a quote inside such a name is written twice. A title
   comes from the front matter.
+
+## Mind map
+
+```json
+{
+  "iteru": 1,
+  "kind": "mindmap",
+  "root": {
+    "label": "Project plan",
+    "shape": "square",
+    "children": [
+      {"label": "Goals", "children": [{"label": "Faster"}, {"label": "Simpler"}]},
+      {"label": "Risks", "shape": "cloud", "classes": ["hot"]}
+    ]
+  },
+  "classes": {"hot": {"fill": "#d32f2f", "color": "#ffffff"}}
+}
+```
+
+- The `root` stands in the middle. Its `children` branch off to both sides:
+  the first ones to the right, the rest to the left, as even in height as
+  they can be. Their children stand further out on the same side, under one
+  another in their order.
+- A node has a `label` and may have a `shape`: `default` (a soft box with a
+  line under it), `square`, `rounded`, `circle`, `bang`, `cloud` or
+  `hexagon`. With `"markdown": true` the label reads `**bold**` and
+  `*italic*`.
+- Every branch of the root has its own colour, and what branches off it
+  keeps that colour. The lines get thinner further out.
+- `classes` of the diagram are styles by name; `classes` of a node names the
+  ones it takes.
+- A node may have an `id`, which names its group in the scene, and an
+  `icon`. The icon is kept but not drawn: Iteru has no icon fonts.
+- The settings in the group `mindmap` are `padding` (10) and `maxNodeWidth`
+  (200), the width at which a text breaks.
+- From Mermaid text, `mindmap` starts the diagram. The first line is the
+  root; a line further in branches off the nearest line above that stands
+  less far in. A node is plain text, `id[Square]`, `id(Rounded)`,
+  `id((Circle))`, `id))Bang((`, `id)Cloud(` or `id{{Hexagon}}`; the text may
+  stand in quotes, and as ``"`Markdown`"`` it may run over several lines.
+  `::icon(fa fa-book)` and `:::class other` on a line of their own belong to
+  the node above. `classDef hot fill:#d32f2f` gives a class its style; this
+  line is Iteru's own, Mermaid styles mind maps with CSS.
 
 ## The scene
 

@@ -15,6 +15,7 @@ mod flowchart;
 mod gantt;
 mod journey;
 mod kanban;
+mod mindmap;
 mod packet;
 mod pie;
 mod quadrant;
@@ -47,6 +48,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Kanban(k) => kanban::draw(k, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Treemap(t) => treemap::draw(t, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Sankey(s) => sankey::draw(s, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Mindmap(m) => mindmap::draw(m, &cfg, &doc.meta.config, &deadline)?,
     };
     // The title stands above the diagram, centred.
     if let Some(title) = doc.meta.title.as_deref().filter(|t| !t.trim().is_empty()) {

@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    ClassDiagram, Diagram, Direction, Document, Er, Flowchart, Journey, Kanban, NotePosition,
-    Packet, Pie, Quadrant, Radar, Sankey, SeqEvent, Sequence, StateDiagram, StateKind, Style,
-    Timeline, Treemap, TreemapNode, XyChart,
+    ClassDiagram, Diagram, Direction, Document, Er, Flowchart, Journey, Kanban, MindNode, Mindmap,
+    NotePosition, Packet, Pie, Quadrant, Radar, Sankey, SeqEvent, Sequence, StateDiagram,
+    StateKind, Style, Timeline, Treemap, TreemapNode, XyChart,
 };
 
 /// The longest name a node, participant or class may have, in characters.
@@ -955,6 +955,42 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn mindmap(&mut self, m: &Mindmap) -> Result<()> {
+        Limits::check(
+            "the number of classes",
+            m.classes.len(),
+            self.limits.max_nodes,
+        )?;
+        for (name, style) in &m.classes {
+            self.id(&format!("/classes/{name}"), name);
+            self.style(&format!("/classes/{name}"), style);
+        }
+        // Walked with a list of what is still to do, not by calling itself.
+        let mut count = 0usize;
+        let mut todo: Vec<(&MindNode, String, usize)> =
+            m.root.iter().map(|n| (n, "/root".to_string(), 1)).collect();
+        while let Some((node, path, depth)) = todo.pop() {
+            Limits::check("the nesting of nodes", depth, self.limits.max_depth)?;
+            count += 1;
+            Limits::check("the number of nodes", count, self.limits.max_nodes)?;
+            self.label(&format!("{path}/label"), &node.label)?;
+            if let Some(id) = &node.id {
+                self.id(&format!("{path}/id"), id);
+            }
+            if let Some(icon) = &node.icon {
+                self.id(&format!("{path}/icon"), icon);
+            }
+            Limits::check("the number of classes of a node", node.classes.len(), 32)?;
+            for (j, class) in node.classes.iter().enumerate() {
+                self.id(&format!("{path}/classes/{j}"), class);
+            }
+            for (i, child) in node.children.iter().enumerate().rev() {
+                todo.push((child, format!("{path}/children/{i}"), depth + 1));
+            }
+        }
+        Ok(())
+    }
+
     fn sankey(&mut self, s: &Sankey) -> Result<()> {
         Limits::check("the number of flows", s.links.len(), self.limits.max_edges)?;
         let mut names: Vec<&str> = Vec::new();
@@ -1455,6 +1491,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::Kanban(k) => c.kanban(k)?,
         Diagram::Treemap(t) => c.treemap(t)?,
         Diagram::Sankey(s) => c.sankey(s)?,
+        Diagram::Mindmap(m) => c.mindmap(m)?,
         Diagram::Gantt(g) => {
             let deadline = crate::limits::Deadline::start(limits.max_time);
             match crate::gantt::schedule(g, limits, &deadline) {

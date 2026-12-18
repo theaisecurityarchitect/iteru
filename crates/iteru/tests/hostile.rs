@@ -26,6 +26,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/kanban.mmd"),
     include_str!("fixtures/treemap.mmd"),
     include_str!("fixtures/sankey.mmd"),
+    include_str!("fixtures/mindmap.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -667,6 +668,13 @@ fn mutated_diagrams_do_no_harm() {
         "+4294967295: \"b\"\n",
         "kanban\n",
         "treemap-beta\n",
+        "mindmap\n",
+        "  id))a((\n",
+        "  id)a(\n",
+        "  [\"`",
+        "`\"]",
+        "::icon(a)\n",
+        ":::a b\n",
         "sankey-beta\n",
         "\"a\": 10:::c\n",
         "classDef c fill:#f96;\n",
@@ -2108,4 +2116,82 @@ fn treemaps_and_sankey_diagrams_keep_to_the_limits() {
         }
     }
     survive(&src, &limits).expect("a dense picture is a picture");
+}
+
+#[test]
+fn mind_maps_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 3,
+        max_depth: 2,
+        max_label_chars: 10,
+        ..Limits::default()
+    };
+    let read = |src: &str| draw(src, &few);
+    is_limit(read("mindmap\nr\n a\n b\n c"), "nodes");
+    is_limit(read("mindmap\nr\n a\n  b"), "nesting");
+    let long = "x".repeat(11);
+    is_limit(read(&format!("mindmap\n{long}")), "length of");
+    is_limit(read(&format!("mindmap\nr\n a[\"{long}\"]")), "length of");
+    is_limit(
+        read(
+            r#"{"iteru":1,"kind":"mindmap","root":{"label":"a","children":[{"label":"b","children":[{"label":"c"}]}]}}"#,
+        ),
+        "nesting",
+    );
+
+    let limits = Limits::default();
+    let refused = |src: &str, word: &str| {
+        let e = iteru::read(src, &limits).map(|_| ()).expect_err(src);
+        assert!(e.to_string().contains(word), "{src}: {e}");
+    };
+    refused("mindmap\nroot\nsecond", "one root");
+    refused("mindmap\nroot\n a((b", "line 3");
+    refused("mindmap\nroot\n a[\"b", "not closed");
+    refused(
+        &format!("mindmap\nroot\n :::{}", "c ".repeat(33)),
+        "classes of a node",
+    );
+    refused(
+        r#"{"iteru":1,"kind":"mindmap","root":{"label":"a","shape":"star"}}"#,
+        "/root/shape",
+    );
+    refused(
+        r#"{"iteru":1,"kind":"mindmap","root":{"children":[]}}"#,
+        "label",
+    );
+    refused(
+        r#"{"iteru":1,"kind":"mindmap","root":[{"label":"a"}]}"#,
+        "/root",
+    );
+    // JSON nested deeper than any reader follows is an error, not a crash.
+    let deep = format!(
+        r#"{{"iteru":1,"kind":"mindmap","root":{}{{"label":"x"}}{}}}"#,
+        r#"{"label":"a","children":["#.repeat(5000),
+        "]}".repeat(5000)
+    );
+    assert!(iteru::read(&deep, &limits).is_err());
+
+    // As large as the limits allow: many branches at the root, a chain as
+    // deep as may be, and a full tree. A picture or an honest limit.
+    let mut src = String::from("mindmap\nroot\n");
+    for i in 0..1999 {
+        src.push_str(&format!(" b{i}[Branch {i}]\n"));
+    }
+    let _ = survive(&src, &limits);
+    let mut src = String::from("mindmap\n");
+    for i in 0..32 {
+        src.push_str(&format!("{}n{i}))deep((\n", " ".repeat(i)));
+    }
+    survive(&src, &limits).expect("a deep chain is a picture");
+    let mut src = String::from("mindmap\nroot\n");
+    for i in 0..6 {
+        src.push_str(&format!(" a{i}\n"));
+        for j in 0..6 {
+            src.push_str(&format!("  b{i}x{j})cloud(\n"));
+            for k in 0..6 {
+                src.push_str(&format!("   c{i}x{j}x{k}{{{{six}}}}\n"));
+            }
+        }
+    }
+    survive(&src, &limits).expect("a full tree is a picture");
 }

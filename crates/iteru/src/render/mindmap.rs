@@ -1,0 +1,321 @@
+//! Draws mind maps: the root in the middle, its branches to both sides.
+
+use serde_json::{Map, Value};
+
+use super::draw::{Look, fill_for_text, ink_on, polygon};
+use crate::error::Result;
+use crate::geom::{Color, Point, Rect};
+use crate::limits::Deadline;
+use crate::model::{MindNode, MindShape, Mindmap};
+use crate::scene::{Geom, Group, Item, PathBuilder, Role, Shape, Stroke};
+use crate::text::{RichText, TextBlock, TextStyle};
+use crate::theme::{Config, num};
+
+/// Room between a node and its branches, and between branches.
+const ACROSS: f64 = 44.0;
+const BETWEEN: f64 = 12.0;
+
+/// A node with its place.
+struct Placed<'a> {
+    node: &'a MindNode,
+    parent: Option<usize>,
+    /// How far from the root: the root is 0.
+    depth: usize,
+    children: Vec<usize>,
+    look: Look,
+    block: TextBlock,
+    /// The size of the outline.
+    w: f64,
+    h: f64,
+    /// The height the node needs with all that branches off it.
+    span: f64,
+    /// The middle.
+    x: f64,
+    y: f64,
+    /// 1 for the right side of the root, -1 for the left.
+    side: f64,
+}
+
+/// The name a node has in the scene.
+fn name_of(node: &MindNode) -> String {
+    node.id.clone().unwrap_or_else(|| node.label.clone())
+}
+
+/// A closed outline with `n` round bumps around an ellipse.
+fn cloud(c: Point, rx: f64, ry: f64, bump: f64, n: usize) -> Geom {
+    let at =
+        |a: f64, grow: f64| Point::new(c.x + (rx + grow) * a.cos(), c.y + (ry + grow) * a.sin());
+    let step = std::f64::consts::TAU / n as f64;
+    let mut p = PathBuilder::new();
+    let start = at(0.0, 0.0);
+    p.move_to(start.x, start.y);
+    for i in 0..n {
+        let a = i as f64 * step;
+        let (over, end) = (at(a + step / 2.0, bump * 2.0), at(a + step, 0.0));
+        p.quad_to(over.x, over.y, end.x, end.y);
+    }
+    p.close();
+    p.build()
+}
+
+/// A closed outline with `n` spikes around an ellipse.
+fn bang(c: Point, rx: f64, ry: f64, spike: f64, n: usize) -> Geom {
+    let step = std::f64::consts::TAU / (n * 2) as f64;
+    let points = (0..n * 2)
+        .map(|i| {
+            let a = i as f64 * step;
+            let grow = if i % 2 == 0 { spike } else { 0.0 };
+            Point::new(c.x + (rx + grow) * a.cos(), c.y + (ry + grow) * a.sin())
+        })
+        .collect();
+    polygon(points)
+}
+
+pub(super) fn draw(
+    m: &Mindmap,
+    cfg: &Config,
+    config: &Map<String, Value>,
+    deadline: &Deadline,
+) -> Result<Vec<Item>> {
+    let theme = &cfg.theme;
+    let settings = config.get("mindmap").and_then(Value::as_object);
+    let padding = num(settings, "padding", 10.0, 0.0, 100.0);
+    let widest = num(settings, "maxNodeWidth", 200.0, 20.0, 2000.0);
+    let Some(root) = &m.root else {
+        return Ok(Vec::new());
+    };
+
+    // The nodes in a list, a node before what branches off it.
+    let mut nodes: Vec<Placed> = Vec::new();
+    // What is still to place: the node, its parent and the colour it takes.
+    let mut todo: Vec<(&MindNode, Option<usize>, usize, usize)> = vec![(root, None, 0, 0)];
+    while let Some((node, parent, depth, section)) = todo.pop() {
+        if nodes.len().is_multiple_of(64) {
+            deadline.check()?;
+        }
+        let i = nodes.len();
+        if let Some(p) = parent {
+            nodes[p].children.push(i);
+        }
+        let (fill, ink) = fill_for_text(theme.series_colour(section), theme.dark);
+        let mut look = Look::new(fill, fill, ink, theme.font_size);
+        look.stroke = None;
+        let mut own_ink = false;
+        for name in &node.classes {
+            if let Some(class) = m.classes.get(name) {
+                look = look.with(class);
+                own_ink |= class.color.is_some();
+            }
+        }
+        if !own_ink && let Some(fill) = look.fill {
+            look.text = ink_on(fill, look.text);
+        }
+        let mut style = TextStyle::new(look.size, look.text);
+        if look.bold || depth == 0 {
+            style = style.bold();
+        }
+        if look.italic {
+            style = style.italic();
+        }
+        let block = TextBlock::layout(
+            &RichText::parse(&node.label, node.markdown),
+            &style,
+            Some(widest),
+        );
+        let (bw, bh) = (
+            block.width + padding * 2.0,
+            (block.height + padding * 1.2).max(look.size),
+        );
+        let (w, h) = match node.shape {
+            MindShape::Circle => {
+                let d = (bw * bw + bh * bh).sqrt().max(bh + padding * 2.0);
+                (d, d)
+            }
+            MindShape::Cloud | MindShape::Bang => {
+                (bw * 1.3 + padding * 2.0, bh * 1.42 + padding * 2.0)
+            }
+            MindShape::Hexagon => (bw + bh / 2.0, bh),
+            _ => (bw, bh),
+        };
+        nodes.push(Placed {
+            node,
+            parent,
+            depth,
+            children: Vec::new(),
+            look,
+            block,
+            w,
+            h,
+            span: h,
+            x: 0.0,
+            y: 0.0,
+            side: 1.0,
+        });
+        // Pushed last first, so that the branches come off the list in the
+        // order they are written.
+        for (k, child) in node.children.iter().enumerate().rev() {
+            let section = if depth == 0 { k + 1 } else { section };
+            todo.push((child, Some(i), depth + 1, section));
+        }
+    }
+    deadline.check()?;
+
+    // The height each node needs: its own, or that of its branches. A node
+    // stands before its branches in the list, so from the end.
+    for i in (1..nodes.len()).rev() {
+        let below: f64 = nodes[i]
+            .children
+            .iter()
+            .map(|&c| nodes[c].span)
+            .sum::<f64>()
+            + BETWEEN * nodes[i].children.len().saturating_sub(1) as f64;
+        nodes[i].span = nodes[i].h.max(below);
+    }
+
+    // The branches of the root go to both sides: the first ones to the
+    // right, the rest to the left, as even in height as they can be.
+    let first = nodes[0].children.clone();
+    let spans: Vec<f64> = first.iter().map(|&c| nodes[c].span + BETWEEN).collect();
+    let all: f64 = spans.iter().sum();
+    let (mut right, mut best, mut sum) = (first.len(), f64::INFINITY, 0.0);
+    for (k, span) in spans.iter().enumerate() {
+        // With the same balance, more stands on the right.
+        sum += span;
+        let uneven = (all - 2.0 * sum).abs();
+        if uneven <= best {
+            (best, right) = (uneven, k + 1);
+        }
+    }
+    for (k, &c) in first.iter().enumerate() {
+        nodes[c].side = if k < right { 1.0 } else { -1.0 };
+    }
+
+    // From the root outwards: the branches of a node stand under one
+    // another beside it, their middle at its middle.
+    for i in 0..nodes.len() {
+        if i % 64 == 0 {
+            deadline.check()?;
+        }
+        let (x, y, w, side, depth) = (
+            nodes[i].x,
+            nodes[i].y,
+            nodes[i].w,
+            nodes[i].side,
+            nodes[i].depth,
+        );
+        let children = nodes[i].children.clone();
+        let sides: &[f64] = if depth == 0 { &[1.0, -1.0] } else { &[side] };
+        for &to in sides {
+            let list: Vec<usize> = children
+                .iter()
+                .copied()
+                .filter(|&c| depth > 0 || nodes[c].side == to)
+                .collect();
+            let total: f64 = list.iter().map(|&c| nodes[c].span).sum::<f64>()
+                + BETWEEN * list.len().saturating_sub(1) as f64;
+            let mut top = y - total / 2.0;
+            for c in list {
+                nodes[c].side = to;
+                nodes[c].x = x + to * (w / 2.0 + ACROSS + nodes[c].w / 2.0);
+                nodes[c].y = top + nodes[c].span / 2.0;
+                top += nodes[c].span + BETWEEN;
+            }
+        }
+    }
+
+    // The lines first, so that the nodes lie on them: thick at the root and
+    // thinner further out.
+    let mut out = Vec::with_capacity(nodes.len() * 2);
+    for (i, n) in nodes.iter().enumerate().skip(1) {
+        if i % 64 == 0 {
+            deadline.check()?;
+        }
+        let Some(p) = n.parent.map(|p| &nodes[p]) else {
+            continue;
+        };
+        let from = Point::new(p.x + n.side * p.w / 2.0 * 0.6, p.y);
+        let to = Point::new(n.x - n.side * n.w / 2.0 * 0.6, n.y);
+        let mid = (from.x + to.x) / 2.0;
+        let mut path = PathBuilder::new();
+        path.move_to(from.x, from.y);
+        path.cubic_to(mid, from.y, mid, to.y, to.x, to.y);
+        let ink = n
+            .look
+            .fill
+            .filter(|f| f.alpha() > 0.5)
+            .unwrap_or(theme.line);
+        let thick = (10.5 - 2.5 * n.depth as f64).max(2.0);
+        out.push(Item::Group(Group {
+            role: Role::Edge,
+            from: Some(name_of(p.node)),
+            to: Some(name_of(n.node)),
+            items: vec![Item::Shape(Shape::new(
+                path.build(),
+                None,
+                Some(Stroke::new(ink, thick)),
+            ))],
+            ..Group::default()
+        }));
+    }
+    for (i, n) in nodes.iter().enumerate() {
+        if i % 64 == 0 {
+            deadline.check()?;
+        }
+        let c = Point::new(n.x, n.y);
+        let r = Rect::centered(c, n.w, n.h);
+        let mut items = Vec::new();
+        let bump = (n.h * 0.12).clamp(3.0, 14.0);
+        // So many bumps that each is about as wide as the node is tall.
+        let around = ((n.w + n.h) * 2.0 / n.h.max(1.0) * 1.6)
+            .round()
+            .clamp(8.0, 18.0) as usize;
+        let geom = match n.node.shape {
+            MindShape::Default => Shape::rect(r, 5.0, None, None).geom,
+            MindShape::Square => Shape::rect(r, 0.0, None, None).geom,
+            MindShape::Rounded => Shape::rect(r, (n.h / 2.0).min(16.0), None, None).geom,
+            MindShape::Circle => Geom::Ellipse {
+                center: c,
+                rx: n.w / 2.0,
+                ry: n.h / 2.0,
+            },
+            MindShape::Hexagon => {
+                let point = n.h / 4.0;
+                polygon(vec![
+                    Point::new(r.x + point, r.y),
+                    Point::new(r.right() - point, r.y),
+                    Point::new(r.right(), c.y),
+                    Point::new(r.right() - point, r.bottom()),
+                    Point::new(r.x + point, r.bottom()),
+                    Point::new(r.x, c.y),
+                ])
+            }
+            MindShape::Cloud => cloud(c, n.w / 2.0 - bump, n.h / 2.0 - bump, bump, around),
+            MindShape::Bang => bang(c, n.w / 2.0 - bump, n.h / 2.0 - bump, bump, around),
+        };
+        items.push(n.look.shape(geom));
+        if n.node.shape == MindShape::Default
+            && n.look.stroke.is_none()
+            && let Some(fill) = n.look.fill
+        {
+            // The line under a plain node.
+            let under: Color = if theme.dark {
+                fill.lighten(18.0)
+            } else {
+                fill.darken(18.0)
+            };
+            items.push(Item::Shape(Shape::line(
+                Point::new(r.x + 4.0, r.bottom() - 1.0),
+                Point::new(r.right() - 4.0, r.bottom() - 1.0),
+                Stroke::new(under, 2.0),
+            )));
+        }
+        n.block.draw_centered(&mut items, c);
+        out.push(Item::Group(Group {
+            role: Role::Node,
+            id: Some(name_of(n.node)),
+            items,
+            ..Group::default()
+        }));
+    }
+    Ok(out)
+}

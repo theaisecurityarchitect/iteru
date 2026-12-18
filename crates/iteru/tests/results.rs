@@ -24,6 +24,7 @@ const PACKET: &str = include_str!("fixtures/packet.mmd");
 const KANBAN: &str = include_str!("fixtures/kanban.mmd");
 const TREEMAP: &str = include_str!("fixtures/treemap.mmd");
 const SANKEY: &str = include_str!("fixtures/sankey.mmd");
+const MINDMAP: &str = include_str!("fixtures/mindmap.mmd");
 
 const ALL: &[(&str, &str)] = &[
     ("flowchart", FLOWCHART),
@@ -43,6 +44,7 @@ const ALL: &[(&str, &str)] = &[
     ("kanban", KANBAN),
     ("treemap", TREEMAP),
     ("sankey", SANKEY),
+    ("mindmap", MINDMAP),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -1872,6 +1874,96 @@ fn sankey_shows_what_was_written() {
         r#""links":[{"source":"Supercalifragilisticexpialidocious-and-more-and-more-and-more-and-more-and-more-and-more","target":"b","value":1}]"#,
     ] {
         let src = format!(r#"{{"iteru":1,"kind":"sankey",{body}}}"#).replace(",}", "}");
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+    }
+}
+
+#[test]
+fn mindmap_shows_what_was_written() {
+    let scene = scene_of(MINDMAP);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "Project plan",
+        "Rounded box",
+        "Circle",
+        "Bang",
+        "Cloud with a longer text",
+        "Hexagon",
+        "Bold",
+        "on two lines",
+        "Plain text",
+        "Three",
+        "Last",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    assert!(svg.contains("font-weight=\"bold\"") && svg.contains("font-style=\"italic\""));
+    let nodes = boxes_of(&scene, Role::Node);
+    let mut lines = Vec::new();
+    groups(&scene.items, Role::Edge, &mut lines);
+    // Every node but the root hangs on one line.
+    assert_eq!((nodes.len(), lines.len()), (12, 11));
+    let at = |name: &str| nodes.iter().find(|(n, _)| n == name).unwrap().1;
+    let root = at("id");
+    let mid = |r: iteru::geom::Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    // The first branches stand to the right of the root, the rest to the
+    // left, and what branches off them stands further out on their side.
+    assert!(at("a").x > root.x + root.w && at("d").x > root.x + root.w);
+    assert!(at("b").x > at("a").x + at("a").w && at("e").x > at("d").x + at("d").w);
+    let (plain, last) = (at("Plain text"), at("Last"));
+    assert!(plain.x + plain.w < root.x && last.x + last.w < root.x);
+    assert!(at("One").x + at("One").w < plain.x);
+    // Branches of one node stand under one another, in their order, and
+    // their node stands at their middle.
+    let (one, two, three) = (at("One"), at("Two"), at("Three"));
+    assert!(one.y + one.h < two.y && two.y + two.h < three.y);
+    assert!(near(mid(plain).1, mid(two).1));
+    // No two nodes overlap.
+    for (i, a) in nodes.iter().enumerate() {
+        for b in &nodes[i + 1..] {
+            let (p, q) = (a.1, b.1);
+            let apart =
+                p.x + p.w <= q.x || q.x + q.w <= p.x || p.y + p.h <= q.y || q.y + q.h <= p.y;
+            assert!(apart, "{} and {} overlap", a.0, b.0);
+        }
+    }
+    // A circle is as wide as it is tall; the class gives its node the fill.
+    let circle = at("b");
+    assert!(near(circle.w, circle.h));
+    assert!(svg.contains("#d32f2f"));
+    assert!(
+        lines
+            .iter()
+            .any(|g| g.from.as_deref() == Some("d") && g.to.as_deref() == Some("e"))
+    );
+
+    // The same picture comes from the JSON form.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(MINDMAP, &limits).unwrap();
+    let json = doc.to_json();
+    assert!(json.contains("\"shape\": \"bang\"") && json.contains("\"markdown\": true"));
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+    let png = read_png(&scene.to_png(1.0, &limits).unwrap());
+    assert!(png.width > 600 && png.height > 200);
+
+    // The edges: nothing, a root alone, no text, one branch, settings at
+    // their ends, a word that cannot be broken.
+    for body in [
+        "",
+        r#""root":{"label":"alone"}"#,
+        r#""root":{"label":"","shape":"cloud","children":[{"label":"","shape":"bang"},{"label":"","shape":"circle"},{"label":"","shape":"hexagon"}]}"#,
+        r#""root":{"label":"a","children":[{"label":"b","classes":["none","c"]}]},"classes":{"c":{"fill":"transparent","stroke":{"paint":"red","thickness":100},"size":200}}"#,
+        r#""root":{"label":"a","children":[{"label":"Supercalifragilisticexpialidocious-and-more-and-more","shape":"circle"}]},"config":{"mindmap":{"padding":100,"maxNodeWidth":20}}"#,
+    ] {
+        let src = format!(r#"{{"iteru":1,"kind":"mindmap",{body}}}"#).replace(",}", "}");
         let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
         let scene = iteru::render(&doc, &limits).unwrap();
         let svg = scene.to_svg();

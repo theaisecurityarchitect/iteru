@@ -12,7 +12,8 @@ use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
     ClassDiagram, Diagram, Document, Er, FORMAT_VERSION, Flowchart, Gantt, Journey, KINDS, Kanban,
-    Meta, Packet, Pie, Quadrant, Radar, Sankey, Sequence, StateDiagram, Timeline, Treemap, XyChart,
+    Meta, Mindmap, Packet, Pie, Quadrant, Radar, Sankey, Sequence, StateDiagram, Timeline, Treemap,
+    XyChart,
 };
 use crate::validate;
 
@@ -304,6 +305,7 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         "kanban" => Diagram::Kanban(decode::<Kanban>(rest)?),
         "treemap" => Diagram::Treemap(decode::<Treemap>(rest)?),
         "sankey" => Diagram::Sankey(decode::<Sankey>(rest)?),
+        "mindmap" => Diagram::Mindmap(decode::<Mindmap>(rest)?),
         other => {
             let shown: String = other.chars().take(40).collect();
             return Err(Error::input(
@@ -361,6 +363,7 @@ pub fn to_json(doc: &Document) -> String {
         Diagram::Kanban(d) => write(doc, d),
         Diagram::Treemap(d) => write(doc, d),
         Diagram::Sankey(d) => write(doc, d),
+        Diagram::Mindmap(d) => write(doc, d),
     }
 }
 
@@ -424,6 +427,7 @@ pub fn schema() -> String {
         kind_schema::<Kanban>("kanban", &mut defs),
         kind_schema::<Treemap>("treemap", &mut defs),
         kind_schema::<Sankey>("sankey", &mut defs),
+        kind_schema::<Mindmap>("mindmap", &mut defs),
     ];
     let root = json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",

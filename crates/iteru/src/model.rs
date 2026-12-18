@@ -1571,6 +1571,74 @@ pub struct Treemap {
 }
 
 // ---------------------------------------------------------------------------
+// Mind map
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// The outline of a node of a mind map.
+    #[derive(Default)]
+    pub enum MindShape {
+        /// A soft box with a line under it.
+        #[default]
+        Default = "default",
+        /// A box.
+        Square = "square" | "rect",
+        /// A box with rounded corners.
+        Rounded = "rounded",
+        /// A circle.
+        Circle = "circle",
+        /// A burst with spikes.
+        Bang = "bang",
+        /// A cloud.
+        Cloud = "cloud",
+        /// A box with pointed ends.
+        Hexagon = "hexagon",
+    }
+}
+
+fn is_default_shape(s: &MindShape) -> bool {
+    *s == MindShape::Default
+}
+
+/// A node of a mind map, with the nodes that branch off it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MindNode {
+    /// A name for the node. It is not drawn; in the scene it names the group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The text of the node.
+    pub label: String,
+    /// The text is Markdown: `**bold**` and `*italic*`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub markdown: bool,
+    /// The outline.
+    #[serde(default, skip_serializing_if = "is_default_shape")]
+    pub shape: MindShape,
+    /// The name of an icon. It is kept but not drawn: Iteru has no icon fonts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Names of classes whose look the node takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// The nodes that branch off this one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<MindNode>,
+}
+
+/// A mind map: one root with branches that branch again.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Mindmap {
+    /// The node in the middle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<MindNode>,
+    /// Looks that nodes take by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Style>,
+}
+
+// ---------------------------------------------------------------------------
 // Sankey diagram
 // ---------------------------------------------------------------------------
 
@@ -1852,6 +1920,8 @@ pub enum Diagram {
     Treemap(Treemap),
     /// A sankey diagram.
     Sankey(Sankey),
+    /// A mind map.
+    Mindmap(Mindmap),
 }
 
 /// The kinds of diagram as named in JSON.
@@ -1872,6 +1942,7 @@ pub const KINDS: &[&str] = &[
     "kanban",
     "treemap",
     "sankey",
+    "mindmap",
 ];
 
 impl Diagram {
@@ -1894,6 +1965,7 @@ impl Diagram {
             Self::Kanban(_) => "kanban",
             Self::Treemap(_) => "treemap",
             Self::Sankey(_) => "sankey",
+            Self::Mindmap(_) => "mindmap",
         }
     }
 }

@@ -17,6 +17,7 @@ mod flowchart;
 mod gantt;
 mod journey;
 mod kanban;
+mod mindmap;
 mod packet;
 mod pie;
 mod quadrant;
@@ -645,6 +646,10 @@ fn in_words(path: &str, doc: &Document) -> String {
                     // A sankey diagram is made of flows, a treemap of parts.
                     "flow".to_string()
                 } else if name == "children"
+                    && matches!(doc.diagram, crate::model::Diagram::Mindmap(_))
+                {
+                    "branch".to_string()
+                } else if name == "children"
                     || (name == "nodes" && matches!(doc.diagram, crate::model::Diagram::Treemap(_)))
                 {
                     "part".to_string()
@@ -716,7 +721,6 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("quadrantChart", Some("quadrant")),
     ("radar-beta", Some("radar")),
     ("radar", Some("radar")),
-    ("mindmap", None),
     ("timeline", Some("timeline")),
     ("journey", Some("journey")),
     ("gitGraph", None),
@@ -735,6 +739,7 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("architecture", None),
     ("architecture-beta", None),
     ("kanban", Some("kanban")),
+    ("mindmap", Some("mindmap")),
     ("treemap", Some("treemap")),
     ("treemap-beta", Some("treemap")),
     ("zenuml", None),
@@ -788,13 +793,14 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("journey"))) => journey::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("packet"))) => packet::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("kanban"))) => kanban::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("mindmap"))) => mindmap::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("treemap"))) => treemap::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("sankey"))) => sankey::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((name, _)) => {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap and sankey",
+                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey and mindmap",
                     ),
             ));
         }
