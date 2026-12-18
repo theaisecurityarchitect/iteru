@@ -304,6 +304,51 @@ pub fn line_path(points: &[Point], curve: Curve) -> Geom {
     pb.build()
 }
 
+/// The points of an outline, with every curve cut into short straight
+/// pieces. Good for measuring along a line as it is drawn.
+pub fn flatten(geom: &Geom) -> Vec<Point> {
+    const PIECES: usize = 8;
+    let Geom::Path { segments } = geom else {
+        return Vec::new();
+    };
+    let mut out: Vec<Point> = Vec::with_capacity(segments.len() * PIECES);
+    let mut start = Point::default();
+    let mut cur = Point::default();
+    for seg in segments {
+        match *seg {
+            Seg::Move(p) => {
+                start = p;
+                cur = p;
+                out.push(p);
+            }
+            Seg::Line(p) => {
+                cur = p;
+                out.push(p);
+            }
+            Seg::Quad(c, p) => {
+                for i in 1..=PIECES {
+                    let t = i as f64 / PIECES as f64;
+                    out.push(cur.lerp(c, t).lerp(c.lerp(p, t), t));
+                }
+                cur = p;
+            }
+            Seg::Cubic(a, b, p) => {
+                for i in 1..=PIECES {
+                    let t = i as f64 / PIECES as f64;
+                    let (ab, bc, cd) = (cur.lerp(a, t), a.lerp(b, t), b.lerp(p, t));
+                    out.push(ab.lerp(bc, t).lerp(bc.lerp(cd, t), t));
+                }
+                cur = p;
+            }
+            Seg::Close => {
+                cur = start;
+                out.push(start);
+            }
+        }
+    }
+    out
+}
+
 /// The length of a line through points, measured along straight pieces.
 pub fn polyline_length(points: &[Point]) -> f64 {
     points.windows(2).map(|w| w[0].dist(w[1])).sum()

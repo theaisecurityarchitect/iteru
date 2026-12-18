@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Cursor, accessibility, excerpt, unquote};
+use super::{Cursor, Marks, accessibility, excerpt, unquote};
 use crate::error::{Error, Result};
 use crate::limits::Limits;
 use crate::model::{
@@ -20,6 +20,8 @@ struct Scope {
     region: Option<usize>,
     /// How many regions the state has.
     regions: usize,
+    /// Whether `--` was read and nothing has followed it yet.
+    divided: bool,
 }
 
 struct Parser<'a, 'c> {
@@ -30,6 +32,11 @@ struct Parser<'a, 'c> {
     scopes: Vec<Scope>,
     /// States that are inside another state already.
     placed: HashSet<String>,
+    /// The state each state is inside.
+    parent: HashMap<usize, usize>,
+    /// Where the statement that is read now starts.
+    stmt: usize,
+    marks: &'c mut Marks,
 }
 
 const HINT: &str = "a transition looks like A --> B : text, a description like A : text, and a state with states inside like state A { ... }";
@@ -50,6 +57,7 @@ impl<'a> Parser<'a, '_> {
 
     /// Finds a state or makes it, and puts it into the state that is open.
     fn state(&mut self, id: &str, kind: StateKind) -> Result<usize> {
+        self.open_region()?;
         let i = match self.index.get(id) {
             Some(&i) => i,
             None => {
@@ -59,6 +67,8 @@ impl<'a> Parser<'a, '_> {
                     self.limits.max_nodes,
                 )?;
                 self.index.insert(id.to_string(), self.d.states.len());
+                self.marks
+                    .at(format!("/states/{}", self.d.states.len()), self.stmt);
                 self.d.states.push(State {
                     id: id.to_string(),
                     kind,
@@ -70,8 +80,38 @@ impl<'a> Parser<'a, '_> {
         if let Some(c) = self.container()
             && c != i
             && !self.scopes.iter().any(|s| s.state == i)
-            && self.placed.insert(id.to_string())
+            && !self.placed.contains(id)
         {
+            // A state cannot go into a state that is inside it.
+            let mut up = Some(c);
+            let mut steps = 0;
+            while let Some(u) = up {
+                if u == i {
+                    return Err(Error::input(
+                        self.c
+                            .problem_at(
+                                self.stmt,
+                                format!(
+                                    "the state \"{}\" cannot be inside \"{}\", which is inside it",
+                                    excerpt(id),
+                                    excerpt(
+                                        &self.d.states[self.scopes.last().map_or(c, |s| s.state)]
+                                            .id
+                                    )
+                                ),
+                            )
+                            .hint("a state is inside one other state at most"),
+                    ));
+                }
+                steps += 1;
+                up = self
+                    .parent
+                    .get(&u)
+                    .copied()
+                    .filter(|_| steps <= self.d.states.len());
+            }
+            self.placed.insert(id.to_string());
+            self.parent.insert(i, c);
             self.d.states[c].members.push(id.to_string());
         }
         Ok(i)
@@ -80,7 +120,9 @@ impl<'a> Parser<'a, '_> {
     /// Reads the name of a state, or `[*]`. `source` says which of the two
     /// things `[*]` means here: the start or the end.
     fn name(&mut self, source: bool) -> Result<Option<usize>> {
-        let i = if self.c.eat("[*]") {
+        let i = if self.c.starts_with("[*]") {
+            self.open_region()?;
+            self.c.eat("[*]");
             let scope = self
                 .container()
                 .map(|c| self.d.states[c].id.clone())
@@ -148,11 +190,29 @@ impl<'a> Parser<'a, '_> {
         Ok(())
     }
 
+    /// Takes the text up to the end of the line. Inside a state a `}` at
+    /// the end of the line, after a space, closes the state and is left.
+    fn take_text(&mut self) -> &'a str {
+        let from = self.c.pos();
+        let line = self.c.take_line();
+        if self.scopes.is_empty() {
+            return line;
+        }
+        let trimmed = line.trim_end();
+        match trimmed.strip_suffix('}') {
+            Some(before) if before.is_empty() || before.ends_with([' ', '\t']) => {
+                self.c.set_pos(from + before.len());
+                before
+            }
+            _ => line,
+        }
+    }
+
     fn end_of_line(&mut self) -> Result<()> {
         self.c.skip_space();
         self.c.eat(";");
         self.c.skip_space();
-        if self.c.at_line_end() {
+        if self.c.at_line_end() || (self.c.starts_with("}") && !self.scopes.is_empty()) {
             return Ok(());
         }
         let found = excerpt(self.c.rest());
@@ -223,6 +283,19 @@ impl<'a> Parser<'a, '_> {
                         Some("write it like <<choice>>"),
                     );
                 }
+                if !self.d.states[i].members.is_empty() {
+                    return Err(Error::input(
+                        self.c
+                            .problem_at(
+                                at,
+                                format!(
+                                    "the state \"{}\" holds other states, so it cannot be a {word}",
+                                    excerpt(&self.d.states[i].id)
+                                ),
+                            )
+                            .hint("give the choice, fork or join a name of its own"),
+                    ));
+                }
                 if self.d.states[i].kind == StateKind::State {
                     self.d.states[i].kind = kind;
                 }
@@ -231,7 +304,7 @@ impl<'a> Parser<'a, '_> {
         }
         if self.c.starts_with(":") && !self.c.starts_with(":::") {
             self.c.bump();
-            let text = self.c.take_line();
+            let text = self.take_text();
             return self.describe(i, text);
         }
         if self.c.starts_with("{") {
@@ -258,29 +331,57 @@ impl<'a> Parser<'a, '_> {
             )?;
             let open_at = self.c.pos();
             self.c.bump();
+            // A state that is opened again goes on where it was left: in
+            // the last of its regions, if it has some.
+            let regions: Vec<usize> = self.d.states[i]
+                .members
+                .iter()
+                .filter_map(|m| self.index.get(m.as_str()).copied())
+                .filter(|&m| self.d.states[m].kind == StateKind::Region)
+                .collect();
             self.scopes.push(Scope {
                 state: i,
                 open_at,
-                region: None,
-                regions: 0,
+                region: regions.last().copied(),
+                regions: regions.len(),
+                divided: false,
             });
             return Ok(());
         }
         self.end_of_line()
     }
 
-    /// `--` inside a state: what follows runs beside what came before.
-    fn divide(&mut self) -> Result<()> {
-        let Some(scope) = self.scopes.last() else {
+    /// `--` inside a state: what follows runs beside what came before. The
+    /// region is made when something follows, so that a `--` with nothing
+    /// before or after it makes no empty region.
+    fn divide(&mut self) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.divided = true;
+        }
+    }
+
+    /// Makes the region that a `--` asked for, now that it gets a state.
+    fn open_region(&mut self) -> Result<()> {
+        let Some(scope) = self.scopes.last_mut().filter(|s| s.divided) else {
             return Ok(());
         };
+        scope.divided = false;
         let (owner, first) = (scope.state, scope.regions == 0);
         let owner_id = self.d.states[owner].id.clone();
         if first {
+            if self.d.states[owner].members.is_empty() {
+                // Nothing came before the `--`: there is nothing to divide.
+                return Ok(());
+            }
             // What was read so far becomes the first region.
             let id = format!("{owner_id}[region 1]");
-            let r = self.region(&id)?;
+            let r = self.region(&id, owner)?;
             let members = std::mem::take(&mut self.d.states[owner].members);
+            for m in &members {
+                if let Some(&k) = self.index.get(m.as_str()) {
+                    self.parent.insert(k, r);
+                }
+            }
             self.d.states[r].members = members;
             self.d.states[owner].members.push(id);
             if let Some(s) = self.scopes.last_mut() {
@@ -288,9 +389,9 @@ impl<'a> Parser<'a, '_> {
             }
         }
         let n = self.scopes.last().map_or(1, |s| s.regions) + 1;
-        Limits::check("the number of regions of a state", n, 64)?;
+        Limits::check("the number of regions of a state", n, MAX_REGIONS)?;
         let id = format!("{owner_id}[region {n}]");
-        let r = self.region(&id)?;
+        let r = self.region(&id, owner)?;
         self.d.states[owner].members.push(id);
         if let Some(s) = self.scopes.last_mut() {
             s.regions = n;
@@ -299,7 +400,17 @@ impl<'a> Parser<'a, '_> {
         Ok(())
     }
 
-    fn region(&mut self, id: &str) -> Result<usize> {
+    fn region(&mut self, id: &str, owner: usize) -> Result<usize> {
+        if self.index.contains_key(id) {
+            return Err(Error::input(
+                self.c
+                    .problem_at(
+                        self.stmt,
+                        format!("the name \"{}\" is taken by a state", excerpt(id)),
+                    )
+                    .hint("names that end in [region 1], [region 2] and so on are made for the parts between --"),
+            ));
+        }
         Limits::check(
             "the number of states",
             self.d.states.len() + 1,
@@ -312,6 +423,9 @@ impl<'a> Parser<'a, '_> {
         )?;
         self.index.insert(id.to_string(), self.d.states.len());
         self.placed.insert(id.to_string());
+        self.parent.insert(self.d.states.len(), owner);
+        self.marks
+            .at(format!("/states/{}", self.d.states.len()), self.stmt);
         self.d.states.push(State {
             id: id.to_string(),
             kind: StateKind::Region,
@@ -351,7 +465,7 @@ impl<'a> Parser<'a, '_> {
         };
         self.c.skip_space();
         let text = if self.c.eat(":") {
-            self.c.take_line().trim().to_string()
+            self.take_text().trim().to_string()
         } else if self.c.at_line_end() {
             let mut lines: Vec<&str> = Vec::new();
             loop {
@@ -381,7 +495,16 @@ impl<'a> Parser<'a, '_> {
                 Some("write it like: note right of A : text"),
             );
         };
+        if text.is_empty() {
+            return Err(Error::input(
+                self.c
+                    .problem_at(at, "the note has no text")
+                    .hint("write it like: note right of A : text"),
+            ));
+        }
         self.label_ok(&text)?;
+        self.marks
+            .at(format!("/notes/{}", self.d.notes.len()), self.stmt);
         Limits::check(
             "the number of notes",
             self.d.notes.len() + 1,
@@ -397,19 +520,43 @@ impl<'a> Parser<'a, '_> {
 
     /// `classDef`, `class` and `style`.
     fn style_statement(&mut self, keyword: &str) -> Result<()> {
-        self.c.skip_space();
-        let names = self.c.take_while(|c| !c.is_whitespace()).to_string();
-        let rest = self.c.take_line().trim().trim_end_matches(';').trim();
-        if names.is_empty() {
-            return self
-                .c
-                .fail(format!("a name is missing after {keyword}"), None);
+        // The names, with commas between them and spaces as one likes.
+        let mut names: Vec<&str> = Vec::new();
+        loop {
+            self.c.skip_space();
+            let at = self.c.pos();
+            let name = self.c.take_while(|c| !c.is_whitespace() && c != ',');
+            let plain = !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
+            if !plain {
+                return Err(Error::input(
+                    self.c
+                        .problem_at(
+                            at,
+                            if name.is_empty() {
+                                format!("a name is missing after {keyword}")
+                            } else {
+                                format!("\"{}\" is not a name", excerpt(name))
+                            },
+                        )
+                        .hint("names are made of letters, digits, _ and -"),
+                ));
+            }
+            Limits::check(
+                "the number of names",
+                names.len() + 1,
+                self.limits.max_nodes,
+            )?;
+            names.push(name);
+            self.c.skip_space();
+            if !self.c.eat(",") {
+                break;
+            }
         }
-        for name in names
-            .split(',')
-            .filter(|n| !n.is_empty())
-            .take(self.limits.max_nodes)
-        {
+        let rest = self.c.take_line().trim().trim_end_matches(';').trim();
+        for name in names {
             match keyword {
                 "classDef" => {
                     Limits::check(
@@ -449,9 +596,11 @@ impl<'a> Parser<'a, '_> {
         }
         if self.c.line_from(self.c.pos()).trim() == "--" && !self.scopes.is_empty() {
             self.c.take_line();
-            return self.divide();
+            self.divide();
+            return Ok(());
         }
         let start = self.c.pos();
+        self.stmt = start;
         for keyword in [
             "direction",
             "state",
@@ -517,9 +666,13 @@ impl<'a> Parser<'a, '_> {
             self.c.skip_space();
             let mut label = String::new();
             if self.c.eat(":") {
-                label = self.c.take_line().trim().to_string();
+                label = self.take_text().trim().to_string();
                 self.label_ok(&label)?;
             }
+            self.marks.at(
+                format!("/transitions/{}", self.d.transitions.len()),
+                self.stmt,
+            );
             Limits::check(
                 "the number of transitions",
                 self.d.transitions.len() + 1,
@@ -534,7 +687,7 @@ impl<'a> Parser<'a, '_> {
         }
         if self.c.starts_with(":") {
             self.c.bump();
-            let text = self.c.take_line();
+            let text = self.take_text();
             return self.describe(from, text);
         }
         self.end_of_line()
@@ -552,7 +705,15 @@ impl<'a> Parser<'a, '_> {
     }
 }
 
-pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Result<Diagram> {
+/// The most regions one state can have.
+pub(crate) const MAX_REGIONS: usize = 64;
+
+pub(super) fn parse(
+    c: &mut Cursor<'_>,
+    meta: &mut Meta,
+    limits: &Limits,
+    marks: &mut Marks,
+) -> Result<Diagram> {
     if !c.eat_word("stateDiagram-v2") {
         c.eat_word("stateDiagram");
     }
@@ -563,6 +724,9 @@ pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Res
         index: HashMap::new(),
         scopes: Vec::new(),
         placed: HashSet::new(),
+        parent: HashMap::new(),
+        stmt: 0,
+        marks,
     };
     loop {
         p.c.skip_blank();

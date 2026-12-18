@@ -178,7 +178,8 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   hollow triangle at the more general class), `composition`, `aggregation`,
   `arrow` or `lollipop`. `line` is `solid` or `dotted`. `from_label` and
   `to_label` stand at the ends, `label` in the middle.
-- A note with `for` is tied to that class; without it the note stands alone.
+- A note has a `text` that is not empty. With `for` it is tied to that
+  class; without it the note stands alone.
 - A namespace frames its `members`: classes and other namespaces. Classes and
   namespaces share their names. From Mermaid text, a namespace `A.B` is the
   namespace `A.B` with the label `B` inside the namespace `A`.
@@ -218,13 +219,13 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - A state with `members` is a frame around those states, with its text in a
   band at the top. A state is a member of one other state at most.
 - A `region` is one of the parts of a state that run side by side. It is a
-  member of that state, holds members of its own and is drawn with a dashed
-  frame and no text.
+  member of that state, holds at least one member of its own and is drawn
+  with a dashed frame and no text. A state has 64 regions at most.
 - A transition joins two states. It may start or end at a frame, but not join
   a frame with something inside it; it does not end at a `start` and does not
   begin at an `end`. A plain state may have a transition to itself.
-- A note has its `text`, the state it is `for` and a `position`: `right-of`
-  or `left-of`. In a diagram that runs from left to right the note stands
+- A note has its `text`, which is not empty, the state it is `for` and a
+  `position`: `right-of` or `left-of`. In a diagram that runs from left to right the note stands
   above or below its state instead.
 - `direction`, `classes`, and `classes` and `style` on states work as in a
   flowchart. `direction` on a state is kept, but the layout uses the

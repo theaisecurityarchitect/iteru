@@ -28,7 +28,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Layered layout with few crossings, in all four directions, with nested subgraphs, cycles and self-loops
 - [ ] Subgraphs with their own direction (read, not yet used by the layout)
 - [ ] Edges that keep clear of the titles of subgraphs
-- [x] Edges that leave a rank straight, so that they do not run through taller neighbours or the frames beside them
+- [x] Edges that leave a rank straight, each at a place of its own on the side of its node, so that they do not run through neighbours or the frames beside them
+- [x] Several edges from a node to itself, each with a loop and a label of its own
 - [x] Curved edges (`basis`) and labels on edges with room of their own
 - [ ] The other curve styles checked by eye and tested: straight, rounded, right-angled, smooth
 - [ ] Labels that cover nothing in dense diagrams
@@ -44,7 +45,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Class diagram: classes with attributes, methods, visibility, static and abstract members, type parameters and annotations; all relations with labels and cardinalities, lollipop interfaces; notes; namespaces, also nested; direction, styles and style classes
 - [ ] Class diagram: a layout that keeps diagrams with namespaces compact
 - [x] State diagram: states with texts, start and end, choices, forks and joins, states inside states, regions that run side by side, transitions with labels and to the state itself, notes, direction, styles and classes
-- [ ] State diagram: a direction of its own inside a state; notes to the left and right in diagrams that run sideways
+- [ ] State diagram: a direction of its own inside a state; notes to the left and right in diagrams that run sideways; a state with notes or loops on one side that does not keep the same room on the other
+- [ ] Class diagram: texts at the ends of many relations that meet on one side of a class keep clear of one another
 - [ ] Gantt chart
 - [x] Pie chart: slices with shares, legend, values in the legend, title, text position and the pie theme variables
 - [ ] XY chart

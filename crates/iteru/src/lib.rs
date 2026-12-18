@@ -17,6 +17,7 @@
 //! The input is data. Nothing in it is run, no file is opened and no network
 //! connection is made; [`Limits`] bound what a diagram may ask for.
 
+pub mod date;
 pub mod error;
 pub mod font;
 pub mod geom;

@@ -857,6 +857,10 @@ fn class_diagram_json_is_checked() {
     assert_eq!(p.path, "/classes/1/id");
     let p = problem(r#""classes":[{"id":"A"}],"notes":[{"text":"x","for":"B"}]"#);
     assert_eq!(p.path, "/notes/0/for");
+    let p = problem(r#""classes":[{"id":"A"}],"notes":[{"text":""}]"#);
+    assert_eq!(p.path, "/notes/0/text");
+    let p = problem(r#""classes":[{"id":"A"}],"namespaces":[{"id":"N","members":["A","A"]}]"#);
+    assert!(p.message.contains("named twice"), "{}", p.message);
     let p = problem(r#""classes":[{"id":"A"}],"namespaces":[{"id":"A","members":[]}]"#);
     assert_eq!(p.path, "/namespaces/0/id");
     let p = problem(r#""classes":[{"id":"A"}],"namespaces":[{"id":"N","members":["N"]}]"#);
@@ -1054,8 +1058,34 @@ fn state_diagram_json_is_checked() {
     let p =
         problem(r#""states":[{"id":"A","members":["C"]},{"id":"B","members":["C"]},{"id":"C"}]"#);
     assert!(p.message.contains("already in state"), "{}", p.message);
-    let p = problem(r#""states":[{"id":"A","kind":"region"}]"#);
+    let p = problem(r#""states":[{"id":"A","kind":"region","members":["B"]},{"id":"B"}]"#);
     assert_eq!(p.path, "/states/0/kind");
+    let p = problem(r#""states":[{"id":"A","members":["R"]},{"id":"R","kind":"region"}]"#);
+    assert_eq!(p.path, "/states/1/members");
+    let p = problem(r#""states":[{"id":"A","members":["B","B"]},{"id":"B"}]"#);
+    assert!(p.message.contains("named twice"), "{}", p.message);
+    let p = problem(r#""states":[{"id":"A"}],"notes":[{"text":" ","for":"A"}]"#);
+    assert_eq!(p.path, "/notes/0/text");
+    // A state has a bounded number of regions in JSON as in text.
+    let regions: Vec<String> = (0..65).map(|i| format!("r{i}")).collect();
+    let mut states = format!(
+        r#"{{"id":"A","members":[{}]}}"#,
+        regions
+            .iter()
+            .map(|r| format!("\"{r}\""))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    for r in &regions {
+        states.push_str(&format!(
+            r#",{{"id":"{r}","kind":"region","members":["s{r}"]}},{{"id":"s{r}"}}"#
+        ));
+    }
+    let r = iteru::read(
+        &format!(r#"{{"iteru":1,"kind":"state","states":[{states}]}}"#),
+        &d,
+    );
+    is_limit_of(r.map(|_| ()), "regions");
     let p = problem(r#""states":[{"id":"A","kind":"choice","members":["B"]},{"id":"B"}]"#);
     assert_eq!(p.path, "/states/0/members");
     let p = problem(r#""states":[{"id":"A","kind":"choise"}]"#);

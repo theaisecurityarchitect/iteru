@@ -221,6 +221,7 @@ pub(crate) fn draw(
             weight: 1,
             label_w: if has { b.width + 8.0 } else { 0.0 },
             label_h: if has { b.height + 4.0 } else { 0.0 },
+            clear: 0.0,
         });
         labels.push(b);
     }

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{Cursor, accessibility, excerpt, unquote};
+use super::{Cursor, Marks, accessibility, excerpt, unquote};
 use crate::error::{Error, Result};
 use crate::limits::Limits;
 use crate::model::{
@@ -20,6 +20,9 @@ struct Click {
 struct Parser<'a, 'c> {
     c: &'c mut Cursor<'a>,
     limits: &'c Limits,
+    /// Where the statement that is read now starts.
+    stmt: usize,
+    marks: &'c mut Marks,
     d: ClassDiagram,
     index: HashMap<String, usize>,
     spaces: HashMap<String, usize>,
@@ -137,6 +140,8 @@ impl<'a> Parser<'a, '_> {
             self.limits.max_nodes,
         )?;
         self.index.insert(id.to_string(), self.d.classes.len());
+        self.marks
+            .at(format!("/classes/{}", self.d.classes.len()), self.stmt);
         self.d.classes.push(Class {
             id: id.to_string(),
             ..Class::default()
@@ -367,7 +372,10 @@ impl<'a> Parser<'a, '_> {
             }
             let line = self.c.take_line();
             let text = line.trim();
-            if let Some(before) = text.strip_suffix('}') {
+            // A } ends the class, unless it closes a { of the member itself,
+            // as in "+map = {}".
+            let closes = text.matches('}').count() > text.matches('{').count();
+            if let Some(before) = text.strip_suffix('}').filter(|_| closes) {
                 self.add_member(class, before)?;
                 return Ok(());
             }
@@ -485,6 +493,10 @@ impl<'a> Parser<'a, '_> {
                         self.limits.max_nodes,
                     )?;
                     self.spaces.insert(id.clone(), self.d.namespaces.len());
+                    self.marks.at(
+                        format!("/namespaces/{}", self.d.namespaces.len()),
+                        self.stmt,
+                    );
                     self.d.namespaces.push(Namespace {
                         id: id.clone(),
                         label: (full.is_some()).then(|| (*part).to_string()),
@@ -537,6 +549,8 @@ impl<'a> Parser<'a, '_> {
             self.d.notes.len() + 1,
             self.limits.max_nodes,
         )?;
+        self.marks
+            .at(format!("/notes/{}", self.d.notes.len()), self.stmt);
         self.d.notes.push(ClassNote {
             text: text.replace("\\n", "\n"),
             target,
@@ -682,6 +696,7 @@ impl<'a> Parser<'a, '_> {
     }
 
     fn statement(&mut self, meta: &mut Meta) -> Result<()> {
+        self.stmt = self.c.pos();
         if accessibility(self.c, meta)? {
             return Ok(());
         }
@@ -775,6 +790,8 @@ impl<'a> Parser<'a, '_> {
             self.d.relations.len() + 1,
             self.limits.max_edges,
         )?;
+        self.marks
+            .at(format!("/relations/{}", self.d.relations.len()), self.stmt);
         self.d.relations.push(ClassRelation {
             from: self.d.classes[from].id.clone(),
             to: self.d.classes[to].id.clone(),
@@ -812,13 +829,20 @@ impl<'a> Parser<'a, '_> {
     }
 }
 
-pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Result<Diagram> {
+pub(super) fn parse(
+    c: &mut Cursor<'_>,
+    meta: &mut Meta,
+    limits: &Limits,
+    marks: &mut Marks,
+) -> Result<Diagram> {
     if !c.eat_word("classDiagram-v2") {
         c.eat_word("classDiagram");
     }
     let mut p = Parser {
         c,
         limits,
+        stmt: 0,
+        marks,
         d: ClassDiagram::default(),
         index: HashMap::new(),
         spaces: HashMap::new(),

@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use super::draw::{
-    Look, clip_end, clip_start, line_path, open_head, point_along, polygon, polyline_length,
-    rect_points, safe_link, shorten_end,
+    Look, clip_end, clip_start, flatten, line_path, open_head, point_along, polygon,
+    polyline_length, rect_points, safe_link, shorten_end,
 };
 use super::flowchart::dir_of;
 use crate::error::Result;
@@ -300,6 +300,15 @@ pub(crate) fn draw(
         let has = !b.is_empty();
         // Texts at the ends need room along the line.
         let ends = !(r.from_label.is_empty() && r.to_label.is_empty());
+        let sideways = matches!(d.direction, Some(Direction::Lr | Direction::Rl));
+        let end_size = [&r.from_label, &r.to_label]
+            .into_iter()
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| {
+                let b = TextBlock::layout(&RichText::plain(t), &label_style, Some(160.0));
+                if sideways { b.width } else { b.height }
+            })
+            .fold(0.0, f64::max);
         g.edges.push(layered::Edge {
             from: index.get(r.from.as_str()).copied().unwrap_or(usize::MAX),
             to: index.get(r.to.as_str()).copied().unwrap_or(usize::MAX),
@@ -307,6 +316,9 @@ pub(crate) fn draw(
             weight: 1,
             label_w: if has { b.width + 8.0 } else { 0.0 },
             label_h: if has { b.height + 4.0 } else { 0.0 },
+            // On a relation of a class with itself the texts at the ends
+            // stand above and below the loop.
+            clear: if ends { end_size + 10.0 } else { 0.0 },
         });
         labels.push(b);
     }
@@ -385,8 +397,16 @@ pub(crate) fn draw(
         if pts.len() < 2 {
             continue;
         }
-        // Where the texts at the ends go is found on the whole line.
-        let whole = pts.clone();
+        // Where the texts at the ends go is found on the whole line as it
+        // is drawn.
+        let whole = flatten(&line_path(&pts, Curve::Basis));
+        let middle = whole
+            .iter()
+            .fold(Point::default(), |m, p| Point::new(m.x + p.x, m.y + p.y));
+        let middle = Point::new(
+            middle.x / whole.len().max(1) as f64,
+            middle.y / whole.len().max(1) as f64,
+        );
         let tip_b = pts[pts.len() - 1];
         let dir_b = shorten_end(&mut pts, mark_length(r.to_end));
         pts.reverse();
@@ -438,10 +458,40 @@ pub(crate) fn draw(
             (&r.from_label, r.from_end, true),
             (&r.to_label, r.to_end, false),
         ] {
-            if text.trim().is_empty() || length < 1.0 {
+            if text.trim().is_empty() || length < 1.0 || whole.len() < 2 {
                 continue;
             }
             let b = TextBlock::layout(&RichText::plain(text), &label_style, Some(160.0));
+            if r.from == r.to {
+                // Around a loop the texts stand outside it: the one above
+                // where the loop leaves the class, the other below where
+                // it comes back.
+                let (first, last) = (whole[0], whole[whole.len() - 1]);
+                let face = Point::new(last.x - first.x, last.y - first.y);
+                let face_len = first.dist(last).max(1e-9);
+                let f = Point::new(face.x / face_len, face.y / face_len);
+                let base = Point::new((first.x + last.x) / 2.0, (first.y + last.y) / 2.0);
+                let out_len = base.dist(middle).max(1e-9);
+                let o = Point::new((middle.x - base.x) / out_len, (middle.y - base.y) / out_len);
+                let (end, sign) = if from_start {
+                    (first, -1.0)
+                } else {
+                    (last, 1.0)
+                };
+                let beyond = whole
+                    .iter()
+                    .map(|p| ((p.x - end.x) * f.x + (p.y - end.y) * f.y) * sign)
+                    .fold(0.0, f64::max);
+                let size_along = |d: Point| (b.width * d.x.abs() + b.height * d.y.abs()) / 2.0;
+                let away = beyond + 3.0 + size_along(f);
+                let side = 6.0 + size_along(o);
+                let c = Point::new(
+                    end.x + f.x * sign * away + o.x * side,
+                    end.y + f.y * sign * away + o.y * side,
+                );
+                b.draw_centered(&mut items, c);
+                continue;
+            }
             let along = (mark_length(end) + 10.0 + b.height / 2.0).min(length / 2.0);
             let (t, t2) = if from_start {
                 (along / length, (along + 1.0).min(length) / length)

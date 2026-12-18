@@ -18,6 +18,8 @@ mod pie;
 mod sequence;
 mod state;
 
+pub(crate) use state::MAX_REGIONS;
+
 /// A place in the text that is read character by character.
 #[derive(Debug, Clone)]
 pub(crate) struct Cursor<'a> {
@@ -169,6 +171,34 @@ impl<'a> Cursor<'a> {
         Err(Error::input(
             self.problem(message).hint_opt(hint.map(str::to_string)),
         ))
+    }
+}
+
+/// Where in the text the parts of a diagram were written, by their place in
+/// the JSON form. With it, what the checks find can be shown with its line.
+#[derive(Debug, Default)]
+pub(crate) struct Marks(std::collections::HashMap<String, usize>);
+
+impl Marks {
+    /// Notes that the part at `path` was written at `pos`.
+    pub(crate) fn at(&mut self, path: String, pos: usize) {
+        if self.0.len() < 100_000 {
+            self.0.entry(path).or_insert(pos);
+        }
+    }
+
+    /// Where the part at `path`, or the part it belongs to, was written.
+    fn find(&self, path: &str) -> Option<usize> {
+        let mut p = path;
+        loop {
+            if let Some(&pos) = self.0.get(p) {
+                return Some(pos);
+            }
+            match p.rfind('/') {
+                Some(i) if i > 0 => p = &p[..i],
+                _ => return None,
+            }
+        }
     }
 }
 
@@ -678,13 +708,14 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         .clone()
         .take_while(|ch| ch.is_alphanumeric() || ch == '-' || ch == '_');
     let kind = HEADERS.iter().find(|(h, _)| *h == word);
+    let mut marks = Marks::default();
     let diagram = match kind {
         Some((_, Some("flowchart"))) => flowchart::parse(&mut c, &mut meta, limits)?,
         Some((_, Some("sequence"))) => sequence::parse(&mut c, &mut meta, limits)?,
         Some((_, Some("er"))) => er::parse(&mut c, &mut meta, limits)?,
-        Some((_, Some("class"))) => class::parse(&mut c, &mut meta, limits)?,
-        Some((_, Some("state"))) => state::parse(&mut c, &mut meta, limits)?,
-        Some((_, Some("pie"))) => pie::parse(&mut c, &mut meta, limits)?,
+        Some((_, Some("class"))) => class::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("state"))) => state::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("pie"))) => pie::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((name, _)) => {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
@@ -716,6 +747,9 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
                             let place = in_words(&p.path, &doc);
                             if !place.is_empty() {
                                 p.message = format!("{place}: {}", p.message);
+                            }
+                            if let Some(pos) = marks.find(&p.path) {
+                                (p.line, p.column) = c.line_col(pos);
                             }
                             p.path.clear();
                         }

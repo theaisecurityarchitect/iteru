@@ -583,6 +583,13 @@ impl Checker<'_> {
         }
         for (i, n) in d.notes.iter().enumerate() {
             self.label(&format!("/notes/{i}/text"), &n.text)?;
+            if n.text.trim().is_empty() {
+                self.problem(
+                    format!("/notes/{i}/text"),
+                    "a note needs a text".into(),
+                    None,
+                );
+            }
             if let Some(t) = &n.target
                 && !names.contains(t.as_str())
             {
@@ -602,12 +609,19 @@ impl Checker<'_> {
             .map(|(i, ns)| (ns.id.as_str(), i))
             .collect();
         let mut parent: HashMap<&str, usize> = HashMap::new();
+        let mut known = names.clone();
+        known.extend(spaces.iter().copied());
         for (i, ns) in d.namespaces.iter().enumerate() {
+            let mut seen: HashSet<&str> = HashSet::new();
             for (j, m) in ns.members.iter().enumerate() {
                 let p = format!("/namespaces/{i}/members/{j}");
-                if !names.contains(m.as_str()) && !spaces.contains(m.as_str()) {
-                    let mut known = names.clone();
-                    known.extend(spaces.iter().copied());
+                if !seen.insert(m.as_str()) {
+                    self.problem(
+                        p,
+                        format!("\"{}\" is named twice in this namespace", short(m)),
+                        None,
+                    );
+                } else if !known.contains(m.as_str()) {
                     self.unknown(p, "class or namespace", m, &known);
                 } else if m == &ns.id {
                     self.problem(p, "a namespace cannot be a member of itself".into(), None);
@@ -698,9 +712,28 @@ impl Checker<'_> {
         // itself.
         let mut parent: HashMap<&str, usize> = HashMap::new();
         for (i, s) in d.states.iter().enumerate() {
+            let mut seen: HashSet<&str> = HashSet::new();
+            let mut regions = 0;
             for (j, m) in s.members.iter().enumerate() {
                 let p = format!("/states/{i}/members/{j}");
-                if !names.contains(m.as_str()) {
+                if index
+                    .get(m.as_str())
+                    .is_some_and(|&k| d.states[k].kind == StateKind::Region)
+                {
+                    regions += 1;
+                    Limits::check(
+                        "the number of regions of a state",
+                        regions,
+                        crate::parse::MAX_REGIONS,
+                    )?;
+                }
+                if !seen.insert(m.as_str()) {
+                    self.problem(
+                        p,
+                        format!("\"{}\" is named twice in this state", short(m)),
+                        None,
+                    );
+                } else if !names.contains(m.as_str()) {
                     self.unknown(p, "state", m, &names);
                 } else if m == &s.id {
                     self.problem(p, "a state cannot be a member of itself".into(), None);
@@ -738,6 +771,13 @@ impl Checker<'_> {
                 Limits::check("the nesting of states", depth, l.max_depth)?;
             }
             // A region is a part of a state, so it must be inside one.
+            if s.kind == StateKind::Region && s.members.is_empty() {
+                self.problem(
+                    format!("/states/{i}/members"),
+                    "a region holds at least one state".into(),
+                    None,
+                );
+            }
             if s.kind == StateKind::Region && !parent.contains_key(s.id.as_str()) {
                 self.problem(
                     format!("/states/{i}/kind"),
@@ -820,6 +860,13 @@ impl Checker<'_> {
         }
         for (i, n) in d.notes.iter().enumerate() {
             self.label(&format!("/notes/{i}/text"), &n.text)?;
+            if n.text.trim().is_empty() {
+                self.problem(
+                    format!("/notes/{i}/text"),
+                    "a note needs a text".into(),
+                    None,
+                );
+            }
             if !names.contains(n.target.as_str()) {
                 self.unknown(format!("/notes/{i}/for"), "state", &n.target, &names);
             }

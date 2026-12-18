@@ -1,6 +1,6 @@
 //! Reads pie charts: `pie`.
 
-use super::{Cursor, accessibility, excerpt};
+use super::{Cursor, Marks, accessibility, excerpt};
 use crate::error::Result;
 use crate::limits::Limits;
 use crate::model::{Diagram, Meta, Pie, Slice};
@@ -76,7 +76,12 @@ fn slice(c: &mut Cursor<'_>) -> Result<Slice> {
     Ok(Slice { label, value })
 }
 
-pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Result<Diagram> {
+pub(super) fn parse(
+    c: &mut Cursor<'_>,
+    meta: &mut Meta,
+    limits: &Limits,
+    marks: &mut Marks,
+) -> Result<Diagram> {
     c.eat_word("pie");
     let mut pie = Pie::default();
     // "showData" and the title may stand on the first line.
@@ -109,6 +114,7 @@ pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Res
             pie.slices.len() + 1,
             limits.max_nodes,
         )?;
+        marks.at(format!("/slices/{}", pie.slices.len()), c.pos());
         pie.slices.push(slice(c)?);
     }
     Ok(Diagram::Pie(pie))

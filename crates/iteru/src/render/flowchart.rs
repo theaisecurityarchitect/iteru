@@ -472,6 +472,7 @@ pub(crate) fn draw(
             weight: 1,
             label_w: if has { block.width + 8.0 } else { 0.0 },
             label_h: if has { block.height + 4.0 } else { 0.0 },
+            clear: 0.0,
         });
         edge_blocks.push(block);
     }

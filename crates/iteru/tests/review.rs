@@ -859,3 +859,364 @@ fn numbers_far_out_stay_harmless() {
     let p = pic.pixel(50, 50);
     assert!(p[2] > 150 && p[0] < 120, "{p:?}");
 }
+
+// --- What the third review found ---------------------------------------------
+
+fn groups_of(items: &[iteru::scene::Item], role: iteru::scene::Role) -> Vec<iteru::scene::Group> {
+    let mut out = Vec::new();
+    for item in items {
+        if let iteru::scene::Item::Group(g) = item {
+            if g.role == role {
+                out.push(g.clone());
+            }
+            out.extend(groups_of(&g.items, role));
+        }
+    }
+    out
+}
+
+/// Points along every line of a group, with curves cut into short pieces.
+fn points_on(items: &[iteru::scene::Item]) -> Vec<(f64, f64)> {
+    use iteru::scene::{Geom, Item, Seg};
+    let mut out = Vec::new();
+    for item in items {
+        let Item::Shape(shape) = item else { continue };
+        let Geom::Path { segments } = &shape.geom else {
+            continue;
+        };
+        let mut cur = (0.0, 0.0);
+        let mix =
+            |a: (f64, f64), b: (f64, f64), t: f64| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        for seg in segments {
+            match seg {
+                Seg::Move(p) => cur = (p.x, p.y),
+                Seg::Line(p) => {
+                    for i in 1..=10 {
+                        out.push(mix(cur, (p.x, p.y), f64::from(i) / 10.0));
+                    }
+                    cur = (p.x, p.y);
+                }
+                Seg::Cubic(a, b, p) => {
+                    let (a, b, p) = ((a.x, a.y), (b.x, b.y), (p.x, p.y));
+                    for i in 1..=10 {
+                        let t = f64::from(i) / 10.0;
+                        let (ab, bc, cd) = (mix(cur, a, t), mix(a, b, t), mix(b, p, t));
+                        out.push(mix(mix(ab, bc, t), mix(bc, cd, t), t));
+                    }
+                    cur = p;
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n.max(1) as u64) as usize
+    }
+}
+
+#[test]
+fn lines_do_not_run_through_boxes_they_do_not_belong_to() {
+    let limits = Limits::default();
+    let mut dice = Dice(0x2545_f491_4f6c_dd1d);
+    let mut drawn = 0;
+    for round in 0..48 {
+        let dir = ["TB", "LR", "BT", "RL"][round % 4];
+        let class = round % 2 == 0;
+        let mut src = if class {
+            format!("classDiagram\n direction {dir}\n")
+        } else {
+            format!("stateDiagram-v2\n direction {dir}\n")
+        };
+        let mut names: Vec<String> = Vec::new();
+        for f in 0..1 + dice.below(2) {
+            src.push_str(&if class {
+                format!(" namespace N{f} {{\n")
+            } else {
+                format!(" state F{f} {{\n")
+            });
+            for k in 0..2 + dice.below(2) {
+                let name = format!("in{f}x{k}");
+                src.push_str(&if class {
+                    format!("  class {name} {{\n   +method{k}()\n  }}\n")
+                } else {
+                    format!("  {name}\n")
+                });
+                names.push(name);
+            }
+            src.push_str(" }\n");
+        }
+        for k in 0..2 + dice.below(3) {
+            let name = format!("T{k}");
+            if class {
+                src.push_str(&format!(" class {name}\n"));
+            }
+            names.push(name);
+        }
+        for e in 0..4 + dice.below(8) {
+            let a = &names[dice.below(names.len())];
+            let b = &names[dice.below(names.len())];
+            if a == b {
+                continue;
+            }
+            src.push_str(&format!(" {a} --> {b} : lbl {e}\n"));
+        }
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        drawn += 1;
+        let nodes: Vec<(String, iteru::geom::Rect)> =
+            groups_of(&scene.items, iteru::scene::Role::Node)
+                .iter()
+                .filter_map(|g| Some((g.id.clone()?, iteru::scene::bounds_of(&g.items)?)))
+                .collect();
+        for edge in groups_of(&scene.items, iteru::scene::Role::Edge) {
+            let (Some(from), Some(to)) = (&edge.from, &edge.to) else {
+                continue;
+            };
+            for (x, y) in points_on(&edge.items) {
+                for (id, r) in &nodes {
+                    if id == from || id == to {
+                        continue;
+                    }
+                    let inside = x > r.x + 3.0
+                        && x < r.x + r.w - 3.0
+                        && y > r.y + 3.0
+                        && y < r.y + r.h - 3.0;
+                    assert!(
+                        !inside,
+                        "the line from {from} to {to} runs through {id}\n{src}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(drawn, 48);
+}
+
+#[test]
+fn every_arrow_from_a_state_to_itself_has_its_own_loop_and_text() {
+    let limits = Limits::default();
+    for dir in ["TB", "LR"] {
+        let src = format!(
+            "stateDiagram-v2\n direction {dir}\n A --> A : first reason\n A --> A : second\n A --> A\n A --> B\n note right of A : a note\n note right of A : another note"
+        );
+        let scene = iteru::render(&iteru::read(&src, &limits).unwrap(), &limits).unwrap();
+        let labels: Vec<iteru::geom::Rect> = groups_of(&scene.items, iteru::scene::Role::EdgeLabel)
+            .iter()
+            .filter_map(|g| iteru::scene::bounds_of(&g.items))
+            .collect();
+        assert_eq!(labels.len(), 2);
+        let (a, b) = (labels[0], labels[1]);
+        let apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+        assert!(apart, "{dir}: the texts of two loops overlap: {a:?} {b:?}");
+        // The three loops are three different lines.
+        let loops: Vec<Vec<(f64, f64)>> = groups_of(&scene.items, iteru::scene::Role::Edge)
+            .iter()
+            .filter(|g| g.from.as_deref() == Some("A") && g.to.as_deref() == Some("A"))
+            .map(|g| points_on(&g.items))
+            .collect();
+        assert_eq!(loops.len(), 3);
+        let reach = |pts: &[(f64, f64)]| {
+            pts.iter()
+                .map(|p| if dir == "TB" { p.0 } else { p.1 })
+                .fold(f64::MIN, f64::max)
+        };
+        assert!(reach(&loops[0]) + 10.0 < reach(&loops[1]), "{dir}");
+        assert!(reach(&loops[1]) + 10.0 < reach(&loops[2]), "{dir}");
+        // The dotted ties of the notes keep clear of the texts of the loops.
+        for note in groups_of(&scene.items, iteru::scene::Role::Note) {
+            for item in &note.items {
+                let iteru::scene::Item::Shape(shape) = item else {
+                    continue;
+                };
+                let iteru::scene::Geom::Polyline { points } = &shape.geom else {
+                    continue;
+                };
+                for w in points.windows(2) {
+                    for i in 0..=20 {
+                        let t = f64::from(i) / 20.0;
+                        let (x, y) = (
+                            w[0].x + (w[1].x - w[0].x) * t,
+                            w[0].y + (w[1].y - w[0].y) * t,
+                        );
+                        for l in &labels {
+                            let inside = x > l.x && x < l.x + l.w && y > l.y && y < l.y + l.h;
+                            assert!(!inside, "{dir}: a tie runs through the text of a loop");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // A class that is related to itself shows the texts at both ends apart
+    // from one another and from the text in the middle.
+    let scene = iteru::render(
+        &iteru::read(
+            "classDiagram\n  Node \"parent\" --> \"children\" Node : owns",
+            &limits,
+        )
+        .unwrap(),
+        &limits,
+    )
+    .unwrap();
+    let mut texts = Vec::new();
+    fn lines(items: &[iteru::scene::Item], out: &mut Vec<iteru::geom::Rect>) {
+        for item in items {
+            match item {
+                iteru::scene::Item::Group(g) => lines(&g.items, out),
+                iteru::scene::Item::Text(t) => out.push(t.bounds()),
+                iteru::scene::Item::Shape(_) => {}
+            }
+        }
+    }
+    for g in groups_of(&scene.items, iteru::scene::Role::EdgeLabel) {
+        lines(&g.items, &mut texts);
+    }
+    assert_eq!(texts.len(), 3);
+    for (i, a) in texts.iter().enumerate() {
+        for b in &texts[i + 1..] {
+            let apart =
+                a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+            assert!(apart, "two texts of the loop overlap: {a:?} {b:?}");
+        }
+    }
+}
+
+#[test]
+fn state_text_from_the_third_review_is_read_as_meant() {
+    use iteru::model::StateKind;
+    let limits = Limits::default();
+    let read = |src: &str| match iteru::read(src, &limits)
+        .unwrap_or_else(|e| panic!("{e}\n{src}"))
+        .diagram
+    {
+        iteru::Diagram::State(d) => d,
+        _ => panic!("a state diagram"),
+    };
+    let problem = |src: &str| match iteru::read(src, &limits) {
+        Err(iteru::Error::Input(p)) => p[0].clone(),
+        other => panic!("{other:?}"),
+    };
+    // Names in a list may have spaces after the commas.
+    let d = read(
+        "stateDiagram-v2\n Moving --> Crash\n class Moving, Crash movement\n style Moving ,Crash fill:#ff0000",
+    );
+    for s in &d.states {
+        assert_eq!(s.classes, ["movement"], "{}", s.id);
+        assert!(s.style.fill.is_some(), "{}", s.id);
+    }
+    // Only names are names.
+    let p = problem("stateDiagram-v2\n class X[start] hot");
+    assert_eq!((p.line, p.column), (2, 8));
+    assert!(p.message.contains("not a name"), "{}", p.message);
+    assert!(matches!(
+        iteru::read("stateDiagram-v2\n class [*] hot", &limits),
+        Err(iteru::Error::Input(_))
+    ));
+    // A state that is opened again goes on with its regions.
+    let d = read("stateDiagram-v2\n state A {\n  a\n  --\n  b\n }\n state A {\n  c\n  --\n  d\n }");
+    let regions: Vec<&iteru::model::State> = d
+        .states
+        .iter()
+        .filter(|s| s.kind == StateKind::Region)
+        .collect();
+    assert_eq!(regions.len(), 3);
+    assert_eq!(regions[1].members, ["b", "c"]);
+    assert_eq!(regions[2].members, ["d"]);
+    // A `--` with nothing before or after it makes no region.
+    for src in [
+        "stateDiagram-v2\n state A {\n  --\n  a\n }",
+        "stateDiagram-v2\n state A {\n  a\n  --\n }",
+        "stateDiagram-v2\n state A {\n  --\n  a\n  --\n  --\n }",
+    ] {
+        let d = read(src);
+        assert!(
+            d.states.iter().all(|s| s.kind != StateKind::Region),
+            "{src}"
+        );
+        assert_eq!(d.states[0].members, ["a"], "{src}");
+    }
+    // A state with states inside on one line.
+    let d = read(
+        "stateDiagram-v2\n state A { [*] --> b : go }\n A --> c : on }\n note right of c : a }",
+    );
+    assert_eq!(d.states[0].members, ["A[start]", "b"]);
+    assert_eq!(d.transitions[0].label, "go");
+    assert_eq!(d.transitions[1].label, "on }");
+    assert_eq!(d.notes[0].text, "a }");
+    // What cannot be is refused where it is written.
+    let p = problem("stateDiagram-v2\n state A {\n  state B {\n   x\n  }\n }\n state B {\n  A\n }");
+    assert_eq!(p.line, 8);
+    assert!(p.message.contains("inside"), "{}", p.message);
+    let p = problem("stateDiagram-v2\n state A {\n  b\n }\n state A <<choice>>");
+    assert_eq!(p.line, 5);
+    assert!(p.message.contains("holds other states"), "{}", p.message);
+    let p = problem("stateDiagram-v2\n state A {\n  b\n }\n\n A --> b");
+    assert_eq!((p.line, p.column), (6, 2));
+    let p = problem("stateDiagram-v2\n state A {\n  b\n }\n A --> A : again");
+    assert_eq!(p.line, 5);
+    let p = problem("stateDiagram-v2\n A --> B\n note right of A :");
+    assert_eq!(p.line, 3);
+    assert!(p.message.contains("no text"), "{}", p.message);
+    let p = problem("stateDiagram-v2\n state A {\n  a\n }\n state A[region 1]x\n");
+    assert!(p.line > 0);
+    let p = problem("pie\n \"a\" : 1\n \"b\" : 99999999999999999");
+    assert_eq!(p.line, 3);
+}
+
+#[test]
+fn class_text_from_the_third_review_is_read_as_meant() {
+    let limits = Limits::default();
+    let doc = iteru::read(
+        "classDiagram\nclass B{\n +int y\n +map = {}\n +z\n}\nclass C { +one }\nclass D {\n +two }",
+        &limits,
+    )
+    .unwrap();
+    let iteru::Diagram::Class(d) = &doc.diagram else {
+        panic!("a class diagram")
+    };
+    let members = |i: usize| -> Vec<&str> {
+        d.classes[i]
+            .members
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect()
+    };
+    assert_eq!(members(0), ["int y", "map = {}", "z"]);
+    assert_eq!(members(1), ["one"]);
+    assert_eq!(members(2), ["two"]);
+    // What the checks find is shown with its line.
+    let Err(iteru::Error::Input(p)) = iteru::read(
+        "classDiagram\n class A\n\n namespace A {\n  class B\n }",
+        &limits,
+    ) else {
+        panic!("an error")
+    };
+    assert_eq!(p[0].line, 4);
+    assert!(p[0].message.contains("used twice"), "{}", p[0].message);
+    // Many unknown members are refused quickly.
+    let members: Vec<String> = (0..2000).map(|i| format!("\"x{i}\"")).collect();
+    let spaces: Vec<String> = (0..55)
+        .map(|i| format!(r#"{{"id":"N{i}","members":[{}]}}"#, members.join(",")))
+        .collect();
+    let classes: Vec<String> = (0..1900).map(|i| format!(r#"{{"id":"C{i}"}}"#)).collect();
+    let src = format!(
+        r#"{{"iteru":1,"kind":"class","classes":[{}],"namespaces":[{}]}}"#,
+        classes.join(","),
+        spaces.join(",")
+    );
+    let started = std::time::Instant::now();
+    assert!(matches!(
+        iteru::read(&src, &limits),
+        Err(iteru::Error::Input(_))
+    ));
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
+}

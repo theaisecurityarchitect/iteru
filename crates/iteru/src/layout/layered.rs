@@ -58,6 +58,9 @@ pub struct Node {
     pub title_w: f64,
     /// Height of the cluster's title.
     pub title_h: f64,
+    /// Width and height of the part in the middle that edges attach to,
+    /// when the node keeps room around it. Without one it is the whole node.
+    pub core: Option<(f64, f64)>,
 }
 
 /// An edge to lay out.
@@ -75,6 +78,15 @@ pub struct Edge {
     pub label_w: f64,
     /// Height of its label.
     pub label_h: f64,
+    /// For an edge from a node to itself: room to keep free above and below
+    /// its loop, for texts at its ends.
+    pub clear: f64,
+}
+
+/// The room one edge from a node to itself takes beside the node, given the
+/// size of its label across the rank (0 without one).
+pub fn loop_step(label_across: f64) -> f64 {
+    LOOP_W + label_across + if label_across > 0.0 { 6.0 } else { 0.0 }
 }
 
 /// What to lay out.
@@ -803,6 +815,17 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
         };
         if horiz { (h, w) } else { (w, h) }
     };
+    // The part of a node that edges attach to.
+    let core = |i: usize| -> (f64, f64) {
+        let (w, h) = size(i);
+        match g.nodes[i].core {
+            Some((cw, ch)) if !g.nodes[i].cluster => {
+                let (cw, ch) = if horiz { (ch, cw) } else { (cw, ch) };
+                (cw.clamp(0.0, w), ch.clamp(0.0, h))
+            }
+            _ => (w, h),
+        }
+    };
     // The node that stands for a cluster when an edge ends at the cluster.
     let mut first_leaf = vec![NONE; n];
     for i in 0..n {
@@ -840,12 +863,32 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
         }
     }
     let ln = leaves.len();
-    // Extra width for edges from a node to itself.
+    // Room for edges from a node to itself. They hang beside the node, each
+    // around the ones before it, with its label after it.
     let mut loop_extra = vec![0.0f64; n];
+    let mut loop_half = vec![0.0f64; n];
+    let mut loop_count = vec![0usize; n];
+    // For each loop: where it starts beside the node and how far it reaches
+    // from the middle of the node along the rank.
+    let mut loop_place: Vec<(f64, f64)> = Vec::with_capacity(loops.len());
     for &(i, ei) in &loops {
         let e = &g.edges[ei];
-        let lw = if horiz { e.label_h } else { e.label_w };
-        loop_extra[i] = loop_extra[i].max(LOOP_W + lw);
+        let (lw, lh) = if horiz {
+            (e.label_h, e.label_w)
+        } else {
+            (e.label_w, e.label_h)
+        };
+        let reach = if loop_extra[i] == 0.0 {
+            let (_, h) = core(i);
+            (h / 4.0).min(12.0)
+        } else {
+            loop_half[i]
+        };
+        loop_place.push((loop_extra[i], reach));
+        loop_extra[i] += loop_step(lw);
+        // The next loop around this one clears its label.
+        loop_half[i] = reach.max(lh / 2.0).max(reach + e.clear.clamp(0.0, 1000.0)) + 6.0;
+        loop_count[i] += 1;
     }
 
     // --- Step 1: no cycles ----------------------------------------------
@@ -911,8 +954,19 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
         let (w, h) = size(i);
         vs.push(V {
             kind: Kind::Real(i),
-            w: w + 2.0 * loop_extra[i],
-            h,
+            // A node with room around its middle has kept room for its
+            // loops itself.
+            w: w + if g.nodes[i].core.is_some() {
+                0.0
+            } else {
+                2.0 * loop_extra[i]
+            },
+            // More than one loop reaches further than the node is tall.
+            h: if loop_count[i] > 1 {
+                h.max(2.0 * loop_half[i])
+            } else {
+                h
+            },
             rank: rank[k] as usize,
             parent: parent[i],
         });
@@ -1276,6 +1330,43 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
     let band_bottom = |r: usize| {
         y_top[r] + rank_h[r] + bottom_extra[r] + if bottom_extra[r] > 0.0 { clear } else { 0.0 }
     };
+    // Edges that leave a node on the same side share that side: each has a
+    // place of its own, in the order of where it goes. One edge alone leaves
+    // from the middle.
+    // (where the other end is, which link, whether this is its first end)
+    type Leaving = Vec<(f64, usize, bool)>;
+    let mut sides: HashMap<(usize, bool), Leaving> = HashMap::new();
+    for (li, chain) in chains.iter().enumerate() {
+        if chain.len() < 2 {
+            continue;
+        }
+        for first in [true, false] {
+            let (v, o) = if first {
+                (chain[0], chain[1])
+            } else {
+                (chain[chain.len() - 1], chain[chain.len() - 2])
+            };
+            if st.vs[o].rank != st.vs[v].rank {
+                sides
+                    .entry((v, st.vs[o].rank > st.vs[v].rank))
+                    .or_default()
+                    .push((x[o], li, first));
+            }
+        }
+    }
+    let mut port: HashMap<(usize, bool), f64> = HashMap::new();
+    for ((v, _), mut list) in sides {
+        list.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let reach = match st.vs[v].kind {
+            Kind::Real(i) => core(i).0,
+            _ => st.vs[v].w,
+        } * 0.35;
+        let n = list.len() as f64;
+        for (i, &(_, li, first)) in list.iter().enumerate() {
+            let t = 2.0 * (i as f64 + 1.0) / (n + 1.0) - 1.0;
+            port.insert((li, first), x[v] + reach * t);
+        }
+    }
     for (li, l) in links.iter().enumerate() {
         let chain = &chains[li];
         let mut pts: Vec<Point> = Vec::with_capacity(chain.len() * 2);
@@ -1286,9 +1377,9 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
             let ends = ci == 0 || ci + 1 == chain.len();
             let roomy = band_bottom(r) - band_top(r) > vv.h + 8.0;
             if ends {
-                // A node that is shorter than its rank has taller neighbours
-                // or frames beside it. The edge leaves the rank straight, so
-                // that it cannot cut through one of them.
+                // A node has neighbours or frames beside it in its rank. The
+                // edge leaves the rank straight, so that it cannot cut
+                // through one of them.
                 let other = if ci == 0 {
                     chain.get(1)
                 } else {
@@ -1297,20 +1388,16 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
                 let edge_of_rank = other
                     .map(|&o| st.vs[o].rank)
                     .filter(|&o| o != r)
-                    .map(|o| if o > r { band_bottom(r) } else { band_top(r) })
-                    // Only where there is room between the node and that
-                    // side of the rank.
-                    .filter(|y| (y - y_mid(r)).abs() > vv.h / 2.0 + 4.0);
-                // It leaves on the side its other end is on, so that edges
-                // from different sides do not all meet in one point.
-                let reach = vv.w * 0.35;
-                let across = other.map_or(x[v], |&o| x[o].clamp(x[v] - reach, x[v] + reach));
+                    .map(|o| if o > r { band_bottom(r) } else { band_top(r) });
+                let across = port.get(&(li, ci == 0)).copied().unwrap_or(x[v]);
                 if ci != 0
                     && let Some(y) = edge_of_rank
                 {
                     pts.push(turn(across, y));
                 }
-                pts.push(turn(x[v], y_mid(r)));
+                // The line starts inside the node behind its place on the
+                // side, so that it leaves the node straight.
+                pts.push(turn(across, y_mid(r)));
                 if ci == 0
                     && let Some(y) = edge_of_rank
                 {
@@ -1337,24 +1424,30 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
         }
         out.edges[l.2] = Route { points: pts, label };
     }
-    for &(i, ei) in &loops {
+    for (li, &(i, ei)) in loops.iter().enumerate() {
         let k = leaf_index[i];
-        let (w, h) = size(i);
+        let (w, h) = core(i);
         let e = &g.edges[ei];
         let (cx, cy) = (x[k], y_mid(st.vs[k].rank));
         let right = cx + w / 2.0;
-        let dy = (h / 4.0).min(12.0);
-        let pts = vec![
-            turn(cx, cy),
-            turn(right, cy - dy),
-            turn(right + LOOP_W * 0.8, cy - dy),
-            turn(right + LOOP_W * 0.8, cy + dy),
-            turn(right, cy + dy),
-            turn(cx, cy),
-        ];
+        let (start, dy) = loop_place[li];
+        // It leaves and enters the node on its side, however far it reaches.
+        let on = dy.min((h / 2.0 - 2.0).max(0.0));
+        let far = right + start + LOOP_W * 0.8;
+        let mut pts = vec![turn(cx, cy), turn(right, cy - on)];
+        if start > 0.0 {
+            pts.push(turn(right + 8.0, cy - dy));
+        }
+        pts.push(turn(far, cy - dy));
+        pts.push(turn(far, cy + dy));
+        if start > 0.0 {
+            pts.push(turn(right + 8.0, cy + dy));
+        }
+        pts.push(turn(right, cy + on));
+        pts.push(turn(cx, cy));
         let lw = if horiz { e.label_h } else { e.label_w };
-        let label =
-            (e.label_w > 0.0 || e.label_h > 0.0).then(|| turn(right + LOOP_W + lw / 2.0, cy));
+        let label = (e.label_w > 0.0 || e.label_h > 0.0)
+            .then(|| turn(right + start + LOOP_W + lw / 2.0, cy));
         out.edges[ei] = Route { points: pts, label };
     }
     if horiz {
