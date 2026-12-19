@@ -453,8 +453,7 @@ placed in rows and columns instead of by the direction of its lines:
   a frame with something inside it; it does not end at a `start` and does not
   begin at an `end`. A plain state may have a transition to itself.
 - A note has its `text`, which is not empty, the state it is `for` and a
-  `position`: `right-of` or `left-of`. In a diagram that runs from left to right the note stands
-  above or below its state instead.
+  `position`: `right-of` or `left-of`.
 - `direction`, `classes`, and `classes` and `style` on states work as in a
   flowchart. `direction` on a state with states inside works as on a
   subgraph there.

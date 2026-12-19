@@ -3528,3 +3528,56 @@ fn lines_of_block_diagrams_run_around_blocks() {
     assert!(over(&tight) > 0);
     assert!(tight.width < scene_of(&src("")).width);
 }
+
+#[test]
+fn notes_stand_on_the_side_they_ask_for() {
+    use iteru::scene::{Item, Role};
+    for dir in ["TB", "BT", "LR", "RL"] {
+        let scene = scene_of(&format!(
+            "stateDiagram-v2\n  direction {dir}\n  A --> B\n  B --> C\n  B --> B : again\n  note right of B : on the right\n  note left of B : on the left"
+        ));
+        let mut state = None;
+        let mut notes = Vec::new();
+        for item in &scene.items {
+            let Item::Group(g) = item else { continue };
+            // The box of a note is the first thing that is filled.
+            match g.role {
+                Role::Node if g.id.as_deref() == Some("B") => state = item.bounds(),
+                Role::Note => notes.push(
+                    (g.items.iter())
+                        .find(|i| matches!(i, Item::Shape(s) if s.fill.is_some()))
+                        .and_then(Item::bounds)
+                        .unwrap(),
+                ),
+                _ => {}
+            }
+        }
+        let state = state.unwrap();
+        assert_eq!(notes.len(), 2);
+        assert!(notes[0].x > state.right() || notes[1].x > state.right());
+        let (l, r) = if notes[0].x < notes[1].x {
+            (notes[0], notes[1])
+        } else {
+            (notes[1], notes[0])
+        };
+        assert!(l.right() < state.x && r.x > state.right(), "{dir}");
+        // The words say which is which: the right one is longer.
+        assert!(r.w > l.w, "{dir}");
+    }
+    // What stands on one side takes no room on the other.
+    let note = |side: &str| {
+        scene_of(&format!(
+            "stateDiagram-v2\n  A\n  note {side} of A : {}",
+            "many words ".repeat(3)
+        ))
+        .width
+    };
+    let alone = scene_of("stateDiagram-v2\n  A").width;
+    let both = scene_of(&format!(
+        "stateDiagram-v2\n  A\n  note left of A : {0}\n  note right of A : {0}",
+        "many words ".repeat(3)
+    ))
+    .width;
+    assert!((note("left") - note("right")).abs() < 1.0);
+    assert!(((both - alone) - 2.0 * (note("right") - alone)).abs() < 2.0);
+}

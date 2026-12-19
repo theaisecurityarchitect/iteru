@@ -61,6 +61,9 @@ pub struct Node {
     /// Width and height of the part in the middle that edges attach to,
     /// when the node keeps room around it. Without one it is the whole node.
     pub core: Option<(f64, f64)>,
+    /// The room before that part, on the left or above when ranks run
+    /// sideways; the rest is behind it. Without a number it is in the middle.
+    pub before: Option<f64>,
     /// The direction a cluster asks for inside. See [`flows`].
     pub dir: Option<Dir>,
 }
@@ -228,7 +231,9 @@ enum Kind {
 #[derive(Debug, Clone)]
 struct V {
     kind: Kind,
-    w: f64,
+    /// How far it reaches to the left and to the right of its place.
+    left: f64,
+    right: f64,
     h: f64,
     rank: usize,
     parent: Option<usize>,
@@ -581,10 +586,6 @@ impl State<'_> {
         Ok(())
     }
 
-    fn half_width(&self, v: usize) -> f64 {
-        self.vs[v].w / 2.0
-    }
-
     /// The least room between two neighbours on a rank, edge to edge.
     fn gap(&self, a: usize, b: usize) -> f64 {
         let g = self.g;
@@ -697,7 +698,7 @@ impl State<'_> {
         }
         let mut edges: Vec<ns::Edge> = Vec::new();
         let sep = |a: usize, b: usize| {
-            (self.half_width(a) + self.half_width(b) + self.gap(a, b)).ceil() as i64
+            (self.vs[a].right + self.vs[b].left + self.gap(a, b)).ceil() as i64
         };
         for layer in &self.layers {
             for pair in layer.windows(2) {
@@ -1008,6 +1009,7 @@ fn nested(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
                         nd.cluster = false;
                         nd.dir = None;
                         nd.core = None;
+                        nd.before = None;
                         nd.w = done.width.max(nd.title_w) + 2.0 * g.cluster_pad;
                         nd.h = done.height + nd.title_h + 2.0 * g.cluster_pad;
                     }
@@ -1142,6 +1144,14 @@ fn flat(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
             _ => (w, h),
         }
     };
+    // How far a node reaches to the left of the middle of that part.
+    let before = |i: usize| -> f64 {
+        let ((w, _), (cw, _)) = (size(i), core(i));
+        match g.nodes[i].before {
+            Some(b) if g.nodes[i].core.is_some() => (b + cw / 2.0).clamp(cw / 2.0, w - cw / 2.0),
+            _ => w / 2.0,
+        }
+    };
     // The node that stands for a cluster when an edge ends at the cluster.
     let mut first_leaf = vec![NONE; n];
     for i in 0..n {
@@ -1270,13 +1280,15 @@ fn flat(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
         let (w, h) = size(i);
         vs.push(V {
             kind: Kind::Real(i),
+            left: before(i),
             // A node with room around its middle has kept room for its
             // loops itself.
-            w: w + if g.nodes[i].core.is_some() {
-                0.0
-            } else {
-                2.0 * loop_extra[i]
-            },
+            right: w - before(i)
+                + if g.nodes[i].core.is_some() {
+                    0.0
+                } else {
+                    loop_extra[i]
+                },
             // More than one loop reaches further than the node is tall.
             h: if loop_count[i] > 1 {
                 h.max(2.0 * loop_half[i])
@@ -1360,7 +1372,8 @@ fn flat(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
             }
             vs.push(V {
                 kind,
-                w,
+                left: w / 2.0,
+                right: w / 2.0,
                 h,
                 rank: r,
                 parent: p,
@@ -1443,7 +1456,8 @@ fn flat(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
                 }
                 vs.push(V {
                     kind,
-                    w: 0.0,
+                    left: 0.0,
+                    right: 0.0,
                     h: 0.0,
                     rank: r,
                     parent: Some(c),
@@ -1606,8 +1620,8 @@ fn flat(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
         if matches!(vv.kind, Kind::BorderL(_) | Kind::BorderR(_)) {
             continue;
         }
-        min_x = min_x.min(x[v] - vv.w / 2.0);
-        max_x = max_x.max(x[v] + vv.w / 2.0);
+        min_x = min_x.min(x[v] - vv.left);
+        max_x = max_x.max(x[v] + vv.right);
     }
     for (l, r) in borders.values() {
         min_x = min_x.min(*l);
@@ -1639,14 +1653,9 @@ fn flat(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
         )
     };
     for (k, &i) in leaves.iter().enumerate() {
-        let c = turn(x[k], y_mid(st.vs[k].rank));
-        let nd = &g.nodes[i];
-        let (w, h) = if nd.cluster {
-            (nd.title_w + 2.0 * pad, nd.title_h + 2.0 * pad)
-        } else {
-            (nd.w.max(0.0), nd.h.max(0.0))
-        };
-        out.nodes[i] = Rect::centered(c, w, h);
+        let (w, h) = size(i);
+        let (x0, y0) = (x[k] - before(i), y_mid(st.vs[k].rank) - h / 2.0);
+        out.nodes[i] = turn_rect(x0, y0, x0 + w, y0 + h);
     }
     for &c in &clusters {
         let (l, r) = borders[&c];
@@ -1697,7 +1706,7 @@ fn flat(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
         list.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let reach = match st.vs[v].kind {
             Kind::Real(i) => core(i).0,
-            _ => st.vs[v].w,
+            _ => st.vs[v].left + st.vs[v].right,
         } * 0.35;
         let n = list.len() as f64;
         for (i, &(_, li, first)) in list.iter().enumerate() {

@@ -50,7 +50,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [ ] Class diagram: a layout that keeps diagrams with namespaces compact
 - [x] State diagram: states with texts, start and end, choices, forks and joins, states inside states, regions that run side by side, transitions with labels and to the state itself, notes, direction, styles and classes
 - [x] State diagram: a direction of its own inside a state
-- [ ] State diagram: notes to the left and right in diagrams that run sideways; a state with notes or loops on one side that does not keep the same room on the other
+- [x] State diagram: notes to the left and right in diagrams that run sideways; notes and loops on one side take no room on the other
 - [ ] Class diagram: texts at the ends of many relations that meet on one side of a class keep clear of one another
 - [x] Gantt chart: sections, tasks with a start, an end, a length, "after" and "until", done, active, critical, milestones and lines down the chart; days that do not count; date and axis formats, distance between marks, the start of the week, an axis on top, the compact form, links, and the Gantt theme variables
 - [x] Gantt chart: lines down the chart leave the texts of the tasks free

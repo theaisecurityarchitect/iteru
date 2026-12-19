@@ -46,10 +46,10 @@ struct Spot {
     /// Size of the state itself.
     w: f64,
     h: f64,
-    /// Room kept free on each side of the state (left and right, or above
-    /// and below when ranks run sideways). It is the same on both sides, so
-    /// that the state stays in the middle, where the arrows aim.
-    side: f64,
+    /// Room kept free before and after the state: left and right, or above
+    /// and below when ranks run sideways.
+    before: f64,
+    after: f64,
     /// Room between the state and the notes after it that an arrow from the
     /// state to itself takes.
     loop_room: f64,
@@ -130,7 +130,8 @@ pub(crate) fn draw(
         }
     }
     let flow = layered::flows(&tree);
-    let sideways = |i: usize| flow.around[i].horizontal();
+    // On a grid all that stands beside a state is on its left and right.
+    let sideways = |i: usize| cfg.grid.is_none() && flow.around[i].horizontal();
 
     // Notes are measured first: a note beside a plain state takes room in
     // the same place of the layout as the state.
@@ -150,14 +151,17 @@ pub(crate) fn draw(
         });
     }
     let mut spots: Vec<Spot> = (0..n).map(|_| Spot::default()).collect();
-    // Notes of states that frame others get a place of their own.
-    let mut loose: Vec<(usize, usize)> = Vec::new();
+    // Notes of states that frame others get a place of their own. So do all
+    // where ranks run sideways: one rank before or after the state, which is
+    // on its left or right. With each goes whether it stands before the state.
+    let mut loose: Vec<(usize, usize, bool)> = Vec::new();
     for (ni, note) in d.notes.iter().enumerate() {
         let Some(&si) = index.get(note.target.as_str()) else {
             continue;
         };
-        if is_frame(&d.states[si]) {
-            loose.push((ni, si));
+        if is_frame(&d.states[si]) || sideways(si) {
+            let left = note.position == NoteSide::LeftOf;
+            loose.push((ni, si, left != (flow.around[si] == layered::Dir::Rl)));
         } else if note.position == NoteSide::LeftOf {
             spots[si].notes_before.push(ni);
         } else {
@@ -272,29 +276,27 @@ pub(crate) fn draw(
             let spot = &mut spots[i];
             spot.w = w;
             spot.h = h;
-            // Along the rank: the notes before, the state, the notes after.
-            // Across it: the larger of the state and the notes in a row.
-            let (mut along, mut across) = if horiz { (h, w) } else { (w, h) };
-            for (side, list) in [(0, &spot.notes_before), (1, &spot.notes_after)] {
+            // Notes stand left and right of the state, one below the other.
+            let mut across = if horiz { w } else { h };
+            let mut room = |list: &[usize], more: f64| {
                 if list.is_empty() {
-                    continue;
+                    return 0.0;
                 }
-                let widest = list
-                    .iter()
-                    .map(|&k| if horiz { notes[k].h } else { notes[k].w })
-                    .fold(0.0, f64::max);
-                let stack: f64 = list
-                    .iter()
-                    .map(|&k| if horiz { notes[k].w } else { notes[k].h })
-                    .sum::<f64>()
+                let widest = list.iter().map(|&k| notes[k].w).fold(0.0, f64::max);
+                let stack: f64 = list.iter().map(|&k| notes[k].h).sum::<f64>()
                     + NOTE_BETWEEN * (list.len() - 1) as f64;
-                let room = widest + NOTE_GAP + if side == 1 { spot.loop_room } else { 0.0 };
-                spot.side = spot.side.max(room);
                 across = across.max(stack);
-            }
+                widest + NOTE_GAP + more
+            };
+            spot.before = room(&spot.notes_before, 0.0);
             // Loops hang after the state even where no note stands.
-            spot.side = spot.side.max(spot.loop_room);
-            along += 2.0 * spot.side;
+            spot.after = room(&spot.notes_after, spot.loop_room).max(spot.loop_room);
+            if cfg.grid.is_some() {
+                // What stands in one column keeps to its middle.
+                spot.before = spot.before.max(spot.after);
+                spot.after = spot.before;
+            }
+            let along = if horiz { h } else { w } + spot.before + spot.after;
             let (nw, nh) = if horiz {
                 (across, along)
             } else {
@@ -304,6 +306,7 @@ pub(crate) fn draw(
                 w: nw,
                 h: nh,
                 core: Some((spot.w, spot.h)),
+                before: Some(spot.before),
                 ..layered::Node::default()
             });
         }
@@ -314,7 +317,7 @@ pub(crate) fn draw(
     for (node, t) in g.nodes.iter_mut().zip(&tree.nodes) {
         node.parent = t.parent;
     }
-    for &(ni, si) in &loose {
+    for &(ni, si, _) in &loose {
         g.nodes.push(layered::Node {
             parent: g.nodes[si].parent,
             w: notes[ni].w,
@@ -336,13 +339,9 @@ pub(crate) fn draw(
         });
     }
     let loose_edges_at = g.edges.len();
-    for (k, &(ni, si)) in loose.iter().enumerate() {
+    for (k, &(_, si, before)) in loose.iter().enumerate() {
         let (note, state) = (n + k, si);
-        let (from, to) = if d.notes[ni].position == NoteSide::LeftOf {
-            (note, state)
-        } else {
-            (state, note)
-        };
+        let (from, to) = if before { (note, state) } else { (state, note) };
         g.edges.push(layered::Edge {
             from,
             to,
@@ -439,14 +438,18 @@ pub(crate) fn draw(
     }
     let placed = cfg.place(&g, &[&index], deadline)?;
 
-    // Where each state itself lies inside the room it was given: in the
-    // middle, with the room for notes on both sides.
+    // Where each state itself lies inside the room it was given.
     let rect_of = |i: usize| -> Rect {
-        let r = placed.nodes[i];
-        if g.nodes[i].cluster || spots[i].side == 0.0 {
+        let (r, spot) = (placed.nodes[i], &spots[i]);
+        if g.nodes[i].cluster {
             return r;
         }
-        Rect::centered(r.center(), spots[i].w, spots[i].h)
+        let c = r.center();
+        if sideways(i) {
+            Rect::new(c.x - spot.w / 2.0, r.y + spot.before, spot.w, spot.h)
+        } else {
+            Rect::new(r.x + spot.before, c.y - spot.h / 2.0, spot.w, spot.h)
+        }
     };
 
     let mut out: Vec<Item> = Vec::new();
@@ -610,7 +613,7 @@ pub(crate) fn draw(
         if t.from == t.to
             && let Some(&i) = index.get(t.from.as_str())
         {
-            let c = placed.nodes[i].center();
+            let c = rect_of(i).center();
             let horiz = sideways(i);
             for p in &placed.edges[ti].points {
                 let away = if horiz { p.x - c.x } else { p.y - c.y };
@@ -618,16 +621,12 @@ pub(crate) fn draw(
             }
         }
     }
-    let note_box = |ni: usize, r: Rect, tie: Vec<Point>, out: &mut Vec<Item>| {
+    let note_box = |ni: usize, r: Rect, tie: Option<Geom>, out: &mut Vec<Item>| {
         let mut items = Vec::new();
-        if tie.len() >= 2 {
+        if let Some(tie) = tie {
             let mut stroke = Stroke::new(theme.line, 1.0);
             stroke.dash = vec![3.0, 3.0];
-            items.push(Item::Shape(Shape::new(
-                Geom::Polyline { points: tie },
-                None,
-                Some(stroke),
-            )));
+            items.push(Item::Shape(Shape::new(tie, None, Some(stroke))));
         }
         items.push(Item::Shape(Shape::rect(
             r,
@@ -649,7 +648,6 @@ pub(crate) fn draw(
             continue;
         }
         let r = rect_of(i);
-        let horiz = sideways(i);
         let c = r.center();
         let look = &looks[i];
         let mut items = Vec::new();
@@ -712,35 +710,20 @@ pub(crate) fn draw(
             if list.is_empty() {
                 continue;
             }
-            let stack: f64 = list
-                .iter()
-                .map(|&k| if horiz { notes[k].w } else { notes[k].h })
-                .sum::<f64>()
+            let stack: f64 = list.iter().map(|&k| notes[k].h).sum::<f64>()
                 + NOTE_BETWEEN * (list.len() - 1) as f64;
-            let mut at = if horiz { c.x } else { c.y } - stack / 2.0;
+            let mut at = c.y - stack / 2.0;
             for (j, &k) in list.iter().enumerate() {
                 let (w, h) = (notes[k].w, notes[k].h);
-                let nr = if horiz {
-                    let y = if before {
-                        r.y - NOTE_GAP - h
-                    } else {
-                        r.bottom() + NOTE_GAP + spot.loop_room
-                    };
-                    Rect::new(at, y, w, h)
+                let x = if before {
+                    r.x - NOTE_GAP - w
                 } else {
-                    let x = if before {
-                        r.x - NOTE_GAP - w
-                    } else {
-                        r.right() + NOTE_GAP + spot.loop_room
-                    };
-                    Rect::new(x, at, w, h)
+                    r.right() + NOTE_GAP + spot.loop_room
                 };
-                at += if horiz { w } else { h } + NOTE_BETWEEN;
+                let nr = Rect::new(x, at, w, h);
+                at += h + NOTE_BETWEEN;
                 // The dotted line from the state to the note.
-                // It keeps to the far end of the state where an arrow from
-                // the state to itself hangs in the middle.
-                let beside_loop = !before && spot.loop_room > 0.0;
-                let tie = if beside_loop {
+                let tie = if !before && spot.loop_room > 0.0 {
                     // Around the loops: out of the state at its end, past
                     // the loops, and along the notes to this one. Notes
                     // further out take the outer way, so no two ties cross.
@@ -752,85 +735,45 @@ pub(crate) fn draw(
                     };
                     let inner = (group - 1 - t) as f64;
                     let s = if first_half { -1.0 } else { 1.0 };
-                    // (across the rank, along it)
-                    let pt = |across: f64, along: f64| {
-                        if horiz {
-                            Point::new(along, across)
-                        } else {
-                            Point::new(across, along)
-                        }
-                    };
-                    let (lo, hi, mid, half) = if horiz {
-                        (r.y, r.bottom(), c.x, r.w / 2.0)
-                    } else {
-                        (r.x, r.right(), c.y, r.h / 2.0)
-                    };
-                    let (near, enter) = if horiz {
-                        (nr.y, nr.center().x)
-                    } else {
-                        (nr.x, nr.center().y)
-                    };
-                    let level = mid + s * (loop_reach[i].max(half) + 8.0 + 5.0 * inner);
-                    let leave = (hi - 5.0 - 5.0 * inner).max(lo + 3.0);
-                    let lane = (near - 6.0 - 5.0 * t as f64).max(near - NOTE_GAP + 2.0);
+                    let half = r.h / 2.0;
+                    let level = c.y + s * (loop_reach[i].max(half) + 8.0 + 5.0 * inner);
+                    let leave = (r.right() - 5.0 - 5.0 * inner).max(r.x + 3.0);
+                    let lane = (nr.x - 6.0 - 5.0 * t as f64).max(nr.x - NOTE_GAP + 2.0);
+                    let enter = nr.center().y;
                     vec![
-                        pt(leave, mid + s * half),
-                        pt(leave, level),
-                        pt(lane, level),
-                        pt(lane, enter),
-                        pt(near, enter),
+                        Point::new(leave, c.y + s * half),
+                        Point::new(leave, level),
+                        Point::new(lane, level),
+                        Point::new(lane, enter),
+                        Point::new(nr.x, enter),
                     ]
-                } else if horiz {
-                    let x = if beside_loop {
-                        r.right() - 5.0
-                    } else {
-                        nr.center().x.clamp(r.x + 4.0, r.right() - 4.0)
-                    };
-                    let nx = if beside_loop {
-                        x.clamp(nr.x + 4.0, nr.right() - 4.0)
-                    } else {
-                        nr.center().x
-                    };
-                    if before {
-                        vec![Point::new(x, r.y), Point::new(nx, nr.bottom())]
-                    } else {
-                        vec![Point::new(x, r.bottom()), Point::new(nx, nr.y)]
-                    }
                 } else {
-                    let y = if beside_loop {
-                        r.bottom() - 5.0
-                    } else {
-                        nr.center().y.clamp(r.y + 4.0, r.bottom() - 4.0)
-                    };
-                    let ny = if beside_loop {
-                        y.clamp(nr.y + 4.0, nr.bottom() - 4.0)
-                    } else {
-                        nr.center().y
-                    };
+                    let y = nr.center().y.clamp(r.y + 4.0, r.bottom() - 4.0);
+                    let ny = nr.center().y;
                     if before {
                         vec![Point::new(r.x, y), Point::new(nr.right(), ny)]
                     } else {
                         vec![Point::new(r.right(), y), Point::new(nr.x, ny)]
                     }
                 };
-                note_box(k, nr, tie, &mut out);
+                note_box(k, nr, Some(Geom::Polyline { points: tie }), &mut out);
             }
         }
     }
-    for (k, &(ni, si)) in loose.iter().enumerate() {
+    for (k, &(ni, si, before)) in loose.iter().enumerate() {
         let r = placed.nodes[n + k];
         // Tied to the frame by the course the layout gave the edge.
         let mut pts = placed.edges[loose_edges_at + k].points.clone();
-        let mut tie = Vec::new();
+        let mut tie = None;
         if pts.len() >= 2 {
-            if d.notes[ni].position == NoteSide::LeftOf {
+            if before {
                 pts.reverse();
             }
             // Now from the state to the note.
             clip_start(&mut pts, &rect_points(&placed.nodes[si]));
             clip_end(&mut pts, &rect_points(&r));
             if pts.len() >= 2 {
-                tie = vec![pts[0], pts[pts.len() - 1]];
+                tie = Some(line_path(&pts, cfg.line_curve()));
             }
         }
         note_box(ni, r, tie, &mut out);
