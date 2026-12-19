@@ -24,6 +24,14 @@ pub use file::{FontFile, FontSet};
 static REGULAR: &[u8] = include_bytes!("../fonts/LiberationSans-Regular.ttf");
 static BOLD: &[u8] = include_bytes!("../fonts/LiberationSans-Bold.ttf");
 
+/// The bundled font files, Liberation Sans regular and bold, for programs that
+/// set the texts of a [`Scene`](crate::Scene) or an SVG themselves and should
+/// not carry the same files twice. Their licence, the SIL Open Font License,
+/// is in `fonts/LICENSE-LiberationFonts.txt` and goes along with them.
+pub fn bundled_files() -> [&'static [u8]; 2] {
+    [REGULAR, BOLD]
+}
+
 /// The font families an SVG names, in order, for normal text.
 pub const SVG_FAMILY: &str = "'Liberation Sans', Arial, Helvetica, sans-serif";
 
@@ -111,7 +119,7 @@ impl Fonts {
     fn of(main: &[FontFile], others: &[FontFile]) -> Self {
         static OWN: OnceLock<Vec<FontFile>> = OnceLock::new();
         let own = OWN.get_or_init(|| {
-            [REGULAR, BOLD]
+            bundled_files()
                 .into_iter()
                 .map(|data| {
                     Font::new(data, 0)
@@ -660,6 +668,15 @@ mod tests {
         assert!((f.width(" ", 100.0, false) - 27.8).abs() < 0.1);
         assert!(f.width("Hello", 16.0, true) > f.width("Hello", 16.0, false));
         assert_eq!(f.width("", 16.0, false), 0.0);
+    }
+
+    #[test]
+    fn the_bundled_files_are_the_fonts_in_use() {
+        let of = |data: &'static [u8]| FontFile::read(data).unwrap().remove(0);
+        let [regular, bold] = bundled_files().map(of);
+        assert_eq!(regular.family(), "Liberation Sans");
+        assert_eq!(bold.family(), "Liberation Sans");
+        assert!(!regular.is_bold() && bold.is_bold());
     }
 
     #[test]

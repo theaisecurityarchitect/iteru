@@ -83,7 +83,7 @@ pub struct Drawn {
     pub missing: Vec<String>,
 }
 
-/// Lays a diagram out and draws it like [`render`], with icons from packs,
+/// Lays a diagram out and draws it like [`render()`], with icons from packs,
 /// which go before the ones Iteru brings along. The icons and pictures the
 /// diagram has with it, in its [`model::Meta`], go before both.
 pub fn render_with(doc: &Document, packs: &[icons::IconPack], limits: &Limits) -> Result<Drawn> {
