@@ -240,6 +240,7 @@ pub fn check_svg_is_harmless(xml: &Xml) -> Result<(), String> {
         "font-style",
         "text-decoration",
         "text-anchor",
+        "unicode-bidi",
         "textLength",
         "lengthAdjust",
         "transform",

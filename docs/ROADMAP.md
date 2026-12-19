@@ -11,7 +11,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Library API and command line program: `render`, `check`, `convert`, `schema`
 - [x] Scene of shapes, lines and text, independent of the output; SVG, PNG, scene as JSON
 - [x] Text measured with a real font and shaped (kerning, ligatures, marks); line breaks; Markdown in labels
-- [ ] Text in scripts the bundled font lacks: fallback fonts, fonts supplied by the caller, right-to-left text mixed with left-to-right
+- [x] Text in scripts the bundled font lacks: fallback fonts, fonts supplied by the caller, right-to-left text mixed with left-to-right
 - [x] Formulas in labels (`$$…$$`), drawn as outlines, with a bundled font that can be left out
 - [x] Icons in labels and nodes: 181 of our own, those a diagram has with it, SVG files and packs in the format of Iconify handed over by the caller
 - [x] Pictures (PNG, JPEG) in nodes of flowcharts, from the diagram or the caller, in SVG, PNG and the scene

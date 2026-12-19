@@ -25,6 +25,8 @@ schemars = "1"
 harfrust = "0.16"
 # The table of measures for formulas in a font (harfrust brings it along).
 read-fonts = "0.47"
+# The order of text in which the direction changes (Arabic, Hebrew).
+unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data", "std"] }
 # Path filling and stroking for PNG output.
 zeno = "0.3"
 # PNG encoding.

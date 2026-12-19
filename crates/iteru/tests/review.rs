@@ -3122,3 +3122,30 @@ fn links_work_only_when_asked_for() {
     let svg = scene.to_svg_with(options);
     assert!(!svg.contains("lert"), "{svg}");
 }
+
+#[test]
+fn right_to_left_labels_keep_their_direction_when_broken() {
+    let src = "flowchart LR\nA[\"שלום עולם abc def ghi jkl mno pqr stu vwx yz abc def ghi jkl\"]";
+    let scene = scene_of(src);
+    let lines: Vec<String> = lines_of(&scene.items);
+    assert!(lines.len() > 1, "{lines:?}");
+    assert!(lines[0].starts_with('ש'));
+    for l in &lines[1..] {
+        assert!(l.starts_with('\u{200f}'), "{l:?}");
+    }
+    let svg = scene.to_svg();
+    assert_eq!(
+        svg.matches("unicode-bidi=\"plaintext\"").count(),
+        lines.len()
+    );
+    assert!(!svg_of("flowchart LR\nA[plain]").contains("unicode-bidi"));
+}
+
+#[test]
+fn chinese_labels_break_between_signs_but_not_before_a_full_stop() {
+    let scene = scene_of("flowchart LR\nA[\"使用这个工具可以绘制图表图表。不需要浏览器 abc\"]");
+    let lines: Vec<String> = lines_of(&scene.items);
+    assert!(lines.len() > 1, "{lines:?}");
+    assert!(lines.iter().all(|l| !l.starts_with('。')), "{lines:?}");
+    assert!(scene.missing_characters().contains(&'使'));
+}

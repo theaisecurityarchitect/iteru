@@ -3,6 +3,7 @@
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
+use iteru::font::{FontFile, FontSet};
 use iteru::icons::IconPack;
 use iteru::picture::Picture;
 use iteru::svg::SvgOptions;
@@ -14,6 +15,7 @@ Iteru draws Mermaid diagrams without a browser.
 Usage:
   iteru render <input> [-o <output>] [--format svg|png|scene] [--scale <n>] [--transparent] [--links]
                [--icons <file>]... [--picture <name>=<file>]...
+               [--font <file>]... [--main-font <file>]...
   iteru check <input>
   iteru convert <input> [-o <output>]
   iteru schema [diagram|scene]
@@ -26,6 +28,11 @@ of the output file (.svg, .png, .json) unless --format says otherwise.
 icon, or a pack of icons in the JSON format of Iconify. --picture gives a PNG
 or JPEG file the name a node uses for it. Both can be given more than once.
 Nothing is ever loaded from an address.
+
+--font gives a TrueType or OpenType file for characters the font of Iteru
+lacks, such as Arabic or Chinese ones. --main-font gives one for all text.
+Name the normal and the bold file of a family, each with its own option.
+Fonts installed on the machine are not used by themselves.
 
 --links makes the links in a diagram work in an SVG (http, https and mailto).
 Use it only for diagrams whose author you trust to send your readers places.
@@ -62,14 +69,16 @@ fn write_output(path: Option<&str>, data: &[u8]) -> Result<(), String> {
 
 /// Files of icons and pictures may be larger than a diagram.
 const MAX_FILE: u64 = 32 << 20;
+/// Fonts for Chinese and Japanese are large.
+const MAX_FONT_FILE: u64 = 128 << 20;
 
-fn read_file(path: &str) -> Result<Vec<u8>, String> {
+fn read_file(path: &str, most: u64) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
     std::fs::File::open(path)
-        .and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut data))
+        .and_then(|f| f.take(most + 1).read_to_end(&mut data))
         .map_err(|e| format!("cannot read {path}: {e}"))?;
-    if data.len() as u64 > MAX_FILE {
-        return Err(format!("{path} has more than {MAX_FILE} bytes"));
+    if data.len() as u64 > most {
+        return Err(format!("{path} has more than {most} bytes"));
     }
     Ok(data)
 }
@@ -79,8 +88,8 @@ fn read_file(path: &str) -> Result<Vec<u8>, String> {
 fn hand_over(doc: &mut Document, a: &Args) -> Result<Vec<IconPack>, String> {
     let mut packs = Vec::new();
     for path in &a.icons {
-        let text =
-            String::from_utf8(read_file(path)?).map_err(|_| format!("{path} is not UTF-8 text"))?;
+        let text = String::from_utf8(read_file(path, MAX_FILE)?)
+            .map_err(|_| format!("{path} is not UTF-8 text"))?;
         let within = |e: Error| format!("{path}: {e}");
         if text
             .trim_start_matches('\u{feff}')
@@ -102,10 +111,36 @@ fn hand_over(doc: &mut Document, a: &Args) -> Result<Vec<IconPack>, String> {
             .split_once('=')
             .filter(|(name, _)| !name.is_empty())
             .ok_or("--picture is written as <name>=<file>")?;
-        let picture = Picture::new(&read_file(path)?).map_err(|e| format!("{path}: {e}"))?;
+        let picture =
+            Picture::new(&read_file(path, MAX_FILE)?).map_err(|e| format!("{path}: {e}"))?;
         doc.meta.pictures.insert(name.to_string(), picture);
     }
     Ok(packs)
+}
+
+/// Reads the fonts named on the command line.
+fn fonts(a: &Args) -> Result<FontSet, String> {
+    let read = |paths: &[String]| -> Result<Vec<FontFile>, String> {
+        let mut all = Vec::new();
+        for path in paths {
+            let found = FontFile::read(read_file(path, MAX_FONT_FILE)?);
+            all.extend(found.map_err(|e| format!("{path}: {e}"))?);
+        }
+        Ok(all)
+    };
+    Ok(FontSet::new(&read(&a.main_fonts)?, &read(&a.fonts)?))
+}
+
+/// Says which characters a picture does not show.
+fn note_characters(missing: &[char]) {
+    if missing.is_empty() {
+        return;
+    }
+    let some: String = missing.iter().take(20).collect();
+    let more = if missing.len() > 20 { " and more" } else { "" };
+    eprintln!(
+        "note: no font has the characters {some}{more}; name a font file that has them with --font"
+    );
 }
 
 /// Says which icons and pictures were not found. The diagram is drawn without
@@ -126,6 +161,8 @@ struct Args {
     links: bool,
     icons: Vec<String>,
     pictures: Vec<String>,
+    fonts: Vec<String>,
+    main_fonts: Vec<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -138,6 +175,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         links: false,
         icons: Vec::new(),
         pictures: Vec::new(),
+        fonts: Vec::new(),
+        main_fonts: Vec::new(),
     };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -158,6 +197,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             }
             "--icons" => a.icons.push(value("--icons")?),
             "--picture" => a.pictures.push(value("--picture")?),
+            "--font" => a.fonts.push(value("--font")?),
+            "--main-font" => a.main_fonts.push(value("--main-font")?),
             "--links" => a.links = true,
             "--transparent" => a.transparent = true,
             s if s.starts_with('-') && s != "-" => return Err(format!("unknown option {s}")),
@@ -205,60 +246,77 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let text = read_input(input, &limits).map_err(|m| (1, m))?;
             let mut doc = iteru::read(&text, &limits).map_err(fail)?;
             let packs = hand_over(&mut doc, &a).map_err(|m| (1, m))?;
-            match command.as_str() {
-                "check" => {
-                    // Drawing finds what reading alone cannot, such as a
-                    // picture that would be too large.
-                    let drawn = iteru::render_with(&doc, &packs, &limits).map_err(fail)?;
-                    note(&drawn.missing);
-                    eprintln!("ok: {}", doc.diagram.kind());
-                    Ok(())
-                }
-                "convert" => {
-                    let mut json = doc.to_json();
-                    json.push('\n');
-                    write_output(a.output.as_deref(), json.as_bytes()).map_err(|m| (1, m))
-                }
-                _ => {
-                    let format = a.format.clone().unwrap_or_else(|| {
-                        match a
-                            .output
-                            .as_deref()
-                            .and_then(|o| o.rsplit_once('.'))
-                            .map(|(_, e)| e.to_ascii_lowercase())
-                        {
-                            Some(e) if e == "png" => "png".into(),
-                            Some(e) if e == "json" => "scene".into(),
-                            _ => "svg".into(),
-                        }
-                    });
-                    let drawn = iteru::render_with(&doc, &packs, &limits).map_err(fail)?;
-                    note(&drawn.missing);
-                    let mut scene = drawn.scene;
-                    if a.transparent {
-                        scene.background = None;
-                    }
-                    let data = match format.as_str() {
-                        "svg" => scene
-                            .to_svg_with(SvgOptions { links: a.links })
-                            .into_bytes(),
-                        "png" => scene.to_png(a.scale, &limits).map_err(fail)?,
-                        "scene" => {
-                            let mut s = scene.to_json();
-                            s.push('\n');
-                            s.into_bytes()
-                        }
-                        other => {
-                            return Err(usage(format!(
-                                "{other} is not a format; use svg, png or scene"
-                            )));
-                        }
-                    };
-                    write_output(a.output.as_deref(), &data).map_err(|m| (1, m))
-                }
-            }
+            let set = fonts(&a).map_err(|m| (1, m))?;
+            set.with(|| work(command, &a, &doc, &packs, &limits))
         }
         other => Err(usage(format!("there is no command called {other}"))),
+    }
+}
+
+/// Does what the command says with a diagram that was read.
+fn work(
+    command: &str,
+    a: &Args,
+    doc: &Document,
+    packs: &[IconPack],
+    limits: &Limits,
+) -> Result<(), (u8, String)> {
+    let usage = |m: String| (2, format!("{m}\n\n{USAGE}"));
+    let fail = |e: Error| (1, e.to_string());
+    match command {
+        "check" => {
+            // Drawing finds what reading alone cannot, such as a
+            // picture that would be too large.
+            let drawn = iteru::render_with(doc, packs, limits).map_err(fail)?;
+            note(&drawn.missing);
+            eprintln!("ok: {}", doc.diagram.kind());
+            Ok(())
+        }
+        "convert" => {
+            let mut json = doc.to_json();
+            json.push('\n');
+            write_output(a.output.as_deref(), json.as_bytes()).map_err(|m| (1, m))
+        }
+        _ => {
+            let format = a.format.clone().unwrap_or_else(|| {
+                match a
+                    .output
+                    .as_deref()
+                    .and_then(|o| o.rsplit_once('.'))
+                    .map(|(_, e)| e.to_ascii_lowercase())
+                {
+                    Some(e) if e == "png" => "png".into(),
+                    Some(e) if e == "json" => "scene".into(),
+                    _ => "svg".into(),
+                }
+            });
+            let drawn = iteru::render_with(doc, packs, limits).map_err(fail)?;
+            note(&drawn.missing);
+            let mut scene = drawn.scene;
+            if a.transparent {
+                scene.background = None;
+            }
+            let data = match format.as_str() {
+                "svg" => scene
+                    .to_svg_with(SvgOptions { links: a.links })
+                    .into_bytes(),
+                "png" => {
+                    note_characters(&scene.missing_characters());
+                    scene.to_png(a.scale, limits).map_err(fail)?
+                }
+                "scene" => {
+                    let mut s = scene.to_json();
+                    s.push('\n');
+                    s.into_bytes()
+                }
+                other => {
+                    return Err(usage(format!(
+                        "{other} is not a format; use svg, png or scene"
+                    )));
+                }
+            };
+            write_output(a.output.as_deref(), &data).map_err(|m| (1, m))
+        }
     }
 }
 

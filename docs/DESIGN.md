@@ -21,6 +21,20 @@ Decisions that hold until there is a good reason to change them.
    that a viewer shows in Arial or Helvetica still fits its boxes. In a PNG
    the text is drawn from the bundled font. Italic is the upright face
    slanted, to save two more font files.
+   A caller can hand over more fonts as a `font::FontSet`. Each character is
+   taken from the first font that has it: the caller's main fonts, Liberation
+   Sans, the caller's other fonts. The set holds for everything done inside
+   `FontSet::with`, so a layout, its SVG and its PNG use the same one. Fonts
+   installed on the machine are not searched: the same input has to give the
+   same picture everywhere. An SVG names the families but does not hold the
+   fonts, because that would need a style sheet; a viewer without them picks
+   its own. A family without a bold font shows bold text in its normal one.
+   A line with text from right to left is cut by the Unicode rules for both
+   directions and put in the order it is seen in. A label goes the way its
+   first letter says. Where a line it is broken into would turn the other way,
+   a mark without width (U+200F or U+200E) stands in front of that line, so
+   that every reader of the scene sets it alike. Signs that override the
+   direction are dropped, as they can make a text read as something else.
    Formulas are set with New Computer Modern Math (1.3 MB) and the measures
    in its `MATH` table. They leave Iteru as outlines, so no reader needs that
    font. The feature `bundled-math-font` can be switched off; the program
@@ -37,6 +51,7 @@ Decisions that hold until there is a good reason to change them.
    reader.
 9. **Dependencies are few and in Rust:** JSON (`serde`, `serde_json`,
    `serde_path_to_error`, `schemars`), text shaping and font reading
-   (`harfrust`, and `read-fonts` that it is built on), filling and stroking
+   (`harfrust`, and `read-fonts` that it is built on), the order of text in
+   two directions (`unicode-bidi`), filling and stroking
    paths for PNG (`zeno`), PNG files (`png`) and reading JPEG files
    (`zune-jpeg`). No C code. `cargo deny` checks licences and advisories.

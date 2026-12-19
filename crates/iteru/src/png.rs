@@ -512,22 +512,25 @@ impl Canvas {
             scale: self.scale,
             turn,
         };
-        let mut x = t.left();
-        for run in &t.runs {
-            let (placed, width) = fonts.place(&run.text, t.size, run.bold);
+        let runs: Vec<(&str, bool)> = t.runs.iter().map(|r| (r.text.as_str(), r.bold)).collect();
+        let left = t.left();
+        for piece in fonts.place_line(&runs, t.size).0 {
+            let run = &t.runs[piece.run];
+            let (x, width) = (left + piece.x, piece.width);
             let mut sink = GlyphSink {
                 commands: Vec::new(),
                 map,
-                scale: t.size / fonts.units_per_em(run.bold),
+                scale: 1.0,
                 dx: 0.0,
                 dy: 0.0,
                 slant: if run.italic { SLANT } else { 0.0 },
             };
-            for p in &placed {
+            for p in &piece.glyphs {
                 let Some(g) = p.glyph else { continue };
-                sink.dx = x + p.x;
+                sink.scale = t.size / fonts.units_of(p.font);
+                sink.dx = left + p.x;
                 sink.dy = t.y - p.y;
-                fonts.outline(g, run.bold, &mut sink);
+                fonts.outline_of(p.font, g, &mut sink);
                 // A long run is painted in pieces: a path has a limit, and
                 // text beyond it must not vanish.
                 if sink.commands.len() > MAX_PATH_POINTS / 4 {
@@ -563,7 +566,6 @@ impl Canvas {
             if run.strike {
                 bar(t.y - t.size * 0.28);
             }
-            x += width;
         }
     }
 

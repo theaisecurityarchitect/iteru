@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 
-use crate::font::SVG_FAMILY;
+use crate::font::{Fonts, turns};
 use crate::geom::Color;
 use crate::scene::{Anchor, Geom, Group, Item, Role, Scene, Seg, Shape, Stroke, TextLine};
 
@@ -37,7 +37,7 @@ pub fn escape(out: &mut String, s: &str) {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
-            '\t' | '\n' | '\r' => out.push(' '),
+            '\t' | '\n' | '\r' | '\u{2028}' | '\u{2029}' => out.push(' '),
             c if (c as u32) < 0x20 || c == '\u{fffe}' || c == '\u{ffff}' => {}
             // Control characters, and the characters that turn the
             // direction of the text that follows them around: they could
@@ -214,6 +214,10 @@ fn text(out: &mut String, t: &TextLine) {
         Anchor::Middle => out.push_str(" text-anchor=\"middle\""),
         Anchor::End => out.push_str(" text-anchor=\"end\""),
     }
+    if t.runs.iter().any(|r| turns(&r.text)) {
+        // The first letter says which way the line goes, as Iteru sets it.
+        out.push_str(" unicode-bidi=\"plaintext\"");
+    }
     if t.rotate != 0.0 {
         out.push_str(" transform=\"rotate(");
         num(out, t.rotate);
@@ -362,7 +366,7 @@ pub fn to_svg(scene: &Scene, options: SvgOptions) -> String {
     out.push(' ');
     num(&mut out, scene.height);
     out.push('"');
-    let _ = write!(out, " font-family=\"{SVG_FAMILY}\"");
+    let _ = write!(out, " font-family=\"{}\"", Fonts::get().svg_family());
     // What is one picture to a reader has nothing in it that can be reached.
     if !options.links {
         out.push_str(" role=\"img\"");

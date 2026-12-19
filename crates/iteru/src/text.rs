@@ -5,7 +5,7 @@
 //! formulas between `$$` and `$$`, and, where the notation says so, Markdown. Every other tag is dropped:
 //! labels are data and nothing in them is ever run.
 
-use crate::font::{ASCENT, DESCENT, Fonts};
+use crate::font::{self, ASCENT, DESCENT, Fonts};
 use crate::formula;
 use crate::geom::{Color, Point, Rect};
 use crate::icons;
@@ -676,6 +676,8 @@ struct Word {
     text: String,
     width: f64,
     space_before: bool,
+    /// Whether a line may begin with it though there is no space before it.
+    parts: bool,
 }
 
 /// Sets an icon as a word of a line, a little higher than a capital letter.
@@ -692,6 +694,7 @@ fn icon_word(span: usize, name: &str, style: &TextStyle, space_before: bool) -> 
         text: String::new(),
         width,
         space_before,
+        parts: false,
         set: Some(Box::new(formula::Set {
             items,
             width,
@@ -730,15 +733,41 @@ fn formula_word(
         ),
         text,
         space_before,
+        parts: false,
         set: made.map(Box::new),
     }
 }
 
+/// Puts a mark without width in front of a text whose first letter would
+/// turn it the wrong way.
+fn keep_direction(runs: &mut [TextRun], rtl: bool) {
+    let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+    if font::starts_rtl(&text) != rtl
+        && let Some(first) = runs.first_mut()
+    {
+        first
+            .text
+            .insert(0, if rtl { '\u{200f}' } else { '\u{200e}' });
+    }
+}
+
 impl BlockLine {
+    fn keep_direction(&mut self, rtl: bool) {
+        keep_direction(&mut self.runs, rtl);
+        for item in &mut self.drawn {
+            if let Item::Text(t) = item {
+                keep_direction(&mut t.runs, rtl);
+            }
+        }
+    }
+
     /// Puts the set formulas at the place of their runs, the other runs
     /// between them, and makes the line as high as they need.
-    fn with_formulas(&mut self, sets: Vec<(usize, Box<formula::Set>)>, size: f64) {
+    fn with_formulas(&mut self, sets: Vec<(usize, Box<formula::Set>)>, size: f64, rtl: bool) {
         let mut sets = sets.into_iter().peekable();
+        let whole: f64 = self.runs.iter().map(|r| r.width).sum();
+        // From right to left, what comes first stands at the right.
+        let place = |from: f64, width: f64| if rtl { whole - from - width } else { from };
         let mut x = 0.0;
         let mut words: Vec<TextRun> = Vec::new();
         let mut drawn = Vec::new();
@@ -746,7 +775,7 @@ impl BlockLine {
             let width: f64 = words.iter().map(|r| r.width).sum();
             if !words.is_empty() {
                 drawn.push(Item::Text(TextLine {
-                    x: end - width,
+                    x: place(end - width, width),
                     y: 0.0,
                     anchor: Anchor::Start,
                     size,
@@ -760,8 +789,9 @@ impl BlockLine {
         for (i, run) in self.runs.iter().enumerate() {
             if let Some((_, set)) = sets.next_if(|(at, _)| *at == i) {
                 flush(&mut words, x, &mut drawn);
+                let at = if rtl { place(x, set.width) } else { x };
                 for mut item in set.items {
-                    item.shift(x, 0.0);
+                    item.shift(at, 0.0);
                     drawn.push(item);
                 }
                 above = above.max(set.ascent + 0.2 * size);
@@ -809,7 +839,11 @@ impl TextBlock {
                     pending_space = false;
                     continue;
                 }
-                let flush = |cur: &mut String, pending: &mut bool, words: &mut Vec<Word>| {
+                let mut parts = false;
+                let flush = |cur: &mut String,
+                             pending: &mut bool,
+                             parts: &mut bool,
+                             words: &mut Vec<Word>| {
                     if !cur.is_empty() {
                         let width = fonts.width(cur, size, look(i).0);
                         words.push(Word {
@@ -818,20 +852,38 @@ impl TextBlock {
                             text: std::mem::take(cur),
                             width,
                             space_before: *pending,
+                            parts: std::mem::take(parts),
                         });
                         *pending = false;
                     }
                 };
                 for ch in span.text.chars() {
                     if ch == ' ' || ch == '\t' {
-                        flush(&mut cur, &mut pending_space, &mut words);
+                        flush(&mut cur, &mut pending_space, &mut parts, &mut words);
                         pending_space = true;
                     } else {
+                        if max_width.is_some()
+                            && cur
+                                .chars()
+                                .next_back()
+                                .is_some_and(|c| font::may_part(c, ch))
+                        {
+                            flush(&mut cur, &mut pending_space, &mut parts, &mut words);
+                            parts = true;
+                        }
                         cur.push(ch);
                     }
                 }
-                flush(&mut cur, &mut pending_space, &mut words);
+                flush(&mut cur, &mut pending_space, &mut parts, &mut words);
             }
+            // Which way the whole text goes, not only the line it is broken to.
+            let turning = words
+                .iter()
+                .any(|w| w.set.is_none() && font::turns(&w.text));
+            let rtl = turning && {
+                let first = words.iter().filter(|w| w.set.is_none());
+                font::starts_rtl(&first.map(|w| w.text.as_str()).collect::<String>())
+            };
             let space = |bold: bool| fonts.width(" ", size, bold);
             let mut line: Vec<Word> = Vec::new();
             let mut line_w = 0.0;
@@ -903,7 +955,10 @@ impl TextBlock {
                     drawn: Vec::new(),
                 };
                 if !sets.is_empty() {
-                    made.with_formulas(sets, size);
+                    made.with_formulas(sets, size, rtl);
+                }
+                if turning {
+                    made.keep_direction(rtl);
                 }
                 lines.push(made);
                 line.clear();
@@ -923,7 +978,10 @@ impl TextBlock {
                     space(look(w.span).0)
                 };
                 if let Some(max) = max_width {
-                    if !line.is_empty() && line_w + sp + w.width > max && w.space_before {
+                    if !line.is_empty()
+                        && line_w + sp + w.width > max
+                        && (w.space_before || w.parts)
+                    {
                         emit(&mut line, &mut lines);
                         line_w = 0.0;
                     }
@@ -940,14 +998,17 @@ impl TextBlock {
                         let mut pieces: Vec<String> = Vec::new();
                         let mut piece = String::new();
                         let mut piece_w = 0.0;
-                        let mut buf = [0u8; 4];
-                        for ch in w.text.chars() {
-                            let cw = fonts.width(ch.encode_utf8(&mut buf), size, bold);
+                        let mut rest = w.text.as_str();
+                        while !rest.is_empty() {
+                            // Marks stay with their letter.
+                            let (sign, tail) = rest.split_at(font::cluster(rest));
+                            rest = tail;
+                            let cw = fonts.width(sign, size, bold);
                             if !piece.is_empty() && piece_w + cw > max {
                                 pieces.push(std::mem::take(&mut piece));
                                 piece_w = 0.0;
                             }
-                            piece.push(ch);
+                            piece.push_str(sign);
                             piece_w += cw;
                         }
                         for text in pieces {
@@ -957,6 +1018,7 @@ impl TextBlock {
                                 width: fonts.width(&text, size, bold),
                                 text,
                                 space_before: false,
+                                parts: false,
                             });
                             emit(&mut line, &mut lines);
                         }
@@ -966,6 +1028,7 @@ impl TextBlock {
                             width: fonts.width(&piece, size, bold),
                             text: piece,
                             space_before: false,
+                            parts: false,
                         };
                     }
                 }

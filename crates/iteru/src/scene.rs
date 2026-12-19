@@ -4,10 +4,12 @@
 //! itself (as Rust values or as JSON) to place the diagram in a document.
 //! Lengths are in CSS pixels (1/96 inch); `y` grows downwards.
 
+use std::collections::BTreeSet;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::font::{ASCENT, DESCENT};
+use crate::font::{ASCENT, DESCENT, Fonts};
 use crate::geom::{Color, Point, Rect};
 use crate::picture::Picture;
 
@@ -625,6 +627,24 @@ fn whole(v: f64) -> f64 {
 }
 
 impl Scene {
+    /// Characters in the texts that none of the fonts in use has. A PNG does
+    /// not show them; an SVG leaves the choice of a font to its viewer.
+    pub fn missing_characters(&self) -> Vec<char> {
+        fn walk(items: &[Item], depth: usize, out: &mut BTreeSet<char>) {
+            for item in items {
+                match item {
+                    Item::Group(g) if depth < 64 => walk(&g.items, depth + 1, out),
+                    Item::Text(t) => out.extend(t.runs.iter().flat_map(|r| r.text.chars())),
+                    _ => {}
+                }
+            }
+        }
+        let mut all = BTreeSet::new();
+        walk(&self.items, 0, &mut all);
+        let fonts = Fonts::get();
+        all.into_iter().filter(|c| fonts.lacks(*c)).collect()
+    }
+
     /// A scene around items drawn anywhere: they are moved so that the
     /// picture starts at `padding` from the top left, and the size is set to
     /// fit them.

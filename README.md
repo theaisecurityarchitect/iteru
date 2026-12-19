@@ -30,6 +30,7 @@ The other kinds follow; what works is ticked in the
 
 ```sh
 iteru render order.mmd -o order.svg
+iteru render order.mmd --font NotoSansArabic.ttf -o order.png
 iteru render order.mmd -o order.png --scale 2
 iteru render order.json --format scene        # the shapes, as JSON
 iteru render order.mmd --icons logos.json --picture photo=team.jpg -o order.svg
@@ -72,7 +73,14 @@ line 3, column 10: the text that starts with [ is not closed (end it with ])
   is as wide as Arial, so an SVG also fits where only Arial or Helvetica is
   installed. Characters the font lacks get the room they will most likely
   need, and the viewer of an SVG picks a font for them; in a PNG they are
-  missing.
+  missing, and the program says which. `--font <file>` hands over fonts for
+  them, `--main-font <file>` a font for all text (in Rust: `font::FontSet`).
+  Installed fonts are never used by themselves. Fonts that hold pictures, such
+  as those for colourful emoji, are refused.
+- Text from right to left, also mixed with text from left to right, is set in
+  the right order, and Chinese and Japanese text is broken between its signs.
+  Thai, Lao, Khmer and Burmese are broken only at spaces, or anywhere when a
+  word is wider than its box.
 - Formulas between `$$` and `$$` are drawn as outlines with New Computer Modern
   Math (GUST Font License, 1.3 MB). `default-features = false` leaves the font
   out; see [the design](docs/DESIGN.md).
