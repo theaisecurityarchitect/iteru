@@ -653,12 +653,14 @@ pub(super) fn draw(
     let mut out = Vec::new();
     let mut nodes = Vec::new();
     let mut boxes = Vec::new();
+    let mut frames = Vec::new();
     for &i in &order {
         let p = &plan.parts[i];
         let r = rect(i);
         let mut items = Vec::new();
         match p.thing {
             Thing::Group(g) => {
+                frames.push(r);
                 let g = &d.groups[g];
                 items.push(Item::Shape(Shape::rect(
                     r,
@@ -738,7 +740,7 @@ pub(super) fn draw(
             }
         }
     }
-    let mut router = Router::new(boxes);
+    let mut router = Router::new(boxes).with_frames(frames);
     let mut over = Vec::new();
     for (k, e) in d.edges.iter().enumerate() {
         deadline.check()?;

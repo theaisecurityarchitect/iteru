@@ -62,6 +62,8 @@ const MOST: usize = 120;
 /// Finds courses around a set of boxes.
 pub struct Router {
     boxes: Vec<Rect>,
+    /// Frames may be crossed, but no line runs along their outlines.
+    frames: Vec<Rect>,
     /// What is left to spend on searches. When it is used up, lines take the
     /// best of the simple courses.
     budget: usize,
@@ -72,8 +74,36 @@ impl Router {
     pub fn new(boxes: Vec<Rect>) -> Self {
         Self {
             boxes,
+            frames: Vec::new(),
             budget: 12_000_000,
         }
+    }
+
+    /// Adds frames, which may be crossed but not followed.
+    pub fn with_frames(mut self, frames: Vec<Rect>) -> Self {
+        self.frames = frames;
+        self
+    }
+
+    /// Whether a piece runs along the outline of a frame.
+    fn follows(&self, a: Point, b: Point) -> usize {
+        let (x0, x1) = (a.x.min(b.x), a.x.max(b.x));
+        let (y0, y1) = (a.y.min(b.y), a.y.max(b.y));
+        let near = |u: f64, v: f64| (u - v).abs() < AIR - 1.0;
+        self.frames
+            .iter()
+            .filter(|r| {
+                let beside = y1 - y0 > AIR
+                    && y1 > r.y
+                    && y0 < r.bottom()
+                    && (near(x0, r.x) || near(x0, r.right()));
+                let over = x1 - x0 > AIR
+                    && x1 > r.x
+                    && x0 < r.right()
+                    && (near(y0, r.y) || near(y0, r.bottom()));
+                beside || over
+            })
+            .count()
     }
 
     /// Whether a level or upright piece runs through a box or along it.
@@ -132,7 +162,7 @@ impl Router {
             // The stubs lie beside their own boxes; what is between counts.
             let hits: usize = pts[1..pts.len() - 1]
                 .windows(2)
-                .map(|w| router.hits(w[0], w[1]))
+                .map(|w| router.hits(w[0], w[1]) + router.follows(w[0], w[1]))
                 .sum();
             let pts = tidy(pts);
             let length: f64 = pts.windows(2).map(|w| w[0].dist(w[1])).sum();
@@ -181,6 +211,17 @@ impl Router {
             xs.extend([r.x - AIR - 2.0, r.right() + AIR + 2.0]);
             ys.extend([r.y - AIR - 2.0, r.bottom() + AIR + 2.0]);
         }
+        let mut frames: Vec<&Rect> = self.frames.iter().collect();
+        if frames.len() > MOST / 4 {
+            frames.sort_by(|a, b| a.center().dist(mid).total_cmp(&b.center().dist(mid)));
+            frames.truncate(MOST / 4);
+        }
+        for r in &frames {
+            for d in [-AIR - 2.0, AIR + 2.0] {
+                xs.extend([r.x + d, r.right() + d]);
+                ys.extend([r.y + d, r.bottom() + d]);
+            }
+        }
         for v in [&mut xs, &mut ys] {
             v.sort_by(f64::total_cmp);
             v.dedup_by(|a, b| (*a - *b).abs() < 0.01);
@@ -209,6 +250,26 @@ impl Router {
             for j in ja.saturating_sub(1)..jb {
                 for i in ia..ib {
                     upright[j * nx + i] = false;
+                }
+            }
+        }
+        for r in &frames {
+            let span = |v: &[f64], a: f64, b: f64| {
+                let i = v.partition_point(|x| *x <= a).saturating_sub(1);
+                (i, v.partition_point(|x| *x < b))
+            };
+            let (ia, ib) = span(&xs, r.x, r.right());
+            let (ja, jb) = span(&ys, r.y, r.bottom());
+            for (i, x) in xs.iter().enumerate() {
+                if (x - r.x).abs() < AIR - 1.0 || (x - r.right()).abs() < AIR - 1.0 {
+                    for j in ja..jb {
+                        upright[j * nx + i] = false;
+                    }
+                }
+            }
+            for (j, y) in ys.iter().enumerate() {
+                if (y - r.y).abs() < AIR - 1.0 || (y - r.bottom()).abs() < AIR - 1.0 {
+                    level[j * nx + ia..j * nx + ib].fill(false);
                 }
             }
         }
@@ -396,6 +457,12 @@ mod tests {
             assert_eq!(pts.first().copied(), Some(out.side_of(&a)));
             assert_eq!(pts.last().copied(), Some(into.side_of(&b)));
         }
+        // A frame is crossed, not followed.
+        let frame = Rect::new(-30.0, -100.0, 130.0, 300.0);
+        let mut r = Router::new(vec![a, b]).with_frames(vec![frame]);
+        let low = Rect::new(160.0, 120.0, 40.0, 40.0);
+        let pts = r.route(w.side_of(&a), w, Way::Left.side_of(&low), Way::Left);
+        assert!(pts.iter().all(|p| (p.x - 100.0).abs() > 6.0), "{pts:?}");
         // Without money left there is still a line.
         r.budget = 0;
         let pts = r.route(w.side_of(&a), w, Way::Left.side_of(&b), Way::Left);
