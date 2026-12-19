@@ -30,6 +30,8 @@ cargo deny --manifest-path fuzz/Cargo.toml check
 To see how well a model writes diagrams, `evals/tasks.json` has tasks in plain
 words. `python3 -I evals/check.py prepare FOLDER` makes a folder for each, and
 `python3 -I evals/check.py check FOLDER` looks at what the model left there.
+`python3 -I evals/check.py selftest` sees whether the check itself tells right
+answers from wrong ones (`evals/answers`).
 
 - No C or C++ dependencies. A new dependency needs a reason.
 - Every feature has a test that looks at the result: the file is read

@@ -1,0 +1,5 @@
+flowchart LR
+ u((Users)) --> w[Web server] --> a
+ subgraph p [Private network]
+ a[API] --> d[(Database)]
+ end

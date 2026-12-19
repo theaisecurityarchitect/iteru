@@ -1,0 +1,12 @@
+sequenceDiagram
+ participant Browser
+ participant Server
+ participant Database
+ Browser->>Server: name and password
+ Server->>Database: look up
+ Database-->>Server: user
+ alt right
+ Server-->>Browser: token
+ else wrong
+ Server-->>Browser: error
+ end

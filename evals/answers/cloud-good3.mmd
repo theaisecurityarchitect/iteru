@@ -1,0 +1,10 @@
+C4Container
+ Person(u, "User")
+ Container(w, "Web server")
+ System_Boundary(p, "Private network") {
+ Container(a, "API")
+ ContainerDb(d, "Database")
+ }
+ Rel(u, w, "opens")
+ Rel(w, a, "calls")
+ Rel(a, d, "reads")

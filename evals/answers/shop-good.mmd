@@ -1,0 +1,15 @@
+erDiagram
+ CUSTOMER ||--o{ ORDER : places
+ ORDER }o--|{ PRODUCT : has
+ CUSTOMER {
+ int id PK
+ string name
+ }
+ ORDER {
+ int id PK
+ int customer_id FK
+ }
+ PRODUCT {
+ int id PK
+ string name
+ }

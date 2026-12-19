@@ -35,6 +35,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked --workspace --all-features
+      - run: python3 -I evals/check.py selftest
       - run: cargo build --locked --no-default-features
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
       - run: command -v cargo-deny || cargo install --locked "cargo-deny@$DENY"

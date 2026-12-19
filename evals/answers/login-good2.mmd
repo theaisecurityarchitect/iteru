@@ -1,0 +1,11 @@
+sequenceDiagram
+ actor B as Browser
+ participant S as Server
+ participant D as Database
+ B->>+S: POST /login
+ S->>D: find user
+ D-->>S: user
+ opt wrong password
+ S-->>B: 401
+ end
+ S-->>-B: session token

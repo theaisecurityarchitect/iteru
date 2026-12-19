@@ -1,0 +1,7 @@
+architecture-beta
+ group net(cloud)[Private]
+ service w(internet)[Web]
+ service a(server)[API] in net
+ service d(database)[Database] in net
+ w:R --> L:a
+ a:R --> L:d

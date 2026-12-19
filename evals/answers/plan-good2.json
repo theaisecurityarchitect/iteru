@@ -1,0 +1,1 @@
+{"iteru":1,"kind":"gantt","excludes":["weekends"],"sections":[{"label":"Work","tasks":[{"label":"Concept","id":"c","start":"2027-01-04","duration":"10d"},{"label":"Build","id":"b","after":["c"],"duration":"30d"},{"label":"Test","id":"t","after":["b"],"duration":"10d"},{"label":"Launch","id":"l","after":["t"],"duration":"0d","milestone":true}]}]}

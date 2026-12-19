@@ -1,0 +1,4 @@
+flowchart LR
+ start([Order received]) --> q{"In stock?"}
+ q -- Yes --> p[Pack] --> s[Ship them] --> e([Done])
+ q -- No --> i[Inform the customer] --> r[Refund] --> e
