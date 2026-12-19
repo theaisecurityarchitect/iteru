@@ -22,7 +22,7 @@ quadrant charts, radar charts, timelines, user journeys, packet diagrams,
 kanban boards, treemaps, sankey diagrams, mind maps, git graphs,
 requirement diagrams, C4 diagrams, block diagrams, architecture diagrams,
 tree views, Ishikawa diagrams, Venn diagrams, Cynefin diagrams, event models,
-Wardley maps and railroad diagrams.
+Wardley maps, railroad diagrams and swimlanes.
 The other kinds follow; what works is ticked in the
 [roadmap](docs/ROADMAP.md).
 

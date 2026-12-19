@@ -10,7 +10,7 @@ The rules are the same everywhere:
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
   `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
   `kanban`, `treemap`, `sankey`, `mindmap`,
-  `gitgraph`, `requirement`, `c4`, `block`, `architecture`, `treeview`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley` or `railroad`.
+  `gitgraph`, `requirement`, `c4`, `block`, `architecture`, `treeview`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley`, `railroad` or `swimlane`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -1249,6 +1249,33 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   such as `sequence(terminal("a"), nonterminal("b"))`. In ABNF a `;` ends a
   rule or starts a comment; what follows on the line is a comment unless it
   is a rule.
+
+## Swimlanes
+
+```json
+{
+  "iteru": 1,
+  "kind": "swimlane",
+  "nodes": [
+    {"id": "order", "label": "Places the order"},
+    {"id": "check", "label": "In stock?", "shape": "diamond"}
+  ],
+  "edges": [{"from": "order", "to": "check"}],
+  "subgraphs": [
+    {"id": "customer", "label": "Customer", "members": ["order"]},
+    {"id": "sales", "label": "Sales team", "members": ["check"]}
+  ]
+}
+```
+
+- The words are those of a [flowchart](#flowchart). The outermost
+  `subgraphs` are lanes: side by side in the order they are written, each as
+  long as the whole diagram. Subgraphs in them are frames.
+- With `direction` `TB` or `BT` the lanes stand beside one another, with `LR`
+  or `RL` below one another.
+- From Mermaid text, `swimlane` or `swimlane-beta` starts the diagram. A node
+  named in two lanes stays in the first; a lane that loses all its nodes this
+  way is left out.
 
 ## The scene
 

@@ -408,6 +408,26 @@ pub(crate) fn draw(
     limits: &Limits,
     deadline: &Deadline,
 ) -> Result<Vec<Item>> {
+    draw_as(f, false, cfg, limits, deadline)
+}
+
+/// Draws a flowchart whose outermost subgraphs are lanes.
+pub(crate) fn draw_lanes(
+    f: &Flowchart,
+    cfg: &Config,
+    limits: &Limits,
+    deadline: &Deadline,
+) -> Result<Vec<Item>> {
+    draw_as(f, true, cfg, limits, deadline)
+}
+
+fn draw_as(
+    f: &Flowchart,
+    lanes: bool,
+    cfg: &Config,
+    limits: &Limits,
+    deadline: &Deadline,
+) -> Result<Vec<Item>> {
     let theme = &cfg.theme;
     let n = f.nodes.len();
     let class_style = |classes: &[String], own: &Style, with_default: bool| -> Style {
@@ -434,6 +454,7 @@ pub(crate) fn draw(
         rank_sep: cfg.rank_spacing,
         edge_sep: 20.0,
         cluster_pad: 20.0,
+        lanes,
         max_points: limits.max_layout_points,
         ..Graph::default()
     };
@@ -505,6 +526,28 @@ pub(crate) fn draw(
                 && g.nodes[mi].parent.is_none()
             {
                 g.nodes[mi].parent = Some(n + i);
+            }
+        }
+    }
+    if lanes {
+        // An empty lane keeps its place with a node that is not drawn.
+        let full: Vec<bool> = {
+            let mut full = vec![false; f.subgraphs.len()];
+            for nd in &g.nodes {
+                if let Some(i) = nd.parent.and_then(|p| p.checked_sub(n)) {
+                    full[i] = true;
+                }
+            }
+            full
+        };
+        for (i, _) in full.iter().enumerate().filter(|(_, full)| !**full) {
+            if g.nodes[n + i].parent.is_none() {
+                g.nodes.push(layered::Node {
+                    w: 40.0,
+                    h: 20.0,
+                    parent: Some(n + i),
+                    ..layered::Node::default()
+                });
             }
         }
     }

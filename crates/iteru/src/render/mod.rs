@@ -70,6 +70,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::EventModel(d) => eventmodeling::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Wardley(d) => wardley::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Railroad(d) => railroad::draw(d, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Swimlane(d) => flowchart::draw_lanes(d, &cfg, limits, &deadline)?,
         Diagram::C4(d) => c4::draw(d, &cfg, &doc.meta.config, limits, &deadline)?,
         Diagram::Requirement(r) => requirement::draw(r, &cfg, limits, &deadline)?,
         Diagram::GitGraph(g) => gitgraph::draw(g, &cfg, &doc.meta.config, &deadline)?,

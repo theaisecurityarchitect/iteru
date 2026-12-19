@@ -36,6 +36,7 @@ const CYNEFIN: &str = include_str!("fixtures/cynefin.mmd");
 const EVENTMODELING: &str = include_str!("fixtures/eventmodeling.mmd");
 const WARDLEY: &str = include_str!("fixtures/wardley.mmd");
 const RAILROAD: &str = include_str!("fixtures/railroad.mmd");
+const SWIMLANE: &str = include_str!("fixtures/swimlane.mmd");
 const C4: &str = include_str!("fixtures/c4.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
@@ -61,6 +62,7 @@ const ALL: &[(&str, &str)] = &[
     ("gitgraph", GITGRAPH),
     ("requirement", REQUIREMENT),
     ("c4", C4),
+    ("swimlane", SWIMLANE),
     ("railroad", RAILROAD),
     ("wardley", WARDLEY),
     ("eventmodeling", EVENTMODELING),
@@ -2728,4 +2730,68 @@ fn railroad_diagram_shows_what_was_written() {
         r#"{"iteru":1,"kind":"railroad","rules":[{"name":"a"}]}"#,
         &["a"],
     );
+}
+
+#[test]
+fn swimlanes_lie_side_by_side() {
+    for (src, level) in [
+        (SWIMLANE.to_string(), false),
+        (SWIMLANE.replace("\nswimlane\n", "\nswimlane LR\n"), true),
+        (SWIMLANE.replace("\nswimlane\n", "\nswimlane BT\n"), false),
+    ] {
+        let scene = sound(
+            &src,
+            &[
+                "An order on its way",
+                "Sales team",
+                "Nothing to do",
+                "Packs",
+            ],
+        );
+        let lane = |n: &str| box_of(&scene, Role::Cluster, n);
+        let lanes = ["customer", "sales", "idle", "ware"].map(lane);
+        // One after another without a gap, all of the same length.
+        for pair in lanes.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if level {
+                assert!((a.y + a.h - b.y).abs() < 0.01 && (a.x - b.x).abs() < 0.01);
+                assert!((a.w - b.w).abs() < 0.01);
+            } else {
+                assert!((a.x + a.w - b.x).abs() < 0.01 && (a.y - b.y).abs() < 0.01);
+                assert!((a.h - b.h).abs() < 0.01);
+            }
+        }
+        let within = |p: Rect, q: Rect| {
+            p.x > q.x && p.x + p.w < q.x + q.w && p.y > q.y && p.y + p.h < q.y + q.h
+        };
+        for (node, at) in [
+            ("start", 0),
+            ("pay", 0),
+            ("done", 0),
+            ("check", 1),
+            ("pack", 3),
+            ("ship", 3),
+        ] {
+            let r = box_of(&scene, Role::Node, node);
+            for (i, l) in lanes.iter().enumerate() {
+                assert_eq!(within(r, *l), i == at, "{node}");
+            }
+        }
+        assert!(within(lane("inner"), lanes[3]));
+    }
+    // A node stays in the first lane that names it; a lane that loses all
+    // its nodes this way goes, one that was empty stays.
+    let limits = Limits::default();
+    let doc = iteru::read(
+        "swimlane\nsubgraph a\n x\nend\nsubgraph b\n x\nend\nsubgraph c\nend\nsubgraph d\n x\nend\ny --> d",
+        &limits,
+    )
+    .unwrap();
+    let iteru::model::Diagram::Swimlane(d) = &doc.diagram else {
+        panic!("not a swimlane diagram");
+    };
+    let ids: Vec<&str> = d.subgraphs.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["a", "c", "d"]);
+    sound("swimlane RL\nsubgraph a\nend", &["a"]);
+    sound("swimlane\na --> b", &["a", "b"]);
 }

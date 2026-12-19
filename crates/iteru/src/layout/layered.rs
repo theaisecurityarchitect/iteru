@@ -106,6 +106,10 @@ pub struct Graph {
     pub edge_sep: f64,
     /// Room between a cluster's frame and what is in it.
     pub cluster_pad: f64,
+    /// Whether the outermost clusters are lanes: side by side in the order of
+    /// the nodes, without room between them, each from the first rank to the
+    /// last.
+    pub lanes: bool,
     /// The most points the layout may place; see `Limits::max_layout_points`.
     pub max_points: usize,
 }
@@ -257,6 +261,8 @@ struct State<'a> {
     bary: Vec<Option<(f64, f64)>>,
     /// Whether nodes with the same average change places.
     swap_ties: bool,
+    /// The clusters that are lanes, in their order.
+    lanes: Vec<usize>,
     deadline: &'a Deadline,
 }
 
@@ -539,6 +545,9 @@ impl State<'_> {
             }
             self.deadline.check()?;
             let mut seq: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
+            if !self.lanes.is_empty() {
+                seq.insert(None, self.lanes.clone());
+            }
             self.swap_ties = round % 4 >= 2;
             if round % 2 == 0 {
                 self.sort_layer(0, None, &mut pos, &mut seq);
@@ -588,6 +597,7 @@ impl State<'_> {
             }
         };
         match (self.vs[a].kind, self.vs[b].kind) {
+            (BorderR(a), BorderL(b)) if self.lanes.contains(&a) && self.lanes.contains(&b) => 0.0,
             (BorderL(c), BorderR(_)) => 2.0 * g.cluster_pad + title(c),
             (BorderL(c), _) => g.cluster_pad + title(c),
             (_, BorderR(_)) => g.cluster_pad,
@@ -809,6 +819,7 @@ impl Default for Graph {
             rank_sep: 50.0,
             edge_sep: 20.0,
             cluster_pad: 15.0,
+            lanes: false,
             max_points: crate::limits::Limits::default().max_layout_points,
         }
     }
@@ -1064,6 +1075,16 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
             s.1 = s.1.max(r);
         }
     }
+    let mut lanes: Vec<usize> = Vec::new();
+    if g.lanes {
+        lanes = (span.keys().copied())
+            .filter(|c| parent[*c].is_none())
+            .collect();
+        lanes.sort_unstable();
+        for c in &lanes {
+            span.insert(*c, (0, max_rank));
+        }
+    }
     let mut segs: Vec<Seg> = Vec::new();
     // For every link the nodes and stand-ins it runs through.
     let mut chains: Vec<Vec<usize>> = Vec::with_capacity(links.len());
@@ -1186,6 +1207,9 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
             p = parent[c];
         }
     }
+    for (i, c) in lanes.iter().enumerate() {
+        cluster_key.insert(*c, i as i64 - lanes.len() as i64);
+    }
     // Borders: one pair for each cluster on each rank it spans.
     let mut clusters: Vec<usize> = span.keys().copied().collect();
     clusters.sort_unstable();
@@ -1247,6 +1271,7 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
         succs,
         span,
         swap_ties: false,
+        lanes,
         bary: Vec::new(),
         deadline,
     };
@@ -1325,6 +1350,11 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
                 *e = e.max(b);
             }
         }
+    }
+    // All lanes start and end at the same place.
+    for need in [&mut top_need, &mut bottom_need] {
+        let most = st.lanes.iter().map(|c| need[c]).fold(0.0, f64::max);
+        need.extend(st.lanes.iter().map(|c| (*c, most)));
     }
     let mut top_extra = vec![0.0f64; ranks];
     let mut bottom_extra = vec![0.0f64; ranks];

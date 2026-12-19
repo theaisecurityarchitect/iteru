@@ -30,6 +30,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/gitgraph.mmd"),
     include_str!("fixtures/requirement.mmd"),
     include_str!("fixtures/c4.mmd"),
+    include_str!("fixtures/swimlane.mmd"),
     include_str!("fixtures/railroad.mmd"),
     include_str!("fixtures/wardley.mmd"),
     include_str!("fixtures/eventmodeling.mmd"),
@@ -726,6 +727,7 @@ fn mutated_diagrams_do_no_harm() {
         "a <- !b / [c] ;\n",
         "a = sequence(terminal(\"x\")) ;\n",
         "a =/ 2*3b ;\n",
+        "swimlane LR\n",
         "C4Context\n",
         "C4Deployment\n",
         "Person(a, \"A\")\n",
@@ -2946,4 +2948,25 @@ fn railroad_diagrams_keep_to_the_limits() {
     let _ = survive(&format!("railroad-ebnf\na = {many} z ;"), &limits);
     let many: String = (0..900).map(|i| format!("w{i}? ")).collect();
     let _ = survive(&format!("railroad-ebnf\na = {many} ;"), &limits);
+}
+
+#[test]
+fn swimlanes_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 3,
+        max_depth: 1,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("swimlane\n{body}"), &few);
+    is_limit(read("a --> b\nc --> d"), "nodes and subgraphs");
+    is_limit(read("subgraph a\nsubgraph b\nend\nend"), "nesting");
+    // Many long lanes: each has a place on every rank.
+    let mut src = String::from("swimlane\n");
+    for i in 0..400 {
+        src.push_str(&format!("subgraph l{i}\n n{i}\nend\n"));
+    }
+    for i in 0..399 {
+        src.push_str(&format!("n{i} --> n{}\n", i + 1));
+    }
+    let _ = survive(&src, &Limits::default());
 }

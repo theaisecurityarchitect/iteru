@@ -38,6 +38,8 @@ pub(super) struct Parser<'a, 'c> {
     stack: Vec<Frame>,
     assigned: HashSet<String>,
     auto_sub: usize,
+    /// Subgraphs whose nodes all belong to subgraphs before them.
+    robbed: Vec<String>,
     /// Styles and classes to apply once everything is known:
     /// (place in the text, target, class name or style).
     pending_class: Vec<(String, String)>,
@@ -78,6 +80,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             stack: Vec::new(),
             assigned: HashSet::new(),
             auto_sub: 0,
+            robbed: Vec::new(),
             pending_class: Vec::new(),
             pending_style: Vec::new(),
             pending_link: Vec::new(),
@@ -752,10 +755,14 @@ impl<'a, 'c> Parser<'a, 'c> {
         };
         let own = self.chart.subgraphs[frame.sub].id.clone();
         let mut members = Vec::new();
+        let named = !frame.mentioned.is_empty();
         for m in frame.mentioned {
             if m != own && self.assigned.insert(m.clone()) {
                 members.push(m);
             }
+        }
+        if named && members.is_empty() {
+            self.robbed.push(own.clone());
         }
         self.chart.subgraphs[frame.sub].members = members;
         self.mention(&own);
@@ -1009,8 +1016,43 @@ impl<'a, 'c> Parser<'a, 'c> {
 }
 
 pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Result<Diagram> {
-    // The header: the kind and perhaps the direction.
     let _ = c.eat_word("flowchart-elk") || c.eat_word("flowchart") || c.eat_word("graph");
+    Ok(Diagram::Flowchart(body(c, meta, limits)?.finish()?))
+}
+
+/// Reads a swimlane diagram: a flowchart whose outermost subgraphs are lanes.
+pub(super) fn parse_lanes(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Result<Diagram> {
+    let _ = c.eat_word("swimlane-beta") || c.eat_word("swimlane");
+    let mut p = body(c, meta, limits)?;
+    let robbed = std::mem::take(&mut p.robbed);
+    let mut chart = p.finish()?;
+    // A lane that lost all its nodes to lanes before it goes away, unless an
+    // edge ends at it.
+    let used: HashSet<&str> = chart
+        .edges
+        .iter()
+        .flat_map(|e| [e.from.as_str(), e.to.as_str()])
+        .chain(
+            chart
+                .subgraphs
+                .iter()
+                .flat_map(|s| s.members.iter().map(String::as_str)),
+        )
+        .collect();
+    let gone: HashSet<String> = robbed
+        .into_iter()
+        .filter(|id| !used.contains(id.as_str()))
+        .collect();
+    chart.subgraphs.retain(|s| !gone.contains(&s.id));
+    Ok(Diagram::Swimlane(chart))
+}
+
+/// Reads the direction behind the first word and all statements.
+pub(super) fn body<'a, 'c>(
+    c: &'c mut Cursor<'a>,
+    meta: &mut Meta,
+    limits: &'c Limits,
+) -> Result<Parser<'a, 'c>> {
     c.skip_space();
     let mut chart = Flowchart::default();
     if !(c.at_line_end() || c.starts_with(";")) {
@@ -1047,7 +1089,7 @@ pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Res
         }
         p.statement(meta)?;
     }
-    Ok(Diagram::Flowchart(p.finish()?))
+    Ok(p)
 }
 
 #[cfg(test)]

@@ -3134,6 +3134,8 @@ pub enum Diagram {
     Requirement(Requirements),
     /// A C4 diagram.
     C4(C4),
+    /// A flowchart in lanes: the outermost subgraphs lie side by side.
+    Swimlane(Flowchart),
     /// A railroad diagram.
     Railroad(Railroad),
     /// A Wardley map.
@@ -3176,6 +3178,7 @@ pub const KINDS: &[&str] = &[
     "gitgraph",
     "requirement",
     "c4",
+    "swimlane",
     "railroad",
     "wardley",
     "eventmodeling",
@@ -3211,6 +3214,7 @@ impl Diagram {
             Self::GitGraph(_) => "gitgraph",
             Self::Requirement(_) => "requirement",
             Self::C4(_) => "c4",
+            Self::Swimlane(_) => "swimlane",
             Self::Railroad(_) => "railroad",
             Self::Wardley(_) => "wardley",
             Self::EventModel(_) => "eventmodeling",

@@ -964,6 +964,10 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn swimlane(&mut self, f: &Flowchart) -> Result<()> {
+        self.flowchart(f)
+    }
+
     fn c4(&mut self, d: &crate::model::C4) -> Result<()> {
         let l = self.limits;
         Limits::check(
@@ -2454,6 +2458,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::GitGraph(g) => c.gitgraph(g, &doc.meta.config)?,
         Diagram::Requirement(r) => c.requirement(r)?,
         Diagram::C4(d) => c.c4(d)?,
+        Diagram::Swimlane(d) => c.swimlane(d)?,
         Diagram::Railroad(d) => c.railroad(d)?,
         Diagram::Wardley(d) => c.wardley(d)?,
         Diagram::EventModel(d) => c.eventmodeling(d)?,

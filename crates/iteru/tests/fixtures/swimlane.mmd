@@ -1,0 +1,29 @@
+---
+title: An order on its way
+---
+swimlane
+  subgraph customer [Customer]
+    start([Wants something]) --> order[Places the order]
+    pay[Pays]
+    done([Has it])
+  end
+  subgraph sales [Sales team]
+    check{In stock?}
+    offer[Offers something else]
+  end
+  subgraph idle [Nothing to do]
+  end
+  subgraph ware [Warehouse]
+    subgraph inner [Packing room]
+      pack[Packs] --> label[Labels]
+    end
+    ship[Ships]
+  end
+  order --> check
+  check -->|yes| pay
+  check -- no --> offer
+  offer -.-> order
+  pay ==> pack
+  label --> ship --> done
+  classDef attention fill:#fff2cc,stroke:#d6a500,color:#111;
+  class check attention;
