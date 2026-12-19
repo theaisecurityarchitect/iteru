@@ -1,0 +1,831 @@
+//! Layout on a grid: every node stands in a row and a column of the group it
+//! is in, and lines run around the nodes in level and upright pieces.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use serde_json::{Map, Value};
+
+use super::layered::{Edge, Graph, LOOP_W, Placed, Route, loop_step, parents};
+use super::orthogonal::{Router, Way};
+use crate::error::{Error, Problem, Result};
+use crate::geom::{Point, Rect};
+use crate::limits::Deadline;
+
+/// Where something stands in the room it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Align {
+    /// Left or at the top.
+    Start,
+    /// In the middle.
+    #[default]
+    Middle,
+    /// Right or at the bottom.
+    End,
+}
+
+impl Align {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "left" | "top" => Self::Start,
+            "center" => Self::Middle,
+            "right" | "bottom" => Self::End,
+            _ => return None,
+        })
+    }
+
+    /// How much of the room that is left lies before it.
+    fn share(self) -> f64 {
+        match self {
+            Self::Start => 0.0,
+            Self::Middle => 0.5,
+            Self::End => 1.0,
+        }
+    }
+}
+
+/// How lines that cross are told from lines that meet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hops {
+    /// One of them makes a small arc over the other.
+    #[default]
+    Arc,
+    /// They just cross.
+    Plain,
+}
+
+/// The place asked for a node. What is left out is found.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Cell {
+    row: Option<i64>,
+    column: Option<i64>,
+    across: Option<Align>,
+    down: Option<Align>,
+}
+
+/// The settings of a grid, under Mermaid's names.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grid {
+    places: HashMap<String, Vec<Cell>>,
+    columns: usize,
+    row_gap: f64,
+    column_gap: f64,
+    cell_gap: f64,
+    padding: f64,
+    title_gap: f64,
+    across: Align,
+    down: Align,
+    hops: Hops,
+}
+
+/// The largest whole number that every program keeps exactly.
+const MOST: i64 = (1 << 53) - 1;
+/// The radius of the arc at a crossing.
+const HOP: f64 = 5.0;
+
+/// Reads the place of one node. `say` gets what is wrong with it.
+pub(crate) fn cell(v: &Value, path: &str, say: &mut dyn FnMut(Problem)) -> Cell {
+    let mut out = Cell::default();
+    let Some(map) = v.as_object() else {
+        say(Problem::at_path(path, "a place on the grid is an object")
+            .hint("write it like {\"row\": 1, \"column\": 2}"));
+        return out;
+    };
+    for (key, slot) in [("row", &mut out.row), ("column", &mut out.column)] {
+        let Some(v) = map.get(key) else { continue };
+        let whole = v.as_i64().or_else(|| {
+            v.as_f64()
+                .filter(|f| f.fract() == 0.0 && f.abs() <= MOST as f64)
+                .map(|f| f as i64)
+        });
+        match whole.filter(|n| (-MOST..=MOST).contains(n)) {
+            Some(n) => *slot = Some(n),
+            None => say(Problem::at_path(
+                format!("{path}/{key}"),
+                format!("a {key} of the grid is a whole number"),
+            )
+            .hint(format!("write it like \"{key}\": 2"))),
+        }
+    }
+    for (key, slot, names) in [
+        (
+            "horizontalAlign",
+            &mut out.across,
+            ["left", "center", "right"],
+        ),
+        ("verticalAlign", &mut out.down, ["top", "center", "bottom"]),
+    ] {
+        let Some(v) = map.get(key) else { continue };
+        match v
+            .as_str()
+            .filter(|s| names.contains(s))
+            .and_then(Align::parse)
+        {
+            Some(a) => *slot = Some(a),
+            None => say(Problem::at_path(
+                format!("{path}/{key}"),
+                format!("\"{key}\" is not known like this"),
+            )
+            .hint(format!("one of: {}", names.join(", ")))),
+        }
+    }
+    out
+}
+
+impl Grid {
+    /// The grid that the settings of a diagram ask for, if they do.
+    pub(crate) fn from_map(map: &Map<String, Value>) -> Option<Self> {
+        Self::read(map, &mut |_| {})
+    }
+
+    /// What is wrong with the settings of the grid.
+    pub fn problems(map: &Map<String, Value>) -> Vec<Problem> {
+        let mut out = Vec::new();
+        let mut say = |p| {
+            if out.len() < 20 {
+                out.push(p);
+            }
+        };
+        let _ = Self::read(map, &mut say);
+        out
+    }
+
+    fn read(map: &Map<String, Value>, say: &mut dyn FnMut(Problem)) -> Option<Self> {
+        if map.get("layout").and_then(Value::as_str) != Some("grid") {
+            return None;
+        }
+        let set = map.get("grid").and_then(Value::as_object);
+        let gap = |key, default| crate::theme::num(set, key, default, 0.0, 2000.0);
+        let align = |key| {
+            set.and_then(|s| s.get(key))
+                .and_then(Value::as_str)
+                .and_then(Align::parse)
+                .unwrap_or_default()
+        };
+        let mut places = HashMap::new();
+        let given = set
+            .and_then(|s| s.get("placements"))
+            .and_then(Value::as_object);
+        for (id, v) in given.into_iter().flatten() {
+            let path = format!(
+                "/config/grid/placements/{}",
+                id.replace('~', "~0").replace('/', "~1")
+            );
+            let cells = match v.as_array() {
+                Some(list) => (list.iter().enumerate())
+                    .map(|(i, v)| cell(v, &format!("{path}/{i}"), say))
+                    .collect(),
+                None => vec![cell(v, &path, say)],
+            };
+            places.insert(id.clone(), cells);
+        }
+        let plain = set
+            .and_then(|s| s.get("lineHops"))
+            .is_some_and(|v| v.as_bool() == Some(false));
+        Some(Self {
+            places,
+            columns: crate::theme::num(set, "columns", 0.0, 0.0, 10_000.0) as usize,
+            row_gap: gap("rowGap", 50.0),
+            column_gap: gap("columnGap", 50.0),
+            cell_gap: gap("cellGap", 20.0),
+            padding: gap("containerPadding", 20.0),
+            title_gap: gap("titleGap", 8.0),
+            across: align("horizontalAlign"),
+            down: align("verticalAlign"),
+            hops: if plain { Hops::Plain } else { Hops::Arc },
+        })
+    }
+
+    /// Leaves crossings as they are: a bent line has no room for an arc.
+    pub(crate) fn without_hops(mut self) -> Self {
+        self.hops = Hops::Plain;
+        self
+    }
+
+    /// The place asked for each node, by its name. A name that is there more
+    /// than once takes the places of its list in turn.
+    fn cells(&self, ids: &[&str]) -> Vec<Cell> {
+        let mut used: HashMap<&str, usize> = HashMap::new();
+        ids.iter()
+            .map(|id| {
+                let Some(list) = self.places.get(*id) else {
+                    return Cell::default();
+                };
+                let k = used.entry(id).or_default();
+                *k += 1;
+                list.get(*k - 1).copied().unwrap_or_default()
+            })
+            .collect()
+    }
+
+    /// Lays a graph out. `ids` are the names of its nodes and clusters; those
+    /// without one are placed as there is room.
+    pub fn layout(&self, g: &Graph, ids: &[&str], deadline: &Deadline) -> Result<Placed> {
+        let n = g.nodes.len();
+        let parent = parents(g);
+        let mut cells = self.cells(ids);
+        cells.resize(n, Cell::default());
+        let mut inside: Vec<Vec<usize>> = vec![Vec::new(); n + 1];
+        for i in 0..n {
+            inside[parent[i].unwrap_or(n)].push(i);
+        }
+        // Groups from the inside out: each gets a size and the places of what
+        // is in it, seen from its corner.
+        let mut order = vec![n];
+        let mut at = 0;
+        while at < order.len() {
+            order.extend(inside[order[at]].iter().filter(|i| g.nodes[**i].cluster));
+            at += 1;
+        }
+        let mut size: Vec<(f64, f64)> = g.nodes.iter().map(|d| (d.w, d.h)).collect();
+        size.push((0.0, 0.0));
+        // Room for the ways of nodes back to themselves, on both sides, so
+        // that the node stays in the middle. A state has made it already.
+        let mut room = vec![0.0f64; n];
+        for e in &g.edges {
+            if e.from == e.to && e.from < n && g.nodes[e.from].core.is_none() {
+                room[e.from] += loop_step(e.label_w);
+            }
+        }
+        let mut offset = vec![Point::default(); n];
+        for &group in order.iter().rev() {
+            deadline.check()?;
+            let (w, h) = self.place(&inside[group], &cells, &size, &room, &mut offset, ids)?;
+            if group == n {
+                size[n] = (w, h);
+                continue;
+            }
+            let node = &g.nodes[group];
+            let top = if node.title_h > 0.0 {
+                (6.0 + node.title_h + self.title_gap).max(self.padding)
+            } else {
+                self.padding
+            };
+            let full = (w + 2.0 * self.padding).max(node.title_w + 16.0).max(40.0);
+            for &i in &inside[group] {
+                offset[i].x += (full - w) / 2.0;
+                offset[i].y += top;
+            }
+            size[group] = (full, h + top + self.padding);
+        }
+        // And back in: where everything is on the whole.
+        let mut nodes = vec![Rect::default(); n];
+        for &group in &order {
+            let from = if group == n {
+                Point::default()
+            } else {
+                Point::new(nodes[group].x, nodes[group].y)
+            };
+            for &i in &inside[group] {
+                nodes[i] = Rect::new(
+                    from.x + offset[i].x,
+                    from.y + offset[i].y,
+                    size[i].0,
+                    size[i].1,
+                );
+            }
+        }
+        let edges = self.routes(g, &nodes, &parent, deadline)?;
+        Ok(Placed {
+            nodes,
+            edges,
+            width: size[n].0,
+            height: size[n].1,
+        })
+    }
+
+    /// Puts the things of one group on its grid. Gives back its size.
+    fn place(
+        &self,
+        list: &[usize],
+        cells: &[Cell],
+        size: &[(f64, f64)],
+        room: &[f64],
+        offset: &mut [Point],
+        ids: &[&str],
+    ) -> Result<(f64, f64)> {
+        let mut taken: HashSet<(i64, i64)> = HashSet::new();
+        let mut spot: BTreeMap<usize, (i64, i64)> = BTreeMap::new();
+        for &i in list {
+            if let (Some(r), Some(c)) = (cells[i].row, cells[i].column) {
+                taken.insert((r, c));
+                spot.insert(i, (r, c));
+            }
+        }
+        let columns = if self.columns > 0 {
+            self.columns as i64
+        } else {
+            ((list.len() as f64).sqrt().ceil() as i64).max(1)
+        };
+        // Where to go on looking: in each row, each column and over all.
+        let mut next: HashMap<(bool, i64), i64> = HashMap::new();
+        let mut free = 0i64;
+        for &i in list {
+            if spot.contains_key(&i) {
+                continue;
+            }
+            let at = match (cells[i].row, cells[i].column) {
+                (Some(r), _) => {
+                    let c = next.entry((true, r)).or_insert(1);
+                    while taken.contains(&(r, *c)) {
+                        *c += 1;
+                    }
+                    (r, *c)
+                }
+                (_, Some(c)) => {
+                    let r = next.entry((false, c)).or_insert(1);
+                    while taken.contains(&(*r, c)) {
+                        *r += 1;
+                    }
+                    (*r, c)
+                }
+                _ => loop {
+                    let at = (free / columns + 1, free % columns + 1);
+                    if !taken.contains(&at) {
+                        break at;
+                    }
+                    free += 1;
+                },
+            };
+            taken.insert(at);
+            spot.insert(i, at);
+        }
+        // Things with the same place stand under one another in its cell.
+        let mut stacks: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+        for (&i, &at) in &spot {
+            stacks.entry(at).or_default().push(i);
+        }
+        let tall = |list: &[usize]| {
+            list.iter().map(|&i| size[i].1).sum::<f64>()
+                + self.cell_gap * list.len().saturating_sub(1) as f64
+        };
+        let wide = |i: usize| size[i].0 + 2.0 * room[i];
+        let (mut rows, mut cols) = (BTreeMap::new(), BTreeMap::new());
+        for (&(r, c), list) in &stacks {
+            let row: &mut f64 = rows.entry(r).or_default();
+            *row = row.max(tall(list));
+            let col: &mut f64 = cols.entry(c).or_default();
+            *col = list.iter().map(|&i| wide(i)).fold(*col, f64::max);
+        }
+        let starts = |tracks: &BTreeMap<i64, f64>, gap: f64| {
+            let mut at = 0.0;
+            let list: HashMap<i64, f64> = (tracks.iter())
+                .map(|(k, len)| {
+                    let start = at;
+                    at += len + gap;
+                    (*k, start)
+                })
+                .collect();
+            (list, (at - gap).max(0.0))
+        };
+        let (row_at, height) = starts(&rows, self.row_gap);
+        let (col_at, width) = starts(&cols, self.column_gap);
+        for ((r, c), list) in &stacks {
+            let down = cells[list[0]].down.unwrap_or(self.down);
+            if let Some(&other) =
+                (list.iter()).find(|&&i| cells[i].down.unwrap_or(self.down) != down)
+            {
+                let name = |i: usize| ids.get(i).copied().unwrap_or_default();
+                return Err(Error::input(
+                    Problem::at_path(
+                        "/config/grid",
+                        format!(
+                            "\"{}\" and \"{}\" share a cell of the grid, but not their \"verticalAlign\"",
+                            name(list[0]),
+                            name(other)
+                        ),
+                    )
+                    .hint("give all in one cell the same, or other cells"),
+                ));
+            }
+            let mut y = row_at[r] + (rows[r] - tall(list)) * down.share();
+            for &i in list {
+                let across = cells[i].across.unwrap_or(self.across);
+                let x = col_at[c] + (cols[c] - wide(i)) * across.share() + room[i];
+                offset[i] = Point::new(x, y);
+                y += size[i].1 + self.cell_gap;
+            }
+        }
+        Ok((width, height))
+    }
+
+    /// Finds the courses of all edges.
+    fn routes(
+        &self,
+        g: &Graph,
+        nodes: &[Rect],
+        parent: &[Option<usize>],
+        deadline: &Deadline,
+    ) -> Result<Vec<Route>> {
+        let n = nodes.len();
+        let above = |i: usize| {
+            std::iter::successors(parent[i], |p| parent[*p])
+                .take(n)
+                .collect::<Vec<_>>()
+        };
+        // The part of a node that lines lead to: a state without the room
+        // for its notes.
+        let core = |i: usize| match g.nodes[i].core {
+            Some((w, h)) if !g.nodes[i].cluster => Rect::centered(nodes[i].center(), w, h),
+            _ => nodes[i],
+        };
+        // The ways of nodes back to themselves come first: all others go
+        // around them and the texts on them.
+        let mut out = vec![Route::default(); g.edges.len()];
+        let mut own: Vec<Option<Rect>> = vec![None; n];
+        let mut loops: HashMap<usize, (f64, f64)> = HashMap::new();
+        for (i, e) in g.edges.iter().enumerate() {
+            if e.from != e.to || e.from >= n {
+                continue;
+            }
+            let r = core(e.from);
+            let at = loops.entry(e.from).or_default();
+            out[i] = own_loop(&r, e, at);
+            let half = (at.1 - 6.0).max(8.0);
+            own[e.from] = Some(Rect::new(
+                r.right() + 1.0,
+                r.center().y - half,
+                at.0,
+                2.0 * half,
+            ));
+        }
+        // What an edge goes around is its own matter: groups it leads into or
+        // out of are frames for it, all others are closed boxes.
+        let router = |a: usize, b: usize| {
+            let mut open = vec![false; n];
+            for end in [a, b] {
+                for i in above(end) {
+                    open[i] = true;
+                }
+            }
+            let (mut boxes, mut frames) = (Vec::new(), Vec::new());
+            for i in 0..n {
+                if open[i] {
+                    frames.push(nodes[i]);
+                    let (d, r) = (&g.nodes[i], &nodes[i]);
+                    if d.title_w > 0.0 {
+                        let left = r.center().x - d.title_w / 2.0;
+                        boxes.push(Rect::new(left, r.y + 6.0, d.title_w, d.title_h));
+                    }
+                } else if parent[i].is_none_or(|p| open[p]) {
+                    boxes.push(nodes[i]);
+                    boxes.extend(own[i]);
+                }
+            }
+            Router::new(boxes).with_frames(frames)
+        };
+        // First the sides each edge leaves and enters by, with courses
+        // between their middles; then the courses themselves, with the ends
+        // on a side spread out.
+        let mut sides: Vec<Option<(Way, Way)>> = Vec::with_capacity(g.edges.len());
+        for e in &g.edges {
+            deadline.check()?;
+            let (a, b) = (e.from, e.to);
+            if a >= n || b >= n || a == b {
+                sides.push(None);
+                continue;
+            }
+            let router = router(a, b);
+            // A side with notes is the last choice.
+            let hidden = |i: usize, w: Way| {
+                let (inner, outer) = (core(i), nodes[i]);
+                let room = if w.level() {
+                    outer.w - inner.w
+                } else {
+                    outer.h - inner.h
+                };
+                let looped = w == Way::Right && own[i].is_some();
+                if room > 1.0 || looped { 1e4 } else { 0.0 }
+            };
+            let (ra, rb) = (nodes[a], nodes[b]);
+            let (dx, dy) = (rb.center().x - ra.center().x, rb.center().y - ra.center().y);
+            let across = if dx >= 0.0 { Way::Right } else { Way::Left };
+            let down = if dy >= 0.0 { Way::Down } else { Way::Up };
+            let back = |w: Way| match w {
+                Way::Up => Way::Down,
+                Way::Down => Way::Up,
+                Way::Left => Way::Right,
+                Way::Right => Way::Left,
+            };
+            // The other sides only if none of the near ones is free.
+            let mut tries = [
+                (across, back(across)),
+                (down, back(down)),
+                (across, back(down)),
+                (down, back(across)),
+                (across, across),
+                (down, down),
+                (back(down), back(down)),
+                (back(across), back(across)),
+            ];
+            if dy.abs() > dx.abs() {
+                tries.swap(0, 1);
+            }
+            let mut best: Option<(f64, (Way, Way))> = None;
+            for (k, (out, into)) in tries.into_iter().enumerate() {
+                if k == 4 && best.as_ref().is_some_and(|b| b.0 < 1e5) {
+                    break;
+                }
+                let pts = router.simple(out.side_of(&ra), out, into.side_of(&rb), into);
+                let cost = pts.1 + hidden(a, out) + hidden(b, into);
+                if best.as_ref().is_none_or(|b| cost < b.0 - 1e-6) {
+                    best = Some((cost, (out, into)));
+                }
+            }
+            sides.push(best.map(|b| b.1));
+        }
+        // The ends on each side of each node, sorted by where they lead.
+        let mut ends: BTreeMap<(usize, u8), Vec<End>> = BTreeMap::new();
+        for (i, e) in g.edges.iter().enumerate() {
+            let Some((out, into)) = sides[i] else {
+                continue;
+            };
+            for (node, way, other, first) in
+                [(e.from, out, e.to, true), (e.to, into, e.from, false)]
+            {
+                let c = nodes[other].center();
+                let to = if way.level() { c.y } else { c.x };
+                (ends.entry((node, way as u8)).or_default()).push((to, i, first));
+            }
+        }
+        let mut ports: HashMap<(usize, bool), f64> = HashMap::new();
+        for list in ends.values_mut() {
+            list.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let m = list.len() as f64;
+            for (k, (_, i, first)) in list.iter().enumerate() {
+                ports.insert((*i, *first), (k as f64 + 1.0) / (m + 1.0));
+            }
+        }
+        let mut budget = Router::BUDGET;
+        for (i, e) in g.edges.iter().enumerate() {
+            deadline.check()?;
+            let Some((way, into)) = sides[i] else {
+                continue;
+            };
+            let port = |node: usize, w: Way, share: f64| {
+                // Not at the very corners, where an outline may be round.
+                let (r, side) = (core(node), w.side_of(&nodes[node]));
+                if w.level() {
+                    Point::new(side.x, r.y + r.h * (0.1 + 0.8 * share))
+                } else {
+                    Point::new(r.x + r.w * (0.1 + 0.8 * share), side.y)
+                }
+            };
+            let (ra, rb) = (core(e.from), core(e.to));
+            let mut p = port(e.from, way, ports[&(i, true)]);
+            let mut q = port(e.to, into, ports[&(i, false)]);
+            // Two ends that nearly face each other: straight, if one of them
+            // is alone on its side.
+            let alone = |node: usize, w: Way| ends[&(node, w as u8)].len() == 1;
+            if way.level() && into.level() && way != into {
+                if alone(e.to, into) && p.y > rb.y + 6.0 && p.y < rb.bottom() - 6.0 {
+                    q.y = p.y;
+                } else if alone(e.from, way) && q.y > ra.y + 6.0 && q.y < ra.bottom() - 6.0 {
+                    p.y = q.y;
+                }
+            } else if !way.level() && !into.level() && way != into {
+                if alone(e.to, into) && p.x > rb.x + 6.0 && p.x < rb.right() - 6.0 {
+                    q.x = p.x;
+                } else if alone(e.from, way) && q.x > ra.x + 6.0 && q.x < ra.right() - 6.0 {
+                    p.x = q.x;
+                }
+            }
+            let mut router = router(e.from, e.to);
+            router.set_budget(budget);
+            let mut pts = router.route(p, way, q, into);
+            budget = router.budget();
+            // From the middle of one node to that of the other: the drawing
+            // cuts the line at the outlines.
+            let inner = |r: &Rect, w: Way, p: Point| {
+                let c = r.center();
+                if w.level() {
+                    Point::new(c.x, p.y)
+                } else {
+                    Point::new(p.x, c.y)
+                }
+            };
+            pts.insert(0, inner(&ra, way, p));
+            pts.push(inner(&rb, into, q));
+            out[i].points = straight(pts);
+        }
+        spread(&mut out, deadline)?;
+        // Labels keep clear of nodes and of one another.
+        let mut taken: Vec<Rect> = (0..n)
+            .filter(|i| !g.nodes[*i].cluster)
+            .map(|i| nodes[i])
+            .collect();
+        for (i, e) in g.edges.iter().enumerate() {
+            if e.label_w <= 0.0 || out[i].points.len() < 2 || out[i].label.is_some() {
+                continue;
+            }
+            deadline.check()?;
+            // Only the part outside the nodes can hold a text.
+            let pts = &out[i].points;
+            let seen = if pts.len() > 2 {
+                let mut seen = pts.clone();
+                let last = seen.len() - 1;
+                seen[0] = edge_of(&nodes[e.from], seen[1]);
+                seen[last] = edge_of(&nodes[e.to], seen[last - 1]);
+                seen
+            } else {
+                vec![
+                    edge_of(&nodes[e.from], pts[1]),
+                    edge_of(&nodes[e.to], pts[0]),
+                ]
+            };
+            let at = crate::render::draw::free_place(&seen, e.label_w, e.label_h, &taken);
+            taken.push(Rect::centered(at, e.label_w, e.label_h));
+            out[i].label = Some(at);
+        }
+        if self.hops == Hops::Arc {
+            hop(&mut out, g, nodes, deadline)?;
+        }
+        Ok(out)
+    }
+}
+
+/// Where a level or upright piece from inside a box leaves it.
+fn edge_of(r: &Rect, outside: Point) -> Point {
+    Point::new(
+        outside.x.clamp(r.x, r.right()),
+        outside.y.clamp(r.y, r.bottom()),
+    )
+}
+
+/// The way from a node back to itself, on its right. `at` says where the
+/// loops before it end: to the right, and up and down.
+fn own_loop(r: &Rect, e: &Edge, at: &mut (f64, f64)) -> Route {
+    let c = r.center();
+    let (start, half) = *at;
+    let dy = if start == 0.0 {
+        (r.h * 0.25).min(16.0)
+    } else {
+        half
+    };
+    let on = dy.min((r.h / 2.0 - 2.0).max(0.0));
+    let (right, far) = (r.right(), r.right() + start + LOOP_W * 0.8);
+    let mut points = vec![c, Point::new(right, c.y - on)];
+    if start > 0.0 {
+        points.push(Point::new(right + 8.0, c.y - dy));
+    }
+    points.push(Point::new(far, c.y - dy));
+    points.push(Point::new(far, c.y + dy));
+    if start > 0.0 {
+        points.push(Point::new(right + 8.0, c.y + dy));
+    }
+    points.push(Point::new(right, c.y + on));
+    points.push(c);
+    *at = (start + loop_step(e.label_w), dy.max(e.label_h / 2.0) + 6.0);
+    Route {
+        points,
+        label: (e.label_w > 0.0).then(|| Point::new(right + start + LOOP_W + e.label_w / 2.0, c.y)),
+    }
+}
+
+/// Drops points in the middle of a straight piece.
+fn straight(pts: Vec<Point>) -> Vec<Point> {
+    let mut out: Vec<Point> = Vec::with_capacity(pts.len());
+    for p in pts {
+        if out.last().is_some_and(|l| l.dist(p) < 0.01) {
+            continue;
+        }
+        if let [.., a, b] = out[..]
+            && ((a.x - b.x).abs() < 0.01 && (b.x - p.x).abs() < 0.01
+                || (a.y - b.y).abs() < 0.01 && (b.y - p.y).abs() < 0.01)
+        {
+            out.pop();
+        }
+        out.push(p);
+    }
+    out
+}
+
+/// Where a line on one side of a node leads, its number, and whether it starts
+/// there.
+type End = (f64, usize, bool);
+
+/// A piece of a line: the line, its first point, whether it is level, where
+/// it lies across its way, and from where to where it runs.
+type Piece = (usize, usize, bool, f64, f64, f64);
+
+fn pieces(routes: &[Route]) -> Vec<Piece> {
+    let mut out = Vec::new();
+    for (i, r) in routes.iter().enumerate() {
+        for (k, w) in r.points.windows(2).enumerate() {
+            let (a, b) = (w[0], w[1]);
+            if (a.y - b.y).abs() < 0.01 {
+                out.push((i, k, true, a.y, a.x.min(b.x), a.x.max(b.x)));
+            } else if (a.x - b.x).abs() < 0.01 {
+                out.push((i, k, false, a.x, a.y.min(b.y), a.y.max(b.y)));
+            }
+        }
+    }
+    out
+}
+
+/// Moves pieces of lines that lie on one another apart.
+fn spread(routes: &mut [Route], deadline: &Deadline) -> Result<()> {
+    let mut list = pieces(routes);
+    // The first and the last piece of a line end at a node and stay.
+    list.retain(|p| p.1 > 0 && p.1 + 2 < routes[p.0].points.len());
+    list.sort_by(|a, b| {
+        (a.2.cmp(&b.2))
+            .then(a.3.total_cmp(&b.3))
+            .then(a.4.total_cmp(&b.4))
+            .then(a.0.cmp(&b.0))
+    });
+    let mut at = 0;
+    while at < list.len() {
+        deadline.check()?;
+        // All on the same line that touch one another.
+        let mut end = at + 1;
+        let mut reach = list[at].5;
+        while end < list.len()
+            && list[end].2 == list[at].2
+            && (list[end].3 - list[at].3).abs() < 0.5
+            && list[end].4 < reach + 2.0
+        {
+            reach = reach.max(list[end].5);
+            end += 1;
+        }
+        let group = &list[at..end];
+        let mut lines: Vec<usize> = group.iter().map(|p| p.0).collect();
+        lines.sort_unstable();
+        lines.dedup();
+        if lines.len() > 1 {
+            let step = (14.0 / (lines.len() - 1) as f64).min(7.0);
+            for p in group {
+                let k = lines.partition_point(|l| *l < p.0) as f64;
+                let by = (k - (lines.len() - 1) as f64 / 2.0) * step;
+                for q in &mut routes[p.0].points[p.1..=p.1 + 1] {
+                    if p.2 {
+                        q.y += by;
+                    } else {
+                        q.x += by;
+                    }
+                }
+            }
+        }
+        at = end;
+    }
+    Ok(())
+}
+
+/// Puts a small arc into a level piece where an upright one of another line
+/// crosses it.
+fn hop(routes: &mut [Route], g: &Graph, nodes: &[Rect], deadline: &Deadline) -> Result<()> {
+    // Only what is seen can be crossed: a line starts in the middle of its
+    // node, but is drawn from the outline on.
+    let mut seen = routes.to_vec();
+    for (r, e) in seen.iter_mut().zip(&g.edges) {
+        let last = r.points.len().saturating_sub(1);
+        if last == 0 || e.from == e.to {
+            continue;
+        }
+        let (second, before) = (r.points[1], r.points[last - 1]);
+        r.points[0] = edge_of(&nodes[e.from], second);
+        r.points[last] = edge_of(&nodes[e.to], before);
+    }
+    let list = pieces(&seen);
+    let mut upright: Vec<&Piece> = list.iter().filter(|p| !p.2).collect();
+    upright.sort_by(|a, b| a.3.total_cmp(&b.3));
+    let mut arcs: BTreeMap<(usize, usize), Vec<f64>> = BTreeMap::new();
+    // So many are looked at at most: a drawing with more is a tangle anyway.
+    let mut left = 4_000_000usize;
+    for (n, p) in list.iter().filter(|p| p.2).enumerate() {
+        if n % 64 == 0 {
+            deadline.check()?;
+        }
+        let (from, to) = (p.4 + HOP * 2.0, p.5 - HOP * 2.0);
+        let start = upright.partition_point(|u| u.3 < from);
+        for u in &upright[start..] {
+            left = left.saturating_sub(1);
+            if u.3 > to || left == 0 {
+                break;
+            }
+            if u.0 != p.0 && u.4 < p.3 - HOP && u.5 > p.3 + HOP {
+                let list = arcs.entry((p.0, p.1)).or_default();
+                // Two arcs need room side by side.
+                if list.last().is_none_or(|l| u.3 - l > HOP * 2.0 + 1.0) {
+                    list.push(u.3);
+                }
+            }
+        }
+    }
+    for ((i, k), mut at) in arcs.into_iter().rev() {
+        let pts = &mut routes[i].points;
+        let (a, b) = (pts[k], pts[k + 1]);
+        if a.x > b.x {
+            at.reverse();
+        }
+        let s = if a.x <= b.x { 1.0 } else { -1.0 };
+        let mut bow = Vec::with_capacity(at.len() * 9);
+        for x in at {
+            for step in 0..=8 {
+                let t = std::f64::consts::PI * f64::from(step) / 8.0;
+                bow.push(Point::new(x - s * HOP * t.cos(), a.y - HOP * t.sin()));
+            }
+        }
+        pts.splice(k + 1..k + 1, bow);
+    }
+    Ok(())
+}

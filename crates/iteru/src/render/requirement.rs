@@ -11,7 +11,7 @@ use crate::limits::{Deadline, Limits};
 use crate::model::{Direction, RequirementLink, RequirementType, Requirements, Style};
 use crate::scene::{Anchor, Geom, Group, Item, Role, Shape, Stroke};
 use crate::text::{RichText, TextBlock, TextStyle};
-use crate::theme::{Config, Curve};
+use crate::theme::Config;
 
 const PAD: f64 = 12.0;
 /// The width at which a line of a box breaks.
@@ -174,7 +174,7 @@ pub(super) fn draw(
         });
         labels.push(b);
     }
-    let placed = layered::layout(&g, deadline)?;
+    let placed = cfg.place(&g, &[&index], deadline)?;
 
     let mut out = Vec::new();
     let mut label_items = Vec::new();
@@ -216,7 +216,7 @@ pub(super) fn draw(
             pts.reverse();
             let c = Point::new(tip.x - dir.x * away, tip.y - dir.y * away);
             items.push(Item::Shape(Shape::new(
-                line_path(&pts, Curve::Basis),
+                line_path(&pts, cfg.line_curve()),
                 None,
                 Some(solid.clone()),
             )));
@@ -240,7 +240,7 @@ pub(super) fn draw(
             let tip = pts[pts.len() - 1];
             let dir = shorten_end(&mut pts, 0.0);
             items.push(Item::Shape(Shape::new(
-                line_path(&pts, Curve::Basis),
+                line_path(&pts, cfg.line_curve()),
                 None,
                 Some(solid.clone().dashed(&[7.0, 5.0])),
             )));

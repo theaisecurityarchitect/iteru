@@ -2,9 +2,10 @@
 
 use serde_json::{Map, Value};
 
-use super::draw::{Look, fill_for_text, ink_on, polygon};
+use super::draw::{Look, fill_for_text, ink_on, line_path, polygon};
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
+use crate::layout::layered::{self, Graph};
 use crate::limits::Deadline;
 use crate::model::{MindNode, MindShape, Mindmap};
 use crate::scene::{Geom, Group, Item, PathBuilder, Role, Shape, Stroke};
@@ -223,6 +224,33 @@ pub(super) fn draw(
         }
     }
 
+    let mut routes = Vec::new();
+    if let Some(grid) = &cfg.grid {
+        let mut g = Graph::default();
+        for (i, n) in nodes.iter().enumerate() {
+            g.nodes.push(layered::Node {
+                w: n.w,
+                h: n.h,
+                ..layered::Node::default()
+            });
+            if let Some(p) = n.parent {
+                g.edges.push(layered::Edge {
+                    from: p,
+                    to: i,
+                    ..layered::Edge::default()
+                });
+            }
+        }
+        let names: Vec<String> = nodes.iter().map(|n| name_of(n.node)).collect();
+        let ids: Vec<&str> = names.iter().map(String::as_str).collect();
+        let placed = grid.layout(&g, &ids, deadline)?;
+        for (n, r) in nodes.iter_mut().zip(&placed.nodes) {
+            let c = r.center();
+            (n.x, n.y) = (c.x, c.y);
+        }
+        routes = placed.edges;
+    }
+
     // The lines first, so that the nodes lie on them: thick at the root and
     // thinner further out.
     let mut out = Vec::with_capacity(nodes.len() * 2);
@@ -236,9 +264,15 @@ pub(super) fn draw(
         let from = Point::new(p.x + n.side * p.w / 2.0 * 0.6, p.y);
         let to = Point::new(n.x - n.side * n.w / 2.0 * 0.6, n.y);
         let mid = (from.x + to.x) / 2.0;
-        let mut path = PathBuilder::new();
-        path.move_to(from.x, from.y);
-        path.cubic_to(mid, from.y, mid, to.y, to.x, to.y);
+        // On a grid the line to a node has the number before the node's.
+        let line = if let Some(route) = routes.get(i - 1) {
+            line_path(&route.points, cfg.curve)
+        } else {
+            let mut path = PathBuilder::new();
+            path.move_to(from.x, from.y);
+            path.cubic_to(mid, from.y, mid, to.y, to.x, to.y);
+            path.build()
+        };
         let ink = n
             .look
             .fill
@@ -250,7 +284,7 @@ pub(super) fn draw(
             from: Some(name_of(p.node)),
             to: Some(name_of(n.node)),
             items: vec![Item::Shape(Shape::new(
-                path.build(),
+                line,
                 None,
                 Some(Stroke::new(ink, thick)),
             ))],

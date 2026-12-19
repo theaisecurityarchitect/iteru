@@ -15,7 +15,7 @@ use crate::limits::{Deadline, Limits};
 use crate::model::{Direction, NoteSide, State, StateDiagram, StateKind, Style};
 use crate::scene::{Geom, Group, Item, Role, Shape, Stroke};
 use crate::text::{RichText, TextBlock, TextStyle};
-use crate::theme::{Config, Curve};
+use crate::theme::Config;
 
 /// Room left and right of the text in a state.
 const PAD_X: f64 = 14.0;
@@ -433,8 +433,11 @@ pub(crate) fn draw(
     }
     helpers.sort_by_key(|e| (e.from, e.to));
     helpers.dedup_by_key(|e| (e.from, e.to));
-    g.edges.extend(helpers);
-    let placed = layered::layout(&g, deadline)?;
+    // They only help to find layers; on a grid every place is given.
+    if cfg.grid.is_none() {
+        g.edges.extend(helpers);
+    }
+    let placed = cfg.place(&g, &[&index], deadline)?;
 
     // Where each state itself lies inside the room it was given: in the
     // middle, with the room for notes on both sides.
@@ -568,7 +571,7 @@ pub(crate) fn draw(
         let dir = shorten_end(&mut pts, 7.0);
         let items = vec![
             Item::Shape(Shape::new(
-                line_path(&pts, Curve::Basis),
+                line_path(&pts, cfg.line_curve()),
                 None,
                 Some(stroke),
             )),

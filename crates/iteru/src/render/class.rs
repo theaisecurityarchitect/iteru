@@ -14,7 +14,7 @@ use crate::limits::{Deadline, Limits};
 use crate::model::{Class, ClassDiagram, Direction, Member, RelationEnd, RelationLine, Style};
 use crate::scene::{Anchor, Geom, Group, Item, Role, Shape, Stroke};
 use crate::text::{RichText, Span, TextBlock, TextStyle};
-use crate::theme::{Config, Curve};
+use crate::theme::Config;
 
 /// Room left and right of the text in a class.
 const PAD_X: f64 = 12.0;
@@ -336,7 +336,7 @@ pub(crate) fn draw(
             });
         }
     }
-    let placed = layered::layout(&g, deadline)?;
+    let placed = cfg.place(&g, &[&index, &space_index], deadline)?;
 
     let mut out: Vec<Item> = Vec::new();
     // Namespaces lie behind everything, outer ones first.
@@ -407,7 +407,7 @@ pub(crate) fn draw(
         }
         // Where the texts at the ends go is found on the whole line as it
         // is drawn.
-        let whole = flatten(&line_path(&pts, Curve::Basis));
+        let whole = flatten(&line_path(&pts, cfg.line_curve()));
         let middle = whole
             .iter()
             .fold(Point::default(), |m, p| Point::new(m.x + p.x, m.y + p.y));
@@ -422,7 +422,7 @@ pub(crate) fn draw(
         let dir_a = shorten_end(&mut pts, mark_length(r.from_end));
         pts.reverse();
         let mut items = vec![Item::Shape(Shape::new(
-            line_path(&pts, Curve::Basis),
+            line_path(&pts, cfg.line_curve()),
             None,
             Some(stroke),
         ))];
@@ -545,7 +545,7 @@ pub(crate) fn draw(
             role: Role::Edge,
             to: Some(d.classes[class].id.clone()),
             items: vec![Item::Shape(Shape::new(
-                line_path(&pts, Curve::Basis),
+                line_path(&pts, cfg.line_curve()),
                 None,
                 Some(stroke),
             ))],

@@ -11,7 +11,7 @@ use crate::limits::{Deadline, Limits};
 use crate::model::{Cardinality, Direction, Er, Style};
 use crate::scene::{Anchor, Geom, Group, Item, PathBuilder, Role, Shape, Stroke};
 use crate::text::{RichText, TextBlock, TextStyle};
-use crate::theme::{Config, Curve};
+use crate::theme::Config;
 
 /// Room left and right of the text in a cell.
 const CELL_PAD: f64 = 10.0;
@@ -269,7 +269,7 @@ pub(crate) fn draw(
         });
         labels.push(b);
     }
-    let placed = layered::layout(&g, deadline)?;
+    let placed = cfg.place(&g, &[&index], deadline)?;
 
     let mut out: Vec<Item> = Vec::new();
     let mut label_items = Vec::new();
@@ -342,7 +342,7 @@ pub(crate) fn draw(
         let dir_a = shorten_end(&mut pts, 0.0);
         pts.reverse();
         let mut items = vec![Item::Shape(Shape::new(
-            line_path(&pts, Curve::Basis),
+            line_path(&pts, cfg.line_curve()),
             None,
             Some(stroke.clone()),
         ))];

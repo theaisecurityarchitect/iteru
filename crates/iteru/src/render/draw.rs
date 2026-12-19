@@ -413,8 +413,11 @@ pub fn line_path(points: &[Point], curve: Curve) -> Geom {
                 pb.line_to(p.x, p.y);
             }
         }
-        Curve::Rounded => {
-            let r: f64 = 8.0;
+        Curve::Rounded | Curve::Corners(_) => {
+            let r = match curve {
+                Curve::Corners(r) => f64::from(r),
+                _ => 8.0,
+            };
             for i in 1..points.len() - 1 {
                 let (a, b, c) = (points[i - 1], points[i], points[i + 1]);
                 let (la, lc) = (a.dist(b), b.dist(c));

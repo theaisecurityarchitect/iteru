@@ -592,7 +592,7 @@ fn draw_as(
     }
 
     let flow = layered::flows(&g);
-    let placed = layered::layout(&g, deadline)?;
+    let placed = cfg.place(&g, &[&index], deadline)?;
 
     // --- Draw: subgraphs, edges, edge labels, nodes --------------------------
     let mut out: Vec<Item> = Vec::new();

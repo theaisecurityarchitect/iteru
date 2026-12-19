@@ -5,9 +5,13 @@
 //! Mermaid's themes (MIT licence, see `NOTICE`), so that a diagram looks
 //! familiar.
 
+use std::collections::HashMap;
+
 use serde_json::{Map, Value};
 
 use crate::geom::Color;
+use crate::layout::{grid::Grid, layered};
+use crate::limits::Deadline;
 
 /// What only pie charts use. Sizes that are not set follow the font size.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -752,6 +756,8 @@ pub enum Curve {
     Linear,
     /// Straight pieces with rounded corners.
     Rounded,
+    /// Straight pieces with corners of this radius.
+    Corners(u16),
     /// Right-angled steps, turning half-way.
     Step,
     /// Right-angled steps, turning at the start.
@@ -775,6 +781,39 @@ impl Curve {
             "cardinal" | "catmullRom" | "monotoneX" | "monotoneY" | "natural" => Self::Smooth,
             _ => return None,
         })
+    }
+}
+
+impl Config {
+    /// How the lines of kinds are drawn that have no setting for it.
+    pub fn line_curve(&self) -> Curve {
+        if self.grid.is_some() {
+            self.curve
+        } else {
+            Curve::Basis
+        }
+    }
+
+    /// Lays out a graph, on a grid or in layers. `names` says which nodes
+    /// have which names.
+    pub(crate) fn place(
+        &self,
+        g: &layered::Graph,
+        names: &[&HashMap<&str, usize>],
+        deadline: &Deadline,
+    ) -> crate::error::Result<layered::Placed> {
+        match &self.grid {
+            Some(grid) if !g.lanes => {
+                let mut ids = vec![""; g.nodes.len()];
+                for (name, i) in names.iter().flat_map(|m| m.iter()) {
+                    if let Some(slot) = ids.get_mut(*i) {
+                        *slot = name;
+                    }
+                }
+                grid.layout(g, &ids, deadline)
+            }
+            _ => layered::layout(g, deadline),
+        }
     }
 }
 
@@ -846,6 +885,8 @@ pub struct Config {
     pub gantt_top_axis: bool,
     /// Gantt chart: tasks that do not overlap share a row.
     pub gantt_compact: bool,
+    /// The grid things stand on, if one is asked for.
+    pub grid: Option<Grid>,
     /// All settings as they were given.
     pub all: Map<String, Value>,
 }
@@ -927,6 +968,31 @@ impl Config {
             .and_then(Value::as_str)
             .and_then(Curve::parse)
             .unwrap_or_default();
+        let grid = Grid::from_map(map);
+        let radius = num(
+            map.get("grid").and_then(Value::as_object),
+            "edgeCornerRadius",
+            5.0,
+            0.0,
+            200.0,
+        );
+        let corners = Curve::Corners(radius as u16);
+        // The lines on a grid are right-angled already.
+        let curve = match &grid {
+            None => curve,
+            Some(_) => (map.get("grid").and_then(|g| g.get("curve")))
+                .and_then(Value::as_str)
+                .and_then(Curve::parse)
+                .map_or(corners, |c| match c {
+                    Curve::Step | Curve::StepBefore | Curve::StepAfter => Curve::Linear,
+                    Curve::Rounded => corners,
+                    c => c,
+                }),
+        };
+        let grid = grid.map(|g| match curve {
+            Curve::Linear | Curve::Corners(_) => g,
+            _ => g.without_hops(),
+        });
         Self {
             theme,
             padding: num(flow, "diagramPadding", 8.0, 0.0, 500.0),
@@ -972,6 +1038,7 @@ impl Config {
             gantt_axis_format: text_of(gantt, "axisFormat"),
             gantt_tick_interval: text_of(gantt, "tickInterval"),
             gantt_top_axis: flag(gantt, "topAxis", false),
+            grid,
             all: map.clone(),
             gantt_compact: gantt
                 .and_then(|m| m.get("displayMode"))

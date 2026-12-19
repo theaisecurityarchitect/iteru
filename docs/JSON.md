@@ -41,6 +41,46 @@ The rules are the same everywhere:
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
 
+### On a grid
+
+With `"config": {"layout": "grid"}` a flowchart, agent flow, state, class,
+entity relationship, requirement, use case or C4 diagram or a mind map is
+placed in rows and columns instead of by the direction of its lines:
+
+```json
+{
+  "diagram": "flowchart",
+  "config": {
+    "layout": "grid",
+    "grid": {
+      "placements": {
+        "a": { "row": 1, "column": 1 },
+        "b": { "row": 2, "column": 2, "horizontalAlign": "right" }
+      }
+    }
+  },
+  "nodes": [{ "id": "a" }, { "id": "b" }],
+  "edges": [{ "from": "a", "to": "b" }]
+}
+```
+
+- `row` and `column` are whole numbers, also 0 and negative ones; anything
+  else is refused. They only say the order: empty rows and columns take no
+  room. They count inside the group a node is in, and groups have places too.
+- Without a `row` or a `column` the first free one from 1 on is taken,
+  without both the next free cell, row by row with `columns` cells each.
+- Nodes with the same `row` and `column` stand under one another in the cell.
+  They need the same `verticalAlign` (`top`, `center`, `bottom`).
+- In a mind map a name can be there more than once; a list of places is given
+  to its nodes in turn.
+- Settings in `grid`: `columns` (0: about as many as rows), `rowGap` and
+  `columnGap` (50), `cellGap` (20), `containerPadding` (20), `titleGap` (8),
+  `horizontalAlign` and `verticalAlign` (`center`), `curve` (`rounded`),
+  `edgeCornerRadius` (5), `lineHops` (`false` leaves out the arcs where lines
+  cross).
+- In Mermaid's notation a flowchart can say it in the text, which wins over
+  the settings: `a["Text"]@{ row: 1, column: 2 }`, also behind a subgraph.
+
 ## Flowchart
 
 ```json

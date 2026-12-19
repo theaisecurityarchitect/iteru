@@ -4,8 +4,11 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
 
-use super::{Cursor, accessibility, class_list, closing_brace, excerpt, listed, loose_value, yaml};
+use super::{
+    Cursor, accessibility, class_list, closing_brace, excerpt, listed, loose_value, merge, yaml,
+};
 use crate::error::{Error, Problem, Result, suggest};
+use crate::layout::grid;
 use crate::limits::Limits;
 use crate::model::{
     AgentNodeType, ArrowHead, Diagram, Direction, Edge, EdgeLine, Flowchart, Meta, Node, NodeShape,
@@ -44,6 +47,8 @@ pub(super) struct Agent {
 pub(super) struct Parser<'a, 'c> {
     /// Set while an agent flow is read.
     pub(super) agent: Option<Agent>,
+    /// The places nodes ask for, if the chart stands on a grid.
+    places: Option<Map<String, Value>>,
     pub(super) c: &'c mut Cursor<'a>,
     limits: &'c Limits,
     pub(super) chart: Flowchart,
@@ -141,6 +146,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             pending_link: Vec::new(),
             pending_click: Vec::new(),
             agent: None,
+            places: None,
         }
     }
 
@@ -331,8 +337,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.properties(&id, at)?;
         } else {
             self.brackets(&id)?;
-            // An agent flow has both.
-            if self.agent.is_some() && self.c.starts_with("@{") {
+            if self.c.starts_with("@{") {
                 self.properties(&id, at)?;
             }
         }
@@ -347,6 +352,33 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
         }
         Ok(id)
+    }
+
+    /// Keeps the place on the grid that is among the properties of a node.
+    fn place(&mut self, id: &str, map: &Map<String, Value>, at: usize) -> Result<()> {
+        let Some(places) = &mut self.places else {
+            return Ok(());
+        };
+        let own: Map<String, Value> = ["row", "column", "horizontalAlign", "verticalAlign"]
+            .into_iter()
+            .filter_map(|k| Some((k.to_string(), map.get(k)?.clone())))
+            .collect();
+        if own.is_empty() {
+            return Ok(());
+        }
+        let own = Value::Object(own);
+        let mut wrong = None;
+        grid::cell(&own, "", &mut |p| {
+            wrong.get_or_insert(p);
+        });
+        if let Some(p) = wrong {
+            return Err(Error::input(
+                self.c.problem_at(at, p.message).hint_opt(p.hint),
+            ));
+        }
+        let mut given = Map::from_iter([(id.to_string(), own)]);
+        merge(places, std::mem::take(&mut given));
+        Ok(())
     }
 
     /// Reads `@{ … }` behind the name of a node.
@@ -372,6 +404,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
             }
         }
+        self.place(id, &map, at)?;
         let node = self.node_mut(id)?;
         if let Some(s) = shape {
             node.shape = s;
@@ -748,6 +781,21 @@ impl<'a, 'c> Parser<'a, 'c> {
         rest[..end].trim()
     }
 
+    /// Reads `@{ … }` behind the name of a subgraph.
+    fn frame_properties(
+        &mut self,
+        id: &str,
+        at: usize,
+        title: &mut Option<(String, bool)>,
+    ) -> Result<()> {
+        self.c.bump();
+        let map = self.attributes()?;
+        if let Some(Value::String(text)) = map.get("label") {
+            *title = Some(label_of(text));
+        }
+        self.place(id, &map, at)
+    }
+
     fn subgraph(&mut self, start: usize) -> Result<()> {
         Limits::check(
             "the nesting of subgraphs",
@@ -769,6 +817,14 @@ impl<'a, 'c> Parser<'a, 'c> {
                 let (text, md, _) = self.bracket_text(open_at, "[", &["]"])?;
                 title = Some((text, md));
                 sub.id = id;
+                self.c.skip_space();
+                if self.c.starts_with("@{") {
+                    self.frame_properties(&sub.id, start, &mut title)?;
+                }
+                self.end_of_statement()?;
+            } else if !id.is_empty() && self.c.starts_with("@{") {
+                sub.id = id;
+                self.frame_properties(&sub.id, start, &mut title)?;
                 self.end_of_statement()?;
             } else if self.c.at_line_end() || self.c.starts_with(";") {
                 sub.id = id;
@@ -1180,6 +1236,9 @@ pub(super) fn body<'a, 'c>(
     }
     let mut p = Parser::new(c, limits, chart);
     p.agent = agent;
+    if meta.config.get("layout").and_then(Value::as_str) == Some("grid") {
+        p.places = Some(Map::new());
+    }
     loop {
         // Statements end at line ends and semicolons.
         loop {
@@ -1192,6 +1251,28 @@ pub(super) fn body<'a, 'c>(
             break;
         }
         p.statement(meta)?;
+    }
+    if let Some(mut places) = p.places.take().filter(|m| !m.is_empty()) {
+        // A list is for names that are there more than once, which no node
+        // of a flowchart is: its first place is meant.
+        let given = (meta.config.get("grid"))
+            .and_then(|g| g.get("placements"))
+            .and_then(Value::as_object);
+        for (id, own) in &mut places {
+            if let Some(Value::Array(list)) = given.and_then(|g| g.get(id))
+                && let Some(Value::Object(first)) = list.first()
+                && let Value::Object(map) = own
+            {
+                let mut whole = first.clone();
+                merge(&mut whole, std::mem::take(map));
+                *map = whole;
+            }
+        }
+        let grid = Map::from_iter([("placements".to_string(), Value::Object(places))]);
+        merge(
+            &mut meta.config,
+            Map::from_iter([("grid".to_string(), Value::Object(grid))]),
+        );
     }
     Ok(p)
 }

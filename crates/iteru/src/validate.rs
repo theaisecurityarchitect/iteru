@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Problem, Result, suggest};
+use crate::layout::grid::Grid;
 use crate::limits::Limits;
 use crate::model::{
     ArrowHead, ClassDiagram, Diagram, Direction, Document, Embedded, Er, Flowchart, Journey,
@@ -2918,6 +2919,23 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
                 }
             }
         }
+    }
+    let on_grid = matches!(
+        doc.diagram,
+        Diagram::Flowchart(_)
+            | Diagram::AgentFlow(_)
+            | Diagram::State(_)
+            | Diagram::Class(_)
+            | Diagram::Er(_)
+            | Diagram::Requirement(_)
+            | Diagram::UseCase(_)
+            | Diagram::Mindmap(_)
+            | Diagram::C4(_)
+    );
+    if on_grid {
+        let room = MAX_PROBLEMS.saturating_sub(c.problems.len());
+        c.problems
+            .extend(Grid::problems(&doc.meta.config).into_iter().take(room));
     }
     Limits::check(
         "the amount of text in characters",

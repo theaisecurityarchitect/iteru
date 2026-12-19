@@ -247,7 +247,7 @@ const NONE: usize = usize::MAX;
 /// right border of every cluster.
 type Placement = (Vec<f64>, HashMap<usize, (f64, f64)>);
 /// The width kept free beside a node for an edge from the node to itself.
-const LOOP_W: f64 = 30.0;
+pub(crate) const LOOP_W: f64 = 30.0;
 
 struct State<'a> {
     g: &'a Graph,

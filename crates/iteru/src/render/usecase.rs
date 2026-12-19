@@ -501,7 +501,7 @@ pub(super) fn draw(
             clear: 0.0,
         });
     }
-    let placed = layered::layout(&g, deadline)?;
+    let placed = cfg.place(&g, &[&index], deadline)?;
 
     // --- Frames ------------------------------------------------------------
     let mut out = Vec::new();

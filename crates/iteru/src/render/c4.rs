@@ -16,7 +16,7 @@ use crate::limits::{Deadline, Limits};
 use crate::model::{C4, C4Element, C4Level, C4Shape, C4Towards, C4Type, Direction, NodeShape};
 use crate::scene::{Anchor, Geom, Group, Item, PathBuilder, Role, Shape, Stroke};
 use crate::text::{RichText, TextBlock, TextStyle};
-use crate::theme::{Config, Curve, num};
+use crate::theme::{Config, num};
 
 const PAD: f64 = 14.0;
 /// The size of the figure of a person.
@@ -285,7 +285,7 @@ pub(super) fn draw(
         });
         labels.push((blocks, w, h));
     }
-    let placed = layered::layout(&g, deadline)?;
+    let placed = cfg.place(&g, &[&index], deadline)?;
 
     let mut out = Vec::new();
     // Outer boundaries first, so that inner ones lie on top.
@@ -413,7 +413,7 @@ pub(super) fn draw(
             heads.push(arrow_head(tip, dir, 10.0, 5.0, stroke.paint));
         }
         let mut items = vec![Item::Shape(Shape::new(
-            line_path(&pts, Curve::Basis),
+            line_path(&pts, cfg.line_curve()),
             None,
             Some(stroke),
         ))];

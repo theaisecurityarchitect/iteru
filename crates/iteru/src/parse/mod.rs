@@ -665,7 +665,15 @@ pub(crate) fn prepare(src: &str) -> Result<Prepared> {
                     .hint("end it with a line that holds only ---"),
             ));
         };
-        let fm = front_matter(&lines[f + 1..f + 1 + len], f + 2)?;
+        let inner = &lines[f + 1..f + 1 + len];
+        // It is YAML. What is not quite, but clear, is read loosely.
+        let strict = yaml::read(&mut Cursor::new(&inner.join("\n")), &Limits::default())
+            .ok()
+            .and_then(|d| serde_json::to_value(&d).ok());
+        let fm = match strict {
+            Some(Value::Object(map)) => map,
+            _ => front_matter(inner, f + 2)?,
+        };
         for (k, v) in fm {
             match (k.as_str(), v) {
                 ("title", Value::String(s)) => meta.title = Some(s),
@@ -812,6 +820,12 @@ fn as_written(key: &str) -> String {
 }
 
 fn in_words(path: &str, doc: &Document) -> String {
+    if let Some(setting) = path.strip_prefix("/config/") {
+        let names: Vec<String> = (setting.split('/').take(16))
+            .map(|seg| excerpt(&seg.replace("~1", "/").replace("~0", "~")))
+            .collect();
+        return format!("the setting \"{}\"", names.join("."));
+    }
     let mut value = serde_json::from_str(&crate::json::to_json(doc)).unwrap_or(Value::Null);
     let mut words: Vec<String> = Vec::new();
     let mut list: Option<String> = None;

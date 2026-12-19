@@ -70,12 +70,35 @@ pub struct Router {
 }
 
 impl Router {
+    /// What all searches together may cost at first.
+    pub const BUDGET: usize = 12_000_000;
+
+    /// What is left for searches.
+    pub fn budget(&self) -> usize {
+        self.budget
+    }
+
+    /// Sets what is left for searches.
+    pub fn set_budget(&mut self, budget: usize) {
+        self.budget = budget;
+    }
+
+    /// The best of the courses with two corners at most, and its price: its
+    /// length, more for each corner, and far more for all it runs into.
+    pub fn simple(&self, p: Point, out: Way, q: Point, into: Way) -> (Vec<Point>, f64) {
+        let (best, ..) = self.courses(p, out, q, into);
+        match best {
+            Some((hits, cost, pts)) => (pts, cost + hits as f64 * 1e5),
+            None => (vec![p, q], 1e9),
+        }
+    }
+
     /// A router around boxes.
     pub fn new(boxes: Vec<Rect>) -> Self {
         Self {
             boxes,
             frames: Vec::new(),
-            budget: 12_000_000,
+            budget: Self::BUDGET,
         }
     }
 
@@ -121,9 +144,16 @@ impl Router {
             .count()
     }
 
-    /// The course from `p`, which it leaves by `out`, to `q`, where it comes
-    /// in against `into`: both name the side of their box.
-    pub fn route(&mut self, p: Point, out: Way, q: Point, into: Way) -> Vec<Point> {
+    /// Tries the simple courses. Gives back the best with what it runs into
+    /// and its price, and where the straight starts at both ends lead.
+    #[allow(clippy::type_complexity)]
+    fn courses(
+        &self,
+        p: Point,
+        out: Way,
+        q: Point,
+        into: Way,
+    ) -> (Option<(usize, f64, Vec<Point>)>, Point, Point) {
         // Two boxes that face each other closely: the stubs must not pass.
         let gap = if out.level() {
             (q.x - p.x).abs()
@@ -182,6 +212,13 @@ impl Router {
         offer(vec![Point::new(s.x, mid.y), Point::new(e.x, mid.y)], self);
         offer(vec![Point::new(e.x, s.y)], self);
         offer(vec![Point::new(s.x, e.y)], self);
+        (best, s, e)
+    }
+
+    /// The course from `p`, which it leaves by `out`, to `q`, where it comes
+    /// in against `into`: both name the side of their box.
+    pub fn route(&mut self, p: Point, out: Way, q: Point, into: Way) -> Vec<Point> {
+        let (best, s, e) = self.courses(p, out, q, into);
         if let Some((0, _, pts)) = best {
             return pts;
         }

@@ -34,7 +34,9 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] The other curve styles checked by eye and tested: straight, rounded, right-angled, smooth
 - [ ] Labels that cover nothing in dense diagrams
 - [ ] Faster ranking for very large graphs (thousands of edges within the time limit)
-- [ ] Tree, radial, force-directed and grid layouts where a kind needs them
+- [x] Grid layout (`layout: grid`): rows and columns by hand or found, groups with a grid of their own, alignment, stacks in a cell, right-angled lines around the nodes with arcs where they cross
+- [ ] Grid layout: `lineHops: gap` leaves a gap (today it draws the arc), and lines that give way to labels
+- [ ] Tree, radial and force-directed layouts where a kind needs them
 
 ## 3. Kinds of diagram
 - [x] Flowchart: the fourteen bracket shapes, all kinds of edges and arrowheads, edge labels, chains and `&`, subgraphs, classes and styles
