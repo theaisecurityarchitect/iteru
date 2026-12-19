@@ -38,7 +38,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 
 ## 3. Kinds of diagram
 - [x] Flowchart: the fourteen bracket shapes, all kinds of edges and arrowheads, edge labels, chains and `&`, subgraphs, classes and styles
-- [ ] Flowchart: the further shapes of `@{ shape: ... }`, icons and images, edge animation
+- [x] Flowchart: the further shapes of `@{ shape: ... }`, 48 in all
+- [ ] Flowchart: icons and images
 - [x] Sequence diagram: participants of all eight kinds, messages, activation, loops, alternatives, parallel and critical parts, breaks, coloured regions, notes, boxes, numbering, creating and destroying
 - [ ] Sequence diagram: the newer arrows (half heads, central connections), menus on participants
 - [x] Entity relationship diagram: entities with attributes, keys and comments, relationships with all cardinalities, aliases, direction, classes and styles

@@ -344,6 +344,9 @@ pub fn line_path(points: &[Point], curve: Curve) -> Geom {
 /// pieces. Good for measuring along a line as it is drawn.
 pub fn flatten(geom: &Geom) -> Vec<Point> {
     const PIECES: usize = 8;
+    if let Geom::Polygon { points } | Geom::Polyline { points } = geom {
+        return points.clone();
+    }
     let Geom::Path { segments } = geom else {
         return Vec::new();
     };

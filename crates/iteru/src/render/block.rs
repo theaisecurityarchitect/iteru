@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use serde_json::{Map, Value};
 
 use super::draw::{Look, clip_end, clip_start, point_along, polygon, rect_points};
-use super::flowchart::{cylinder_ry, draw_node, edge_items, edge_look, node_size};
+use super::flowchart::{draw_node, edge_items, edge_look, node_size};
+use super::shapes::{shows_text, text_at};
 use crate::error::Result;
 use crate::geom::{Point, Rect};
 use crate::limits::Deadline;
@@ -287,11 +288,10 @@ impl Canvas<'_> {
             BlockType::Space => return,
             BlockType::Block => {
                 let hull = draw_node(b.shape, r, &c.look, &mut items);
-                let mut mid = r.center();
-                if b.shape == crate::model::NodeShape::Cylinder {
-                    mid.y += cylinder_ry(r.w) / 2.0;
+                if shows_text(b.shape) {
+                    let mid = text_at(b.shape, r, c.text.height);
+                    c.text.draw_centered(&mut items, mid);
                 }
-                c.text.draw_centered(&mut items, mid);
                 hull
             }
             BlockType::Arrow => {

@@ -42,7 +42,7 @@ fn name_of(node: &MindNode) -> String {
 }
 
 /// A closed outline with `n` round bumps around an ellipse.
-fn cloud(c: Point, rx: f64, ry: f64, bump: f64, n: usize) -> Geom {
+pub(super) fn cloud(c: Point, rx: f64, ry: f64, bump: f64, n: usize) -> Geom {
     let at =
         |a: f64, grow: f64| Point::new(c.x + (rx + grow) * a.cos(), c.y + (ry + grow) * a.sin());
     let step = std::f64::consts::TAU / n as f64;
@@ -59,7 +59,7 @@ fn cloud(c: Point, rx: f64, ry: f64, bump: f64, n: usize) -> Geom {
 }
 
 /// A closed outline with `n` spikes around an ellipse.
-fn bang(c: Point, rx: f64, ry: f64, spike: f64, n: usize) -> Geom {
+pub(super) fn bang(c: Point, rx: f64, ry: f64, spike: f64, n: usize) -> Geom {
     let step = std::f64::consts::TAU / (n * 2) as f64;
     let points = (0..n * 2)
         .map(|i| {

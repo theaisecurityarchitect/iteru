@@ -2795,3 +2795,77 @@ fn swimlanes_lie_side_by_side() {
     sound("swimlane RL\nsubgraph a\nend", &["a"]);
     sound("swimlane\na --> b", &["a", "b"]);
 }
+
+#[test]
+fn every_shape_holds_its_text_and_its_edges() {
+    let silent = [
+        "sm-circ",
+        "fr-circ",
+        "f-circ",
+        "fork",
+        "hourglass",
+        "bolt",
+        "cross-circ",
+    ];
+    for name in iteru::model::NodeShape::NAMES {
+        for label in [
+            "Hi",
+            "A much longer text that goes on",
+            "one<br/>two<br/>three",
+        ] {
+            let src = format!(
+                "flowchart LR\n a[x] --> n@{{ shape: {name}, label: \"{label}\" }} --> b[x]\n c[x] --> n"
+            );
+            let scene = sound(&src, &[]);
+            let node = {
+                let mut all = Vec::new();
+                groups(&scene.items, Role::Node, &mut all);
+                all.into_iter()
+                    .find(|g| g.id.as_deref() == Some("n"))
+                    .unwrap()
+            };
+            let mut outline: Option<Rect> = None;
+            let mut texts = Vec::new();
+            for i in &node.items {
+                match i {
+                    Item::Text(t) => texts.push(t.bounds()),
+                    Item::Shape(s) => {
+                        let b = s.geom.bounds().unwrap();
+                        outline = Some(outline.map_or(b, |o| o.union(&b)));
+                    }
+                    Item::Group(_) => {}
+                }
+            }
+            assert_eq!(texts.is_empty(), silent.contains(name), "{name}");
+            let Some(o) = outline else {
+                assert_eq!(*name, "text");
+                continue;
+            };
+            for t in texts {
+                assert!(
+                    t.y >= o.y && t.y + t.h <= o.y + o.h,
+                    "{name}: {t:?} in {o:?}"
+                );
+                // A brace stands at one side only.
+                if !name.starts_with("brace") {
+                    assert!(
+                        t.x >= o.x && t.x + t.w <= o.x + o.w,
+                        "{name}: {t:?} in {o:?}"
+                    );
+                }
+            }
+            // Every edge has its line and its arrowhead.
+            let mut edges = Vec::new();
+            groups(&scene.items, Role::Edge, &mut edges);
+            assert_eq!(edges.len(), 3, "{name}");
+            for e in edges {
+                let tip = iteru::scene::bounds_of(&e.items).unwrap();
+                let into = e.to.as_deref() == Some("n");
+                if into && !name.starts_with("brace") {
+                    // The line ends near the outline, not inside of it.
+                    assert!(tip.x + tip.w <= o.x + o.w * 0.5, "{name}: {tip:?} in {o:?}");
+                }
+            }
+        }
+    }
+}

@@ -317,6 +317,64 @@ string_enum! {
         FilledCircle = "f-circ" | "filled-circle" | "junction",
         /// A thick bar.
         Fork = "fork" | "join",
+        /// A spiky outline.
+        Bang = "bang",
+        /// A cloud.
+        Cloud = "cloud",
+        /// A card with a corner cut off.
+        Card = "notch-rect" | "card" | "notched-rectangle",
+        /// An hourglass, without text.
+        Hourglass = "hourglass" | "collate",
+        /// A lightning bolt, without text.
+        Bolt = "bolt" | "com-link" | "lightning-bolt",
+        /// A curly brace at the left of the text.
+        Brace = "brace" | "brace-l" | "comment",
+        /// A curly brace at the right of the text.
+        BraceRight = "brace-r",
+        /// Curly braces on both sides.
+        Braces = "braces",
+        /// A box with a round right side.
+        Delay = "delay" | "half-rounded-rectangle",
+        /// A lying cylinder.
+        LyingCylinder = "h-cyl" | "das" | "horizontal-cylinder",
+        /// A cylinder with a second line below its lid.
+        LinedCylinder = "lin-cyl" | "disk" | "lined-cylinder",
+        /// A screen: a point to the left, round to the right.
+        CurvedTrapezoid = "curv-trap" | "curved-trapezoid" | "display",
+        /// A box with a line below its upper edge.
+        DividedRect = "div-rect" | "div-proc" | "divided-process" | "divided-rectangle",
+        /// A sheet of paper.
+        Document = "doc" | "document",
+        /// A sheet of paper with a line at its left side.
+        LinedDocument = "lin-doc" | "lined-document",
+        /// A sheet of paper with a tag at a corner.
+        TaggedDocument = "tag-doc" | "tagged-document",
+        /// Several sheets of paper.
+        Documents = "docs" | "documents" | "st-doc" | "stacked-document",
+        /// Several boxes on one another.
+        StackedRect = "st-rect" | "processes" | "procs" | "stacked-rectangle",
+        /// A box with a tag at a corner.
+        TaggedRect = "tag-rect" | "tag-proc" | "tagged-process" | "tagged-rectangle",
+        /// A box with a line at its left side.
+        LinedRect = "lin-rect" | "lin-proc" | "lined-process" | "lined-rectangle" | "shaded-process",
+        /// A box with a line at its left side and one at the top.
+        WindowPane = "win-pane" | "internal-storage" | "window-pane",
+        /// A triangle.
+        Triangle = "tri" | "extract" | "triangle",
+        /// A triangle that stands on its tip.
+        FlippedTriangle = "flip-tri" | "flipped-triangle" | "manual-file",
+        /// A box with both upper corners cut off.
+        NotchedPentagon = "notch-pent" | "loop-limit" | "notched-pentagon",
+        /// A box with a sloping upper edge.
+        SlopedRect = "sl-rect" | "manual-input" | "sloped-rectangle",
+        /// A strip of paper with waves at the top and at the bottom.
+        PaperTape = "flag" | "paper-tape",
+        /// A box whose sides both bend to the left.
+        BowRect = "bow-rect" | "bow-tie-rectangle" | "stored-data",
+        /// A circle with a cross in it, without text.
+        CrossedCircle = "cross-circ" | "crossed-circle" | "summary",
+        /// A box with a line at the top and at the bottom only.
+        Datastore = "datastore" | "data-store",
     }
 }
 

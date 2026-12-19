@@ -65,8 +65,14 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - `direction`: `TB` (default), `BT`, `LR`, `RL`.
 - Node `shape`: `rect` (default), `rounded`, `stadium`, `fr-rect`, `cyl`,
   `circle`, `odd`, `diamond`, `hex`, `lean-r`, `lean-l`, `trap-b`, `trap-t`,
-  `dbl-circ`, `text`, `sm-circ`, `fr-circ`, `f-circ`, `fork`. Mermaid's other
-  names for these shapes are read as well.
+  `dbl-circ`, `text`, `sm-circ`, `fr-circ`, `f-circ`, `fork`, `bang`, `cloud`,
+  `notch-rect`, `hourglass`, `bolt`, `brace`, `brace-r`, `braces`, `delay`,
+  `h-cyl`, `lin-cyl`, `curv-trap`, `div-rect`, `doc`, `lin-doc`, `tag-doc`,
+  `docs`, `st-rect`, `tag-rect`, `lin-rect`, `win-pane`, `tri`, `flip-tri`,
+  `notch-pent`, `sl-rect`, `flag`, `bow-rect`, `cross-circ`, `datastore`.
+  Mermaid's other names for these shapes are read as well. The small marks
+  `sm-circ`, `fr-circ`, `f-circ`, `fork`, `hourglass`, `bolt` and `cross-circ`
+  show no text.
 - A node also takes `markdown`, `style`, `link` and `tooltip`. A link is kept
   as data and is not written into the SVG.
 - Edge `line`: `solid` (default), `dotted`, `thick`, `invisible`.

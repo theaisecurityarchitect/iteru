@@ -31,6 +31,7 @@ mod railroad;
 mod requirement;
 mod sankey;
 mod sequence;
+mod shapes;
 mod state;
 mod timeline;
 mod treemap;

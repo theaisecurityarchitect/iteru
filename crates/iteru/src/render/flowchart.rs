@@ -6,6 +6,7 @@ use super::draw::{
     Look, arrow_head, clip_end, clip_start, cross_head, ellipse_points, frame_title, line_path,
     polygon, rect_points, safe_link, shorten_end,
 };
+use super::shapes::{shows_text, text_at};
 use crate::error::Result;
 use crate::geom::{Point, Rect};
 use crate::layout::layered::{self, Dir, Graph};
@@ -58,6 +59,7 @@ pub(super) fn node_size(shape: NodeShape, tw: f64, th: f64, pad: f64) -> (f64, f
         NodeShape::SmallCircle | NodeShape::FilledCircle => (14.0, 14.0),
         NodeShape::FramedCircle => (20.0, 20.0),
         NodeShape::Fork => (70.0, 10.0),
+        _ => super::shapes::size(shape, tw, th, pad),
     }
 }
 
@@ -271,17 +273,8 @@ pub(super) fn draw_node(
             }));
             rect_points(r)
         }
+        _ => super::shapes::draw(shape, r, look, out),
     }
-}
-
-fn shows_text(shape: NodeShape) -> bool {
-    !matches!(
-        shape,
-        NodeShape::SmallCircle
-            | NodeShape::FilledCircle
-            | NodeShape::FramedCircle
-            | NodeShape::Fork
-    )
 }
 
 struct Mark {
@@ -638,10 +631,7 @@ fn draw_as(
         let r = placed.nodes[i];
         let mut items = Vec::new();
         let hull = draw_node(node.shape, &r, &looks[i], &mut items);
-        let mut c = r.center();
-        if node.shape == NodeShape::Cylinder {
-            c.y += cylinder_ry(r.w) / 2.0;
-        }
+        let c = text_at(node.shape, &r, blocks[i].height);
         blocks[i].draw_centered(&mut items, c);
         node_items.push(Item::Group(Group {
             role: Role::Node,
