@@ -120,10 +120,16 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   - `note`: `position` (`left-of`, `right-of`, `over`), `participants` (one,
     or two for a note over both), `text`.
   - `activate`, `deactivate`, `create`, `destroy`: `participant`.
-  - `block`: `kind` (`loop`, `alt`, `opt`, `par`, `critical`, `break`,
-    `rect`), `sections` with a `label` and `events` each, and `fill` for
+  - `block`: `kind` (`loop`, `alt`, `opt`, `par`, `critical`, `try`,
+    `section`, `break`, `rect`), `sections` with a `label` and `events` each, and `fill` for
     `rect`.
   - `autonumber`: `on`, `start`, `step`.
+- Text that starts with `zenuml` gives this kind too. Calls (`A.call(x) { }`)
+  activate whom they reach, `x = A.call()` and `return` are answers, `new A()`
+  creates, `A->B: text` does not wait. `if`, `while`, `for`, `opt`, `par`,
+  `try` and `section` are blocks, `//` above a statement is a note. Colours
+  and widths of participants are read and not used, and annotators Iteru has
+  no symbol for (`@Lambda`) give a box.
 
 ## Entity relationship diagram
 

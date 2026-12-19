@@ -30,6 +30,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/gitgraph.mmd"),
     include_str!("fixtures/requirement.mmd"),
     include_str!("fixtures/c4.mmd"),
+    include_str!("fixtures/zenuml.mmd"),
     include_str!("fixtures/agentflow.mmd"),
     include_str!("fixtures/swimlane.mmd"),
     include_str!("fixtures/railroad.mmd"),
@@ -734,6 +735,13 @@ fn mutated_diagrams_do_no_harm() {
         "global\n",
         "connector c[\"C\"]@{ shape: tool, x: 1 }\n",
         "f@{ view: \"collapsed\" }\n",
+        "zenuml\n",
+        "A.b(c) {\n",
+        "x = new A(1)\n",
+        "} else {\n",
+        "try {\n",
+        "@return A->B: x\n",
+        "// note\n",
         "C4Context\n",
         "C4Deployment\n",
         "Person(a, \"A\")\n",
@@ -3018,4 +3026,39 @@ fn agent_flows_keep_to_the_limits() {
         src.push_str(&format!("f{i}@{{ view: collapsed }}\nn{i} --> m{i}\n"));
     }
     assert!(survive(&src, &Limits::default()).is_some());
+}
+
+#[test]
+fn zenuml_keeps_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_edges: 3,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("zenuml\n{body}"), &few);
+    is_limit(read("A B C"), "participants");
+    is_limit(read("A.b\nA.c"), "messages");
+    let deep = Limits {
+        max_depth: 3,
+        ..Limits::default()
+    };
+    for body in [
+        "A.b { c { d { e { f } } } }",
+        "opt { opt { opt { opt { A.b } } } }",
+    ] {
+        is_limit(draw(&format!("zenuml\n{body}"), &deep), "nesting");
+    }
+    // Deep nesting and long runs of one sign end in an answer.
+    for piece in [
+        "A.b {", "if(x) {", "try {", "(", "A.", "@", "==\n", "x = ", "new ", "// a\n", "else if",
+    ] {
+        let _ = survive(
+            &format!("zenuml\n{}", piece.repeat(20_000)),
+            &Limits::default(),
+        );
+        let _ = survive(
+            &format!("zenuml\nA.b{}", piece.repeat(20_000)),
+            &Limits::default(),
+        );
+    }
 }

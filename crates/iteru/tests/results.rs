@@ -38,6 +38,7 @@ const WARDLEY: &str = include_str!("fixtures/wardley.mmd");
 const RAILROAD: &str = include_str!("fixtures/railroad.mmd");
 const SWIMLANE: &str = include_str!("fixtures/swimlane.mmd");
 const AGENTFLOW: &str = include_str!("fixtures/agentflow.mmd");
+const ZENUML: &str = include_str!("fixtures/zenuml.mmd");
 const C4: &str = include_str!("fixtures/c4.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
@@ -63,6 +64,7 @@ const ALL: &[(&str, &str)] = &[
     ("gitgraph", GITGRAPH),
     ("requirement", REQUIREMENT),
     ("c4", C4),
+    ("zenuml", ZENUML),
     ("agentflow", AGENTFLOW),
     ("swimlane", SWIMLANE),
     ("railroad", RAILROAD),
@@ -2929,4 +2931,33 @@ fn agent_flow_shows_what_was_written() {
     let src = "agentflow\nflow a\nflow b\nx --> y\nend\nend\nx --> z\na@{ view: collapsed }\nb@{ view: collapsed }";
     let scene = sound(src, &["a", "z"]);
     assert_eq!(boxes_of(&scene, Role::Node).len(), 2);
+}
+
+#[test]
+fn zenuml_gives_a_sequence_diagram() {
+    let scene = sound(
+        ZENUML,
+        &[
+            "Ordering a book",
+            "Customer",
+            "Back office",
+            "order: Order",
+            "Is it there?",
+            "[else]",
+            "sold out",
+        ],
+    );
+    // The frame of the choice holds the box that is made in it.
+    let frames = boxes_of(&scene, Role::Cluster);
+    let widest = frames.iter().map(|f| f.1.x + f.1.w).fold(0.0, f64::max);
+    let made = box_of(&scene, Role::Node, "order");
+    assert!(made.x + made.w < widest, "{made:?} {widest}");
+    // The same as a sequence diagram gives the same picture.
+    let limits = Limits::default();
+    let a = scene_of("zenuml\nA->B.ask() { return 1 }\nB->A: later");
+    let b = scene_of(
+        "sequenceDiagram\nparticipant A\nparticipant B\nA->>+B: ask()\nB--)-A: 1\nB-)A: later",
+    );
+    assert_eq!(a.to_svg(), b.to_svg());
+    assert!(a.to_png(1.0, &limits).is_ok());
 }

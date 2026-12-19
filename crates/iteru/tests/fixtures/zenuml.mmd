@@ -1,0 +1,32 @@
+zenuml
+    title Ordering a book
+    @Actor Customer
+    @Boundary Shop
+    group Back office {
+      Orders
+      @Database Stock
+    }
+    @Queue Mail
+    Customer->Shop.order(book, 2) {
+      // Is it there?
+      found = Stock.find(book)
+      if(found) {
+        order = new Order(book, 2) {
+          Stock.reserve(2)
+        }
+        Orders.accept(order) {
+          check()
+          return number
+        }
+        Shop->Mail: confirm
+      } else if(soon) {
+        Shop->Mail: please wait
+      } else {
+        return sold out
+      }
+      return thanks
+    }
+    // Later that day
+    while(mails) {
+      Mail->Customer: deliver
+    }

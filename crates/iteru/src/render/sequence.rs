@@ -25,6 +25,8 @@ const SELF_W: f64 = 40.0;
 const NOTE_GAP: f64 = 15.0;
 /// Room between a frame and what it holds.
 const FRAME_PAD: f64 = 10.0;
+/// The shortest bar of someone active that ends by itself.
+const MIN_BAR: f64 = 16.0;
 
 struct Frame {
     kind: BlockKind,
@@ -203,7 +205,14 @@ impl Walk<'_> {
             line_y = text_top + tb.height + 4.0;
             // A participant that comes into being here gets its box at this
             // height, and the message ends at the box.
+            // One that becomes active with it is met at the side of its bar.
+            if activate {
+                self.active[b].push(line_y);
+            }
             let mut x_to = self.edge_x(b, self.centers[a]);
+            if activate {
+                self.active[b].pop();
+            }
             let dir = if self.centers[b] > self.centers[a] {
                 1.0
             } else {
@@ -213,6 +222,8 @@ impl Walk<'_> {
                 self.pending_create[b] = false;
                 self.born[b] = Some(line_y - self.box_h / 2.0);
                 x_to = self.centers[b] - dir * self.widths[b] / 2.0;
+                let half = self.widths[b] / 2.0;
+                self.touch(self.centers[b] - half, self.centers[b] + half);
             }
             let x_from = self.edge_x(a, self.centers[b]);
             let gap_to = if head == MessageHead::Arrow { 6.0 } else { 0.0 };
@@ -236,6 +247,11 @@ impl Walk<'_> {
                 x_from.min(x_to).min(mid - tb.width / 2.0),
                 x_from.max(x_to).max(mid + tb.width / 2.0),
             );
+            // The bars on the lifelines stand clear of the frame around them.
+            for i in [a, b] {
+                let w = self.cfg.activation_width;
+                self.touch(self.centers[i] - w, self.centers[i] + w);
+            }
             self.number(number, Point::new(x_from, line_y));
         }
         self.last_line = line_y;
@@ -446,6 +462,8 @@ impl Walk<'_> {
             }));
         }
         self.touch(x0, x1);
+        // Who ends after the frame ends below it.
+        self.last_line = bottom + 4.0;
     }
 
     fn events(&mut self, events: &[SeqEvent]) -> Result<()> {
@@ -483,7 +501,13 @@ impl Walk<'_> {
                 }
                 SeqEvent::Deactivate { participant } => {
                     if let Some(&i) = self.index.get(participant.as_str()) {
-                        self.end_activation(i, self.last_line.max(self.cursor - 10.0));
+                        // A bar is long enough to be seen as one.
+                        let least = self.active[i].last().map_or(0.0, |s| s + MIN_BAR);
+                        let y = self.last_line.max(self.cursor - 10.0).max(least);
+                        self.cursor = self.cursor.max(y + 4.0);
+                        // Who called stays active at least as long.
+                        self.last_line = y;
+                        self.end_activation(i, y);
                     }
                 }
                 SeqEvent::Create { participant } => {

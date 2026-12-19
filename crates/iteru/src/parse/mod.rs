@@ -41,6 +41,7 @@ mod treeview;
 mod venn;
 mod wardley;
 mod xychart;
+mod zenuml;
 
 pub(crate) use state::MAX_REGIONS;
 
@@ -784,7 +785,7 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("mindmap", Some("mindmap")),
     ("treemap", Some("treemap")),
     ("treemap-beta", Some("treemap")),
-    ("zenuml", None),
+    ("zenuml", Some("zenuml")),
     ("venn-beta", Some("venn")),
     ("ishikawa", Some("ishikawa")),
     ("ishikawa-beta", Some("ishikawa")),
@@ -823,6 +824,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
     let diagram = match kind {
         Some((_, Some("flowchart"))) => flowchart::parse(&mut c, &mut meta, limits)?,
         Some((_, Some("sequence"))) => sequence::parse(&mut c, &mut meta, limits)?,
+        Some((_, Some("zenuml"))) => zenuml::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("er"))) => er::parse(&mut c, &mut meta, limits)?,
         Some((_, Some("class"))) => class::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("state"))) => state::parse(&mut c, &mut meta, limits, &mut marks)?,
@@ -862,7 +864,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block, architecture, treeView, ishikawa, venn, cynefin, eventmodeling, wardley, railroad, swimlane, agentflow and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
+                        "this build draws flowchart, sequenceDiagram, zenuml, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block, architecture, treeView, ishikawa, venn, cynefin, eventmodeling, wardley, railroad, swimlane, agentflow and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
                     ),
             ));
         }
@@ -984,7 +986,7 @@ mod tests {
         let p = &e.problems()[0];
         assert_eq!((p.line, p.column), (1, 1));
         assert_eq!(p.hint.as_deref(), Some("did you mean \"flowchart\"?"));
-        let e = parse("\n\n  zenuml\n", &Limits::default()).unwrap_err();
+        let e = parse("\n\n  info\n", &Limits::default()).unwrap_err();
         assert_eq!((e.problems()[0].line, e.problems()[0].column), (3, 3));
         assert!(parse("", &Limits::default()).is_err());
         assert!(parse("---\ntitle: x\n", &Limits::default()).is_err());

@@ -684,6 +684,10 @@ string_enum! {
         Par = "par",
         /// Messages that must not be interrupted; further sections are "option".
         Critical = "critical",
+        /// Messages that may fail; further sections are what happens then.
+        Try = "try",
+        /// Messages that belong together.
+        Section = "section",
         /// Messages that end the surrounding course.
         Break = "break",
         /// A coloured background.
@@ -765,7 +769,7 @@ pub enum SeqEvent {
     Block {
         /// The kind of frame.
         kind: BlockKind,
-        /// Its parts. Only "alt", "par" and "critical" have more than one.
+        /// Its parts. Only "alt", "par", "critical" and "try" have more than one.
         sections: Vec<Section>,
         /// For "rect": the fill.
         #[serde(default, skip_serializing_if = "Option::is_none")]
