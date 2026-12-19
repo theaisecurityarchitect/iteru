@@ -22,7 +22,7 @@ quadrant charts, radar charts, timelines, user journeys, packet diagrams,
 kanban boards, treemaps, sankey diagrams, mind maps, git graphs,
 requirement diagrams, C4 diagrams, block diagrams, architecture diagrams,
 tree views, Ishikawa diagrams, Venn diagrams, Cynefin diagrams, event models,
-Wardley maps, railroad diagrams, swimlanes, agent flows and data from JSON or YAML. Sequence diagrams may also be written as ZenUML.
+Wardley maps, railroad diagrams, swimlanes, agent flows, data from JSON or YAML and use cases. Sequence diagrams may also be written as ZenUML.
 The other kinds follow; what works is ticked in the
 [roadmap](docs/ROADMAP.md).
 

@@ -39,6 +39,7 @@ mod state;
 mod timeline;
 mod treemap;
 mod treeview;
+mod usecase;
 mod venn;
 mod wardley;
 mod xychart;
@@ -774,6 +775,7 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("json-beta", Some("data")),
     ("yaml", Some("data")),
     ("yaml-beta", Some("data")),
+    ("usecase-beta", Some("usecase")),
     ("C4Context", Some("c4")),
     ("C4Container", Some("c4")),
     ("C4Component", Some("c4")),
@@ -798,7 +800,7 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("treeView-beta", Some("treeview")),
     ("wardley-beta", Some("wardley")),
     ("railroad-beta", Some("railroad")),
-    ("usecase", None),
+    ("usecase", Some("usecase")),
     ("swimlane", Some("swimlane")),
     ("cynefin-beta", Some("cynefin")),
     ("eventmodeling", Some("eventmodeling")),
@@ -844,6 +846,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("packet"))) => packet::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("kanban"))) => kanban::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("c4"))) => c4::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("usecase"))) => usecase::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("data"))) => data::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("agentflow"))) => agentflow::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("swimlane"))) => flowchart::parse_lanes(&mut c, &mut meta, limits)?,
@@ -871,7 +874,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, zenuml, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block, architecture, treeView, ishikawa, venn, cynefin, eventmodeling, wardley, railroad, swimlane, agentflow, json and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
+                        "this build draws flowchart, sequenceDiagram, zenuml, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block, architecture, treeView, ishikawa, venn, cynefin, eventmodeling, wardley, railroad, swimlane, agentflow, json, usecase and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
                     ),
             ));
         }

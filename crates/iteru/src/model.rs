@@ -3121,6 +3121,266 @@ pub struct DataTree {
 }
 
 // ---------------------------------------------------------------------------
+// Use case diagram
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// How an actor is drawn.
+    #[derive(Default)]
+    pub enum ActorType {
+        /// A stick figure.
+        #[default]
+        Normal = "normal",
+        /// The outline of a figure.
+        Hollow = "hollow",
+        /// Head and shoulders.
+        Awesome = "awesome",
+    }
+}
+
+/// Who uses the system.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UseActor {
+    /// The name relations use for it.
+    pub id: String,
+    /// The text. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the label is Markdown.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub markdown: bool,
+    /// How it is drawn.
+    #[serde(rename = "type", default, skip_serializing_if = "is_default")]
+    pub kind: ActorType,
+    /// The name of a picture to draw instead of a figure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Whether it belongs to the business: a figure with a slash.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub business: bool,
+    /// A word shown above the label between « and ».
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stereotype: Option<String>,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Its own style, on top of its classes.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+string_enum! {
+    /// The outline of a use case.
+    #[derive(Default)]
+    pub enum UseCaseShape {
+        /// An ellipse.
+        #[default]
+        Ellipse = "ellipse",
+        /// A box.
+        Rect = "rect",
+    }
+}
+
+/// What the system does for someone.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UseCaseItem {
+    /// The name relations use for it.
+    pub id: String,
+    /// The text. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the label is Markdown.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub markdown: bool,
+    /// Its outline.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub shape: UseCaseShape,
+    /// Whether it belongs to the business: an ellipse with a slash.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub business: bool,
+    /// A word shown above the label between « and ».
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stereotype: Option<String>,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Its own style, on top of its classes.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+string_enum! {
+    /// How a boundary is drawn.
+    #[derive(Default)]
+    pub enum BoundaryType {
+        /// A frame.
+        #[default]
+        Rect = "rect",
+        /// A frame with a tab.
+        Package = "package",
+    }
+}
+
+/// A frame around a system.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Boundary {
+    /// Its name.
+    pub id: String,
+    /// The text. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the label is Markdown.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub markdown: bool,
+    /// How it is drawn.
+    #[serde(rename = "type", default, skip_serializing_if = "is_default")]
+    pub kind: BoundaryType,
+    /// The actors and use cases in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Its own style, on top of its classes.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// Data drawn as a table of paths and values.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UseCaseTable {
+    /// The name relations use for it.
+    pub id: String,
+    /// The data: an object.
+    pub data: Data,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Its own style, on top of its classes.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// A note that hangs on an actor or a use case.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UseCaseNote {
+    /// What it hangs on.
+    #[serde(rename = "for")]
+    pub target: String,
+    /// Its text.
+    pub text: String,
+    /// Whether the text is Markdown.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub markdown: bool,
+}
+
+string_enum! {
+    /// The kinds of relations in a use case diagram.
+    #[derive(Default)]
+    pub enum UseRelationType {
+        /// Someone takes part in something.
+        #[default]
+        Association = "association",
+        /// The first use case always does the second too.
+        Include = "include",
+        /// The first use case may add to the second.
+        Extend = "extend",
+        /// The first is a special case of the second.
+        Generalization = "generalization",
+    }
+}
+
+/// A relation between two things.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UseRelation {
+    /// A name for the relation, if it needs one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Where it starts.
+    pub from: String,
+    /// Where it ends.
+    pub to: String,
+    /// What it says.
+    #[serde(rename = "type", default, skip_serializing_if = "is_default")]
+    pub kind: UseRelationType,
+    /// The text on an association.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the label is Markdown.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub markdown: bool,
+    /// What an association has at its start. Nothing by default.
+    #[serde(default = "arrow_none", skip_serializing_if = "is_no_arrow")]
+    pub arrow_start: ArrowHead,
+    /// What an association has at its end. Nothing by default.
+    #[serde(default = "arrow_none", skip_serializing_if = "is_no_arrow")]
+    pub arrow_end: ArrowHead,
+    /// The least number of ranks it spans, from 1.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub length: u32,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Its own style, on top of its classes.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+impl Default for UseRelation {
+    fn default() -> Self {
+        Self {
+            id: None,
+            from: String::new(),
+            to: String::new(),
+            kind: UseRelationType::Association,
+            label: None,
+            markdown: false,
+            arrow_start: ArrowHead::None,
+            arrow_end: ArrowHead::None,
+            length: 1,
+            classes: Vec::new(),
+            style: Style::default(),
+        }
+    }
+}
+
+/// A use case diagram.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UseCases {
+    /// The direction of layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    /// Who uses the system.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actors: Vec<UseActor>,
+    /// What it does for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usecases: Vec<UseCaseItem>,
+    /// Frames around systems.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boundaries: Vec<Boundary>,
+    /// Data that belongs to it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<UseCaseTable>,
+    /// The notes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<UseCaseNote>,
+    /// The relations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relations: Vec<UseRelation>,
+    /// Styles by class name. The class "default" applies to everything.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Style>,
+}
+
+// ---------------------------------------------------------------------------
 // Sankey diagram
 // ---------------------------------------------------------------------------
 
@@ -3410,6 +3670,8 @@ pub enum Diagram {
     Requirement(Requirements),
     /// A C4 diagram.
     C4(C4),
+    /// A use case diagram.
+    UseCase(UseCases),
     /// Data, from JSON or YAML, as cards.
     Data(DataTree),
     /// An agent flow.
@@ -3458,6 +3720,7 @@ pub const KINDS: &[&str] = &[
     "gitgraph",
     "requirement",
     "c4",
+    "usecase",
     "data",
     "agentflow",
     "swimlane",
@@ -3496,6 +3759,7 @@ impl Diagram {
             Self::GitGraph(_) => "gitgraph",
             Self::Requirement(_) => "requirement",
             Self::C4(_) => "c4",
+            Self::UseCase(_) => "usecase",
             Self::Data(_) => "data",
             Self::AgentFlow(_) => "agentflow",
             Self::Swimlane(_) => "swimlane",

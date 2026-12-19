@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    ClassDiagram, Diagram, Direction, Document, Er, Flowchart, Journey, Kanban, MindNode, Mindmap,
-    NotePosition, Packet, Pie, Quadrant, Radar, Sankey, SeqEvent, Sequence, StateDiagram,
-    StateKind, Style, Timeline, Treemap, TreemapNode, XyChart,
+    ArrowHead, ClassDiagram, Diagram, Direction, Document, Er, Flowchart, Journey, Kanban,
+    MindNode, Mindmap, NotePosition, Packet, Pie, Quadrant, Radar, Sankey, SeqEvent, Sequence,
+    StateDiagram, StateKind, Style, Timeline, Treemap, TreemapNode, XyChart,
 };
 
 /// The longest name a node, participant or class may have, in characters.
@@ -1037,6 +1037,267 @@ impl Checker<'_> {
                 self.id(&format!("{path}/classes/{j}"), class);
             }
             self.style(&format!("{path}/style"), &e.style);
+        }
+        for (name, st) in &d.classes {
+            self.id(&format!("/classes/{name}"), name);
+            self.style(&format!("/classes/{name}"), st);
+        }
+        Ok(())
+    }
+
+    fn usecase(&mut self, d: &crate::model::UseCases) -> Result<()> {
+        use crate::model::{ActorType, UseCaseShape, UseRelationType as Rel};
+        #[derive(Clone, Copy, PartialEq)]
+        enum Is {
+            Actor,
+            UseCase,
+            Boundary,
+            Table,
+        }
+        let l = self.limits;
+        Limits::check(
+            "the number of actors, use cases, boundaries, tables and notes",
+            d.actors.len() + d.usecases.len() + d.boundaries.len() + d.tables.len() + d.notes.len(),
+            l.max_nodes,
+        )?;
+        Limits::check("the number of relations", d.relations.len(), l.max_edges)?;
+        Limits::check("the number of classes", d.classes.len(), l.max_nodes)?;
+        let mut kinds: HashMap<&str, Is> = HashMap::new();
+        let things = d
+            .actors
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                (
+                    format!("/actors/{i}"),
+                    &a.id,
+                    Is::Actor,
+                    &a.classes,
+                    &a.style,
+                )
+            })
+            .chain(d.usecases.iter().enumerate().map(|(i, u)| {
+                (
+                    format!("/usecases/{i}"),
+                    &u.id,
+                    Is::UseCase,
+                    &u.classes,
+                    &u.style,
+                )
+            }))
+            .chain(d.boundaries.iter().enumerate().map(|(i, b)| {
+                (
+                    format!("/boundaries/{i}"),
+                    &b.id,
+                    Is::Boundary,
+                    &b.classes,
+                    &b.style,
+                )
+            }))
+            .chain(d.tables.iter().enumerate().map(|(i, t)| {
+                (
+                    format!("/tables/{i}"),
+                    &t.id,
+                    Is::Table,
+                    &t.classes,
+                    &t.style,
+                )
+            }));
+        for (path, id, is, classes, style) in things {
+            self.id(&format!("{path}/id"), id);
+            if kinds.insert(id, is).is_some() {
+                self.problem(
+                    format!("{path}/id"),
+                    format!("the name \"{}\" is used twice", short(id)),
+                    None,
+                );
+            }
+            Limits::check("the number of classes of one thing", classes.len(), 32)?;
+            for (j, class) in classes.iter().enumerate() {
+                self.id(&format!("{path}/classes/{j}"), class);
+            }
+            self.style(&format!("{path}/style"), style);
+        }
+        for (i, a) in d.actors.iter().enumerate() {
+            let path = format!("/actors/{i}");
+            self.opt_label(&format!("{path}/label"), a.label.as_ref())?;
+            self.opt_label(&format!("{path}/stereotype"), a.stereotype.as_ref())?;
+            self.opt_label(&format!("{path}/icon"), a.icon.as_ref())?;
+            if a.icon.is_some() && (a.kind != ActorType::Normal || a.business) {
+                self.problem(
+                    format!("{path}/icon"),
+                    "an actor with a picture has no other type and no business slash".into(),
+                    Some("take icon, or type and business, away".into()),
+                );
+            } else if a.business && a.kind == ActorType::Awesome {
+                self.problem(
+                    format!("{path}/business"),
+                    "an awesome actor has no business slash".into(),
+                    Some("use the type normal or hollow".into()),
+                );
+            }
+        }
+        for (i, u) in d.usecases.iter().enumerate() {
+            let path = format!("/usecases/{i}");
+            self.opt_label(&format!("{path}/label"), u.label.as_ref())?;
+            self.opt_label(&format!("{path}/stereotype"), u.stereotype.as_ref())?;
+            if u.business && u.shape == UseCaseShape::Rect {
+                self.problem(
+                    format!("{path}/business"),
+                    "only an ellipse has the business slash".into(),
+                    None,
+                );
+            }
+        }
+        let known: HashSet<&str> = kinds.keys().copied().collect();
+        let mut held: HashSet<&str> = HashSet::new();
+        for (i, b) in d.boundaries.iter().enumerate() {
+            let path = format!("/boundaries/{i}");
+            self.opt_label(&format!("{path}/label"), b.label.as_ref())?;
+            Limits::check(
+                "the number of members of a boundary",
+                b.members.len(),
+                l.max_nodes,
+            )?;
+            for (j, m) in b.members.iter().enumerate() {
+                let path = format!("{path}/members/{j}");
+                match kinds.get(m.as_str()) {
+                    None => self.unknown(path, "actor or use case", m, &known),
+                    Some(Is::Actor | Is::UseCase) if held.insert(m) => {}
+                    Some(Is::Actor | Is::UseCase) => self.problem(
+                        path,
+                        format!("\"{}\" is in a boundary already", short(m)),
+                        Some("an actor or a use case is in one boundary at most".into()),
+                    ),
+                    Some(_) => self.problem(
+                        path,
+                        format!("\"{}\" is not an actor or a use case", short(m)),
+                        Some("a boundary holds actors and use cases".into()),
+                    ),
+                }
+            }
+        }
+        let mut values = 0;
+        for (i, t) in d.tables.iter().enumerate() {
+            let path = format!("/tables/{i}/data");
+            if !matches!(t.data, crate::data::Data::Object(_)) {
+                self.problem(
+                    path.clone(),
+                    "the data of a table is an object".into(),
+                    None,
+                );
+            }
+            Limits::check("the nesting of the data", t.data.depth(), l.max_depth)?;
+            let mut todo = vec![&t.data];
+            while let Some(v) = todo.pop() {
+                values += 1;
+                Limits::check(
+                    "the number of values",
+                    values,
+                    l.max_nodes.saturating_mul(10),
+                )?;
+                match v {
+                    crate::data::Data::Text(t) => self.label(&path, t)?,
+                    crate::data::Data::List(a) => todo.extend(a),
+                    crate::data::Data::Object(o) => {
+                        for (k, v) in o {
+                            self.label(&path, k)?;
+                            todo.push(v);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (i, n) in d.notes.iter().enumerate() {
+            self.label(&format!("/notes/{i}/text"), &n.text)?;
+            match kinds.get(n.target.as_str()) {
+                Some(Is::Actor | Is::UseCase) => {}
+                Some(_) => self.problem(
+                    format!("/notes/{i}/for"),
+                    "a note hangs on an actor or a use case".into(),
+                    None,
+                ),
+                None => self.unknown(
+                    format!("/notes/{i}/for"),
+                    "actor or use case",
+                    &n.target,
+                    &known,
+                ),
+            }
+        }
+        let mut names: HashSet<&str> = HashSet::new();
+        for (i, r) in d.relations.iter().enumerate() {
+            let path = format!("/relations/{i}");
+            if let Some(id) = &r.id {
+                self.id(&format!("{path}/id"), id);
+                if known.contains(id.as_str()) || !names.insert(id) {
+                    self.problem(
+                        format!("{path}/id"),
+                        format!("the name \"{}\" is used twice", short(id)),
+                        None,
+                    );
+                }
+            }
+            self.opt_label(&format!("{path}/label"), r.label.as_ref())?;
+            Limits::check("the number of classes of one thing", r.classes.len(), 32)?;
+            for (j, class) in r.classes.iter().enumerate() {
+                self.id(&format!("{path}/classes/{j}"), class);
+            }
+            self.style(&format!("{path}/style"), &r.style);
+            if !(1..=20).contains(&r.length) {
+                self.problem(
+                    format!("{path}/length"),
+                    "a length is a number from 1 to 20".into(),
+                    None,
+                );
+            }
+            let mut ends = [None, None];
+            for (end, (field, name)) in ends.iter_mut().zip([("from", &r.from), ("to", &r.to)]) {
+                *end = kinds.get(name.as_str()).copied();
+                match end {
+                    None => self.unknown(
+                        format!("{path}/{field}"),
+                        "actor, use case or table",
+                        name,
+                        &known,
+                    ),
+                    Some(Is::Boundary) => {
+                        self.problem(
+                            format!("{path}/{field}"),
+                            format!("\"{}\" is a boundary", short(name)),
+                            Some("a relation joins actors, use cases and tables".into()),
+                        );
+                        *end = None;
+                    }
+                    Some(_) => {}
+                }
+            }
+            let [Some(a), Some(b)] = ends else { continue };
+            let wrong = match r.kind {
+                Rel::Association => None,
+                Rel::Include | Rel::Extend => (a != Is::UseCase || b != Is::UseCase)
+                    .then(|| format!("\"{}\" joins two use cases", r.kind.as_str())),
+                Rel::Generalization => (a != b || a == Is::Table)
+                    .then(|| "a generalization joins two actors or two use cases".to_string()),
+            };
+            if let Some(m) = wrong {
+                self.problem(path.clone(), m, None);
+            }
+            if r.kind != Rel::Association
+                && (r.label.is_some()
+                    || r.arrow_start != ArrowHead::None
+                    || r.arrow_end != ArrowHead::None)
+            {
+                self.problem(
+                    path,
+                    format!(
+                        "\"{}\" has a label and an arrow of its own",
+                        r.kind.as_str()
+                    ),
+                    Some("only an association takes label, arrow_start and arrow_end".into()),
+                );
+            }
         }
         for (name, st) in &d.classes {
             self.id(&format!("/classes/{name}"), name);
@@ -2535,6 +2796,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::GitGraph(g) => c.gitgraph(g, &doc.meta.config)?,
         Diagram::Requirement(r) => c.requirement(r)?,
         Diagram::C4(d) => c.c4(d)?,
+        Diagram::UseCase(d) => c.usecase(d)?,
         Diagram::Data(d) => c.data(d)?,
         Diagram::AgentFlow(d) => c.agentflow(d)?,
         Diagram::Swimlane(d) => c.swimlane(d)?,

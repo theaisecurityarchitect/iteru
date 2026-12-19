@@ -40,6 +40,7 @@ const SWIMLANE: &str = include_str!("fixtures/swimlane.mmd");
 const AGENTFLOW: &str = include_str!("fixtures/agentflow.mmd");
 const ZENUML: &str = include_str!("fixtures/zenuml.mmd");
 const DATA: &str = include_str!("fixtures/data.mmd");
+const USECASE: &str = include_str!("fixtures/usecase.mmd");
 const C4: &str = include_str!("fixtures/c4.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
@@ -65,6 +66,7 @@ const ALL: &[(&str, &str)] = &[
     ("gitgraph", GITGRAPH),
     ("requirement", REQUIREMENT),
     ("c4", C4),
+    ("usecase", USECASE),
     ("data", DATA),
     ("zenuml", ZENUML),
     ("agentflow", AGENTFLOW),
@@ -3060,4 +3062,43 @@ fn data_keeps_the_order_of_its_keys_in_json() {
     let out = doc.to_json();
     let at = |k: &str| out.find(k).unwrap();
     assert!(at("\"z\"") < at("\"b\"") && at("\"y\"") < at("\"a\"") && at("\"a\"") < at("\"c\""));
+}
+
+#[test]
+fn use_cases_show_what_was_written() {
+    let scene = sound(
+        USECASE,
+        &[
+            "Admin",
+            "Payment service",
+            "Give money back",
+            "Other system",
+            "starts",
+            "«include»",
+            "address.city",
+            "Ulm",
+            "items[1].name",
+        ],
+    );
+    let within =
+        |p: Rect, q: Rect| p.x > q.x && p.x + p.w < q.x + q.w && p.y > q.y && p.y + p.h < q.y + q.h;
+    let frame = box_of(&scene, Role::Cluster, "pay");
+    for inner in ["Refund", "Check", "Log"] {
+        assert!(within(box_of(&scene, Role::Node, inner), frame), "{inner}");
+    }
+    let nodes = boxes_of(&scene, Role::Node);
+    assert_eq!(nodes.len(), 8);
+    for (i, (a, p)) in nodes.iter().enumerate() {
+        for (b, q) in &nodes[i + 1..] {
+            assert!(apart(*p, *q), "{a} {b}");
+        }
+    }
+    let mut edges = Vec::new();
+    groups(&scene.items, Role::Edge, &mut edges);
+    assert_eq!(edges.len(), 7);
+    assert!(edges.iter().any(|e| e.id.as_deref() == Some("opens")));
+    // Every way to draw an actor, and the palette for each thing.
+    let src = "---\nconfig:\n  usecase:\n    colorScheme: rotate\n---\nusecase\nactor A\nactor B@{ type: hollow }\nactor C@{ type: awesome } <<Boss>>\nactor D@{ icon: \"cloud\" }\nU(\"X\")\nV[Y]\nnote for A \"A note\"\nB --|> A\nU --|> V";
+    let scene = sound(src, &["«Boss»", "A note", "X", "Y"]);
+    assert_eq!(boxes_of(&scene, Role::Node).len(), 6);
 }

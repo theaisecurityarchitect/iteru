@@ -1,0 +1,21 @@
+usecase
+  actor Admin
+  actor Robot@{ icon: "server" }
+  actor Odd@{ icon: "fa:user" }
+  systemBoundary pay["Payment service"]@{ type: package }
+    Refund("Give money back")@{ business: true }
+    Check("Check the request")
+    Log
+  end
+  systemBoundary "Other system"
+    Archive
+  end
+  Admin opens@-- "starts" ---> Refund
+  Robot --x Check
+  Odd <-- Log
+  Refund ..> : include Check
+  Refund -- Archive
+  json Payload@{ "id": 17, "address": {"city": "Ulm", "zip": null}, "items": [{"name": "Book"}, {"name": "Pen"}], "tags": [] }
+  Refund --> Payload
+  style opens stroke:#dc2626,stroke-width:2px
+  Check --> Check

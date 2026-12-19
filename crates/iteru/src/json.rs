@@ -15,7 +15,7 @@ use crate::model::{
     AgentFlow, Architecture, Blocks, C4, ClassDiagram, Cynefin, DataTree, Diagram, Document, Er,
     EventModel, FORMAT_VERSION, Flowchart, Gantt, GitGraph, Ishikawa, Journey, KINDS, Kanban, Meta,
     Mindmap, Packet, Pie, Quadrant, Radar, Railroad, Requirements, Sankey, Sequence, StateDiagram,
-    Timeline, TreeView, Treemap, Venn, Wardley, XyChart,
+    Timeline, TreeView, Treemap, UseCases, Venn, Wardley, XyChart,
 };
 use crate::validate;
 
@@ -235,6 +235,7 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         "gitgraph" => Diagram::GitGraph(decode::<GitGraph>(rest)?),
         "requirement" => Diagram::Requirement(decode::<Requirements>(rest)?),
         "c4" => Diagram::C4(decode::<C4>(rest)?),
+        "usecase" => Diagram::UseCase(decode::<UseCases>(rest)?),
         "data" => Diagram::Data(decode::<DataTree>(rest)?),
         "agentflow" => Diagram::AgentFlow(decode::<AgentFlow>(rest)?),
         "swimlane" => Diagram::Swimlane(decode::<Flowchart>(rest)?),
@@ -308,6 +309,7 @@ pub fn to_json(doc: &Document) -> String {
         Diagram::GitGraph(d) => write(doc, d),
         Diagram::Requirement(d) => write(doc, d),
         Diagram::C4(d) => write(doc, d),
+        Diagram::UseCase(d) => write(doc, d),
         Diagram::Data(d) => write(doc, d),
         Diagram::AgentFlow(d) => write(doc, d),
         Diagram::Swimlane(d) => write(doc, d),
@@ -387,6 +389,7 @@ pub fn schema() -> String {
         kind_schema::<GitGraph>("gitgraph", &mut defs),
         kind_schema::<Requirements>("requirement", &mut defs),
         kind_schema::<C4>("c4", &mut defs),
+        kind_schema::<UseCases>("usecase", &mut defs),
         kind_schema::<DataTree>("data", &mut defs),
         kind_schema::<AgentFlow>("agentflow", &mut defs),
         kind_schema::<Flowchart>("swimlane", &mut defs),

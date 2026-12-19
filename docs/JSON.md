@@ -10,7 +10,7 @@ The rules are the same everywhere:
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
   `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
   `kanban`, `treemap`, `sankey`, `mindmap`,
-  `gitgraph`, `requirement`, `c4`, `block`, `architecture`, `treeview`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley`, `railroad`, `swimlane`, `agentflow` or `data`.
+  `gitgraph`, `requirement`, `c4`, `block`, `architecture`, `treeview`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley`, `railroad`, `swimlane`, `agentflow`, `data` or `usecase`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -36,7 +36,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block`, `architecture`, `treeView`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley`, `railroad` and `json`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block`, `architecture`, `treeView`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley`, `railroad`, `json` and `usecase`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -1354,6 +1354,49 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   `direction`, `classDef`, `class`, `style` and `path@{ view: collapsed }`
   come before the data. YAML tags (`!!str`) and keys that start with `?` are
   refused; anchors, aliases and `<<` are followed.
+
+## Use case diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "usecase",
+  "direction": "LR",
+  "actors": [
+    {"id": "customer", "label": "Customer"},
+    {"id": "clerk", "label": "Clerk", "type": "hollow", "stereotype": "Employee"}
+  ],
+  "usecases": [
+    {"id": "order", "label": "Place an order"},
+    {"id": "pay", "label": "Pay"}
+  ],
+  "boundaries": [{"id": "shop", "label": "The shop", "members": ["order", "pay"]}],
+  "notes": [{"for": "pay", "text": "By card only"}],
+  "relations": [
+    {"from": "customer", "to": "order", "arrow_end": "arrow", "label": "any time"},
+    {"from": "order", "to": "pay", "type": "include"}
+  ]
+}
+```
+
+- An actor has the `type` `normal` (default), `hollow` or `awesome`, or an
+  `icon`: one of the pictures of the [architecture diagram](#architecture-diagram).
+  Other names give a box with the name.
+- A use case has the `shape` `ellipse` (default) or `rect`.
+- Both take `stereotype`, and `business: true` for the slash of a business
+  model (not with an icon, `awesome` or `rect`).
+- A boundary holds actors and use cases and has the `type` `rect` (default)
+  or `package`.
+- `tables` show data: `{"id": "order1", "data": {"id": 17}}`, with a line for
+  each value and its path.
+- A relation has the `type` `association` (default), `include`, `extend` or
+  `generalization`. Only an association takes `label`, `arrow_start` and
+  `arrow_end`; they are `none` unless given. `length` is as for edges of a
+  flowchart.
+- Actors, use cases, boundaries, tables and relations take `classes` and
+  `style`.
+- In Mermaid text a key written twice in a table is refused, and how fast an
+  edge moves is read and not used.
 
 ## The scene
 

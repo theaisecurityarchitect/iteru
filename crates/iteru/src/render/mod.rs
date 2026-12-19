@@ -38,6 +38,7 @@ mod state;
 mod timeline;
 mod treemap;
 mod treeview;
+mod usecase;
 mod venn;
 mod wardley;
 mod xychart;
@@ -76,6 +77,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Swimlane(d) => flowchart::draw_lanes(d, &cfg, limits, &deadline)?,
         Diagram::AgentFlow(d) => agentflow::draw(d, &cfg, limits, &deadline)?,
         Diagram::Data(d) => data::draw(d, &cfg, &doc.meta.config, limits, &deadline)?,
+        Diagram::UseCase(d) => usecase::draw(d, &cfg, &doc.meta.config, limits, &deadline)?,
         Diagram::C4(d) => c4::draw(d, &cfg, &doc.meta.config, limits, &deadline)?,
         Diagram::Requirement(r) => requirement::draw(r, &cfg, limits, &deadline)?,
         Diagram::GitGraph(g) => gitgraph::draw(g, &cfg, &doc.meta.config, &deadline)?,

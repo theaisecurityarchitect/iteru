@@ -30,6 +30,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/gitgraph.mmd"),
     include_str!("fixtures/requirement.mmd"),
     include_str!("fixtures/c4.mmd"),
+    include_str!("fixtures/usecase.mmd"),
     include_str!("fixtures/data.mmd"),
     include_str!("fixtures/zenuml.mmd"),
     include_str!("fixtures/agentflow.mmd"),
@@ -750,6 +751,13 @@ fn mutated_diagrams_do_no_harm() {
         "- *x\n",
         "{\"a\": [1, {\"b\": null}]}\n",
         "k: |\n  text\n",
+        "usecase\n",
+        "actor A(\"B\")@{ type: hollow } <<C>>\n",
+        "systemBoundary s[\"T\"]@{ type: package }\n",
+        "A ..> : include B\n",
+        "A e@-- \"x\" ---> B\n",
+        "json P@{\"a\": [1]}\n",
+        "note for A \"`x`\"\n",
         "C4Context\n",
         "C4Deployment\n",
         "Person(a, \"A\")\n",
@@ -3137,6 +3145,99 @@ fn data_keeps_to_the_limits() {
         for head in ["yaml\n", "yaml\na: ", "yaml\n[", "yaml\n\"", "json\n"] {
             let _ = survive(
                 &format!("{head}{}", piece.repeat(30_000)),
+                &Limits::default(),
+            );
+        }
+    }
+}
+
+#[test]
+fn use_cases_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_edges: 1,
+        max_depth: 3,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("usecase\n{body}"), &few);
+    is_limit(read("A\nB\nC"), "actors");
+    is_limit(read("A --> B\nB --> A"), "relations");
+    is_limit(read("json A@{\"a\":[[[1]]]}"), "nesting");
+    is_limit(
+        read(&format!("json A@{{\"a\":[{}1]}}", "1,".repeat(40))),
+        "values",
+    );
+    all_refused(
+        "usecase",
+        &[
+            (
+                r#""actors":[{"id":"a"}],"usecases":[{"id":"a"}]"#,
+                "/usecases/0/id",
+            ),
+            (
+                r#""actors":[{"id":"a","icon":"x","business":true}]"#,
+                "/actors/0/icon",
+            ),
+            (
+                r#""actors":[{"id":"a","type":"awesome","business":true}]"#,
+                "/actors/0/business",
+            ),
+            (
+                r#""usecases":[{"id":"a","shape":"rect","business":true}]"#,
+                "/usecases/0/business",
+            ),
+            (
+                r#""boundaries":[{"id":"a","members":["b"]}]"#,
+                "/boundaries/0/members/0",
+            ),
+            (
+                r#""boundaries":[{"id":"a","members":["a"]}]"#,
+                "/boundaries/0/members/0",
+            ),
+            (
+                r#""usecases":[{"id":"u"}],"boundaries":[{"id":"a","members":["u"]},{"id":"b","members":["u"]}]"#,
+                "/boundaries/1/members/0",
+            ),
+            (r#""tables":[{"id":"t","data":[1]}]"#, "/tables/0/data"),
+            (r#""notes":[{"for":"x","text":"y"}]"#, "/notes/0/for"),
+            (
+                r#""actors":[{"id":"a"}],"usecases":[{"id":"u"}],"relations":[{"from":"a","to":"u","type":"include"}]"#,
+                "/relations/0",
+            ),
+            (
+                r#""actors":[{"id":"a"}],"usecases":[{"id":"u"}],"relations":[{"from":"a","to":"u","type":"generalization"}]"#,
+                "/relations/0",
+            ),
+            (
+                r#""usecases":[{"id":"u"}],"relations":[{"from":"u","to":"u","type":"extend","label":"x"}]"#,
+                "/relations/0",
+            ),
+            (
+                r#""usecases":[{"id":"u"}],"relations":[{"from":"u","to":"u","length":99}]"#,
+                "/relations/0/length",
+            ),
+        ],
+    );
+    for piece in [
+        "A --> ",
+        "--",
+        "actor ",
+        "A@{",
+        "(\"",
+        "<<",
+        ":::",
+        "\"`",
+        "json P@{",
+        "systemBoundary b\n",
+        "end\n",
+        "A -- ",
+        "x--",
+        "[",
+        "note for ",
+    ] {
+        for head in ["usecase\n", "usecase\nA", "usecase\nA -- "] {
+            let _ = survive(
+                &format!("{head}{}", piece.repeat(20_000)),
                 &Limits::default(),
             );
         }

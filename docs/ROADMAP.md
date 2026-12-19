@@ -78,7 +78,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Railroad diagram: EBNF (W3C and ISO), ABNF, PEG and calls, long rules in several rows
 - [x] Swimlanes: a flowchart in lanes, level or upright, with frames in lanes
 - [x] Tree view: set in or drawn with lines, descriptions, highlights, icons for files and folders
-- [ ] Use case diagram
+- [x] Use case diagram: three kinds of actors and pictures, business marks, stereotypes, boundaries, includes, extends and generalizations, notes, tables of data
 - [x] Venn diagram: sets and overlaps of given sizes, texts in each part, styles
 - [x] Wardley map: components, anchors, links with flows, evolution, pipelines, stages, notes, annotations, forces; names look for a free place
 - [ ] Any kind added to Mermaid since this list was checked (last check: Mermaid 13.0, December 2026)

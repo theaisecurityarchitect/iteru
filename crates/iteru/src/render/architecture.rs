@@ -30,7 +30,7 @@ fn way(s: ArchSide) -> Way {
 const BLUE: u32 = 0x087ebf;
 
 /// Draws one of the known pictures in white, or the name of an unknown one.
-fn picture(name: Option<&str>, r: &Rect, out: &mut Vec<Item>) {
+pub(super) fn picture(name: Option<&str>, r: &Rect, out: &mut Vec<Item>) {
     let ink = Color::WHITE;
     out.push(Item::Shape(Shape::rect(
         *r,
