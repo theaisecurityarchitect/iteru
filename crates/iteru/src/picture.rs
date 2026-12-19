@@ -292,7 +292,8 @@ impl Picture {
 }
 
 fn png_size(data: &[u8]) -> Option<(u32, u32)> {
-    if data.get(8..16)? != b"\0\0\0\x0dIHDR" {
+    // The part with the size has to be there whole, with its checksum.
+    if !data.get(8..33)?.starts_with(b"\0\0\0\x0dIHDR") {
         return None;
     }
     let at = |i: usize| Some(u32::from_be_bytes(data.get(i..i + 4)?.try_into().ok()?));
@@ -592,6 +593,9 @@ mod tests {
         assert!(Picture::new(&[0xff, 0xd8, 0xff, 0xc0, 0, 17]).is_err());
         let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
         png.extend([0, 0, 0, 9, 0, 0, 0, 9, 8, 6, 0, 0, 0]);
+        // Without its checksum the first part is not whole.
+        assert!(Picture::new(&png).is_err());
+        png.extend([0; 4]);
         let p = Picture::new(&png).unwrap();
         assert_eq!((p.width(), p.height()), (9, 9));
         assert!(p.pixels(1000).is_none());
