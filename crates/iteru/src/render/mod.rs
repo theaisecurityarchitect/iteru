@@ -27,6 +27,7 @@ mod packet;
 mod pie;
 mod quadrant;
 mod radar;
+mod railroad;
 mod requirement;
 mod sankey;
 mod sequence;
@@ -68,6 +69,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Cynefin(d) => cynefin::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::EventModel(d) => eventmodeling::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Wardley(d) => wardley::draw(d, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Railroad(d) => railroad::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::C4(d) => c4::draw(d, &cfg, &doc.meta.config, limits, &deadline)?,
         Diagram::Requirement(r) => requirement::draw(r, &cfg, limits, &deadline)?,
         Diagram::GitGraph(g) => gitgraph::draw(g, &cfg, &doc.meta.config, &deadline)?,

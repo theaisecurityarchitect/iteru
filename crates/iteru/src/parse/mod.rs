@@ -29,6 +29,7 @@ mod packet;
 mod pie;
 mod quadrant;
 mod radar;
+mod railroad;
 mod requirement;
 mod sankey;
 mod sequence;
@@ -756,6 +757,13 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("venn", Some("venn")),
     ("cynefin", Some("cynefin")),
     ("wardley", Some("wardley")),
+    ("railroad", Some("railroad")),
+    ("railroad-ebnf", Some("railroad")),
+    ("railroad-ebnf-beta", Some("railroad")),
+    ("railroad-abnf", Some("railroad")),
+    ("railroad-abnf-beta", Some("railroad")),
+    ("railroad-peg", Some("railroad")),
+    ("railroad-peg-beta", Some("railroad")),
     ("C4Context", Some("c4")),
     ("C4Container", Some("c4")),
     ("C4Component", Some("c4")),
@@ -779,7 +787,7 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("ishikawa-beta", Some("ishikawa")),
     ("treeView-beta", Some("treeview")),
     ("wardley-beta", Some("wardley")),
-    ("railroad-beta", None),
+    ("railroad-beta", Some("railroad")),
     ("usecase", None),
     ("swimlane", None),
     ("cynefin-beta", Some("cynefin")),
@@ -825,6 +833,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("packet"))) => packet::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("kanban"))) => kanban::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("c4"))) => c4::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("railroad"))) => railroad::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("wardley"))) => wardley::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("eventmodeling"))) => {
             eventmodeling::parse(&mut c, &mut meta, limits, &mut marks)?
@@ -848,7 +857,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block, architecture, treeView, ishikawa, venn, cynefin, eventmodeling, wardley and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
+                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block, architecture, treeView, ishikawa, venn, cynefin, eventmodeling, wardley, railroad and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
                     ),
             ));
         }

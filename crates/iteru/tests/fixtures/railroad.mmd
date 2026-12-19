@@ -1,0 +1,8 @@
+railroad-ebnf
+title "Numbers and lists"
+sign = "+" | "-" ;
+number = sign? digit+ ( "." digit+ )? ( ( "e" | "E" ) sign? digit+ )? ;
+identifier = letter ( letter | digit | "_" )* ;
+list = "[" , [ item , { "," , item } ] , "]" , ? end of line ? ;
+word = letter - "x" , 3 * digit ;
+statement = "SELECT" ( "DISTINCT" | "ALL" )? column ( "," column )* "FROM" table ( "WHERE" condition )? ( "GROUP BY" column )? ( "ORDER BY" column ( "ASC" | "DESC" )? )? ( "LIMIT" number )? ";" ;

@@ -913,6 +913,57 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn railroad(&mut self, d: &crate::model::Railroad) -> Result<()> {
+        use crate::model::TrackType;
+        let mut count = d.rules.len();
+        Limits::check("the number of rules", count, self.limits.max_nodes)?;
+        let mut todo: Vec<(&crate::model::Track, String, usize)> = Vec::new();
+        for (i, r) in d.rules.iter().enumerate() {
+            let path = format!("/rules/{i}");
+            self.id(&format!("{path}/name"), &r.name);
+            for (j, t) in r.items.iter().enumerate() {
+                todo.push((t, format!("{path}/items/{j}"), 1));
+            }
+            while let Some((t, path, depth)) = todo.pop() {
+                count += 1;
+                Limits::check("the number of parts", count, self.limits.max_nodes)?;
+                Limits::check("the nesting of parts", depth, self.limits.max_depth)?;
+                self.opt_label(&format!("{path}/text"), t.text.as_ref())?;
+                let leaf = matches!(
+                    t.kind,
+                    TrackType::Terminal | TrackType::Nonterminal | TrackType::Special
+                );
+                if leaf && t.text.is_none() {
+                    let m = format!("a {} has a text", t.kind.as_str());
+                    self.problem(format!("{path}/text"), m, None);
+                }
+                // A sequence without parts is a way past the others.
+                if t.kind != TrackType::Sequence && leaf != t.items.is_empty() {
+                    let m = if leaf {
+                        format!("a {} has no parts", t.kind.as_str())
+                    } else {
+                        format!("a {} needs at least one part", t.kind.as_str())
+                    };
+                    self.problem(format!("{path}/items"), m, None);
+                }
+                if t.kind != TrackType::Repeat && (t.min.is_some() || t.max.is_some()) {
+                    self.problem(path.clone(), "only a repeat has min and max".into(), None);
+                }
+                if t.max.is_some_and(|m| m == 0 || m < t.min.unwrap_or(1)) {
+                    self.problem(
+                        format!("{path}/max"),
+                        "the most is at least 1 and not below min".into(),
+                        None,
+                    );
+                }
+                for (j, t) in t.items.iter().enumerate() {
+                    todo.push((t, format!("{path}/items/{j}"), depth + 1));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn c4(&mut self, d: &crate::model::C4) -> Result<()> {
         let l = self.limits;
         Limits::check(
@@ -2403,6 +2454,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::GitGraph(g) => c.gitgraph(g, &doc.meta.config)?,
         Diagram::Requirement(r) => c.requirement(r)?,
         Diagram::C4(d) => c.c4(d)?,
+        Diagram::Railroad(d) => c.railroad(d)?,
         Diagram::Wardley(d) => c.wardley(d)?,
         Diagram::EventModel(d) => c.eventmodeling(d)?,
         Diagram::Cynefin(d) => c.cynefin(d)?,

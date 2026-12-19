@@ -2777,6 +2777,74 @@ pub struct Wardley {
 }
 
 // ---------------------------------------------------------------------------
+// Railroad diagram
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// What a part of a railroad diagram is.
+    pub enum TrackType {
+        /// Characters that are written as they are.
+        Terminal = "terminal",
+        /// The name of a rule.
+        Nonterminal = "nonterminal",
+        /// Something said in words.
+        Special = "special",
+        /// One part after another.
+        Sequence = "sequence",
+        /// One of the parts.
+        Choice = "choice",
+        /// The parts or nothing.
+        Optional = "optional",
+        /// The parts several times.
+        Repeat = "repeat",
+        /// The parts in a frame with a text on it, such as `but not`.
+        Group = "group",
+    }
+}
+
+/// A part of a rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Track {
+    /// What it is.
+    #[serde(rename = "type")]
+    pub kind: TrackType,
+    /// The text of a terminal, a nonterminal, a special part or a group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The parts of the others. Where one is meant, several are a sequence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Track>,
+    /// How often a repeat runs at least. 1 by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<u32>,
+    /// How often a repeat runs at most. Any number by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+}
+
+/// A rule of a grammar.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RailRule {
+    /// Its name.
+    pub name: String,
+    /// What it stands for. Several parts are a sequence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Track>,
+}
+
+/// A railroad diagram: the rules of a grammar as tracks. Every way along
+/// the track is something the rule allows.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Railroad {
+    /// The rules, drawn below one another.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<RailRule>,
+}
+
+// ---------------------------------------------------------------------------
 // Sankey diagram
 // ---------------------------------------------------------------------------
 
@@ -3066,6 +3134,8 @@ pub enum Diagram {
     Requirement(Requirements),
     /// A C4 diagram.
     C4(C4),
+    /// A railroad diagram.
+    Railroad(Railroad),
     /// A Wardley map.
     Wardley(Wardley),
     /// An event model.
@@ -3106,6 +3176,7 @@ pub const KINDS: &[&str] = &[
     "gitgraph",
     "requirement",
     "c4",
+    "railroad",
     "wardley",
     "eventmodeling",
     "cynefin",
@@ -3140,6 +3211,7 @@ impl Diagram {
             Self::GitGraph(_) => "gitgraph",
             Self::Requirement(_) => "requirement",
             Self::C4(_) => "c4",
+            Self::Railroad(_) => "railroad",
             Self::Wardley(_) => "wardley",
             Self::EventModel(_) => "eventmodeling",
             Self::Cynefin(_) => "cynefin",

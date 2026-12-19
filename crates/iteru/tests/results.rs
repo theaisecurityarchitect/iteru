@@ -35,6 +35,7 @@ const VENN: &str = include_str!("fixtures/venn.mmd");
 const CYNEFIN: &str = include_str!("fixtures/cynefin.mmd");
 const EVENTMODELING: &str = include_str!("fixtures/eventmodeling.mmd");
 const WARDLEY: &str = include_str!("fixtures/wardley.mmd");
+const RAILROAD: &str = include_str!("fixtures/railroad.mmd");
 const C4: &str = include_str!("fixtures/c4.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
@@ -60,6 +61,7 @@ const ALL: &[(&str, &str)] = &[
     ("gitgraph", GITGRAPH),
     ("requirement", REQUIREMENT),
     ("c4", C4),
+    ("railroad", RAILROAD),
     ("wardley", WARDLEY),
     ("eventmodeling", EVENTMODELING),
     ("cynefin", CYNEFIN),
@@ -2678,5 +2680,52 @@ fn wardley_map_shows_what_was_written() {
     sound(
         "wardley\ncomponent A [0.5, 0.5]\ncomponent B [0.5, 0.5]\nA -> B\nevolve A 0.5\nA -.- (0.5, 0.5)",
         &["A", "B"],
+    );
+}
+
+#[test]
+fn railroad_diagram_shows_what_was_written() {
+    let scene = sound(
+        RAILROAD,
+        &[
+            "Numbers and lists",
+            "sign",
+            "identifier",
+            "digit",
+            "end of line",
+            "but not",
+            "3 times",
+            "DISTINCT",
+            "LIMIT",
+            "condition",
+        ],
+    );
+    words_apart(&scene);
+    let boxes = boxes_of(&scene, Role::Node);
+    for (i, a) in boxes.iter().enumerate() {
+        for b in &boxes[i + 1..] {
+            assert!(apart(a.1, b.1), "{:?} and {:?} overlap", a.1, b.1);
+        }
+    }
+    // The long rule goes on in another row.
+    assert!(word(&scene, "LIMIT").y > word(&scene, "SELECT").y + 50.0);
+    assert!(scene.width < 1000.0);
+    // Four ways to write the same.
+    let limits = Limits::default();
+    let one = iteru::read("railroad-ebnf\na = \"x\" ( b | c )* d? ;", &limits).unwrap();
+    for other in [
+        "railroad-abnf\na = \"x\" *( b / c ) [ d ] ;",
+        "railroad-peg\na <- \"x\" ( b / c )* d? ;",
+        "railroad\na = sequence(terminal(\"x\"), zeroOrMore(choice(nonterminal(\"b\"), nonterminal(\"c\"))), optional(nonterminal(\"d\"))) ;",
+    ] {
+        assert_eq!(
+            iteru::read(other, &limits).unwrap().diagram,
+            one.diagram,
+            "{other}"
+        );
+    }
+    sound(
+        r#"{"iteru":1,"kind":"railroad","rules":[{"name":"a"}]}"#,
+        &["a"],
     );
 }

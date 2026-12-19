@@ -74,7 +74,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Event modeling: frames in lanes, namespaces, data in frames and in blocks, edges as written or by what can be the cause
 - [x] Ishikawa (fishbone): causes of causes to any depth, bones above and below the spine
 - [ ] JSON and YAML as a diagram
-- [ ] Railroad diagram
+- [x] Railroad diagram: EBNF (W3C and ISO), ABNF, PEG and calls, long rules in several rows
 - [ ] Swimlanes
 - [x] Tree view: set in or drawn with lines, descriptions, highlights, icons for files and folders
 - [ ] Use case diagram

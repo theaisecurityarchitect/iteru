@@ -30,6 +30,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/gitgraph.mmd"),
     include_str!("fixtures/requirement.mmd"),
     include_str!("fixtures/c4.mmd"),
+    include_str!("fixtures/railroad.mmd"),
     include_str!("fixtures/wardley.mmd"),
     include_str!("fixtures/eventmodeling.mmd"),
     include_str!("fixtures/cynefin.mmd"),
@@ -717,6 +718,14 @@ fn mutated_diagrams_do_no_harm() {
         "pipeline A {\ncomponent B [0.5]\n}\n",
         "annotation 1,[0.5, 0.5] \"x\"\n",
         "evolve A 0.7\n",
+        "railroad-ebnf\n",
+        "railroad-abnf\n",
+        "railroad-peg\n",
+        "railroad\n",
+        "a = b? | { c } ;\n",
+        "a <- !b / [c] ;\n",
+        "a = sequence(terminal(\"x\")) ;\n",
+        "a =/ 2*3b ;\n",
         "C4Context\n",
         "C4Deployment\n",
         "Person(a, \"A\")\n",
@@ -2881,4 +2890,60 @@ fn wardley_maps_keep_to_the_limits() {
         src.push_str(&format!("c{} +'x'> c{}\n", i % 600, (i * 7 + 1) % 600));
     }
     let _ = survive(&src.replace("c99 +'x'> c94\n", ""), &Limits::default());
+}
+
+#[test]
+fn railroad_diagrams_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 6,
+        max_depth: 4,
+        max_label_chars: 10,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("railroad-ebnf\n{body}"), &few);
+    is_limit(read("a = b c d e f g h ;"), "number of parts");
+    is_limit(read("a = \"12345678901\" ;"), "length of");
+    let limits = Limits::default();
+    for (head, open, close) in [
+        ("railroad-ebnf\na = ", "(", ")"),
+        ("railroad-ebnf\na = ", "[", "]"),
+        ("railroad-ebnf\na = ", "{", "}"),
+        ("railroad-peg\na <- ", "!", ""),
+        ("railroad\na = ", "optional(", ")"),
+    ] {
+        let many = format!("{head}{}b{}", open.repeat(900), close.repeat(900));
+        is_limit(draw(&many, &limits), "nesting");
+    }
+    is_limit(
+        draw(
+            &format!("railroad-ebnf\na = b{} ;", "?".repeat(900)),
+            &limits,
+        ),
+        "nesting",
+    );
+    all_refused(
+        "railroad",
+        &[
+            (
+                r#""rules":[{"name":"a","items":[{"type":"terminal"}]}]"#,
+                "/rules/0/items/0/text",
+            ),
+            (
+                r#""rules":[{"name":"a","items":[{"type":"choice"}]}]"#,
+                "/rules/0/items/0/items",
+            ),
+            (
+                r#""rules":[{"name":"a","items":[{"type":"repeat","min":3,"max":2,"items":[{"type":"terminal","text":"x"}]}]}]"#,
+                "/rules/0/items/0/max",
+            ),
+            (
+                r#""rules":[{"name":"a","items":[{"type":"terminal","text":"x","min":2}]}]"#,
+                "only a repeat",
+            ),
+        ],
+    );
+    let many: String = (0..900).map(|i| format!("w{i} | ")).collect();
+    let _ = survive(&format!("railroad-ebnf\na = {many} z ;"), &limits);
+    let many: String = (0..900).map(|i| format!("w{i}? ")).collect();
+    let _ = survive(&format!("railroad-ebnf\na = {many} ;"), &limits);
 }

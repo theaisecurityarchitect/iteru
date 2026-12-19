@@ -10,7 +10,7 @@ The rules are the same everywhere:
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
   `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
   `kanban`, `treemap`, `sankey`, `mindmap`,
-  `gitgraph`, `requirement`, `c4`, `block`, `architecture`, `treeview`, `ishikawa`, `venn`, `cynefin`, `eventmodeling` or `wardley`.
+  `gitgraph`, `requirement`, `c4`, `block`, `architecture`, `treeview`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley` or `railroad`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -36,7 +36,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block`, `architecture`, `treeView`, `ishikawa`, `venn`, `cynefin`, `eventmodeling` and `wardley`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block`, `architecture`, `treeView`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley` and `railroad`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -1217,6 +1217,38 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - `width` (1100) and `height` (600) may also be set in the group `wardley`,
   with `fontSize`.
 - From Mermaid text, `wardley` or `wardley-beta` starts the map.
+
+## Railroad diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "railroad",
+  "rules": [
+    {"name": "number", "items": [
+      {"type": "optional", "items": [{"type": "terminal", "text": "-"}]},
+      {"type": "repeat", "items": [{"type": "nonterminal", "text": "digit"}]}
+    ]}
+  ]
+}
+```
+
+- Each rule has a `name` and `items`, one after another. A long rule goes on
+  in the next row.
+- `terminal`, `nonterminal` and `special` have a `text`: characters as they
+  are, the name of a rule, or something said in words.
+- The others have `items`. In a `choice` each is a way of its own; in
+  `sequence`, `optional`, `repeat` and `group` they follow one another. An
+  empty `sequence` in a `choice` is a way past the others.
+- A `repeat` runs at least once, or `min` and at most `max` times. With
+  `"min": 0` there is a way past it.
+- A `group` draws a frame with its `text` around its parts.
+- The settings in the group `railroad` are `fontSize` and `maxWidth` (900).
+- From Mermaid text, the first word names the notation: `railroad-ebnf`
+  (W3C and ISO), `railroad-abnf`, `railroad-peg`, or `railroad` with calls
+  such as `sequence(terminal("a"), nonterminal("b"))`. In ABNF a `;` ends a
+  rule or starts a comment; what follows on the line is a comment unless it
+  is a rule.
 
 ## The scene
 
