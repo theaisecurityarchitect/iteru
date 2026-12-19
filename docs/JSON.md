@@ -10,7 +10,7 @@ The rules are the same everywhere:
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
   `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
   `kanban`, `treemap`, `sankey`, `mindmap`,
-  `gitgraph`, `requirement`, `c4`, `block`, `architecture`, `treeview`, `ishikawa`, `venn` or `cynefin`.
+  `gitgraph`, `requirement`, `c4`, `block`, `architecture`, `treeview`, `ishikawa`, `venn`, `cynefin`, `eventmodeling` or `wardley`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -36,7 +36,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block`, `architecture`, `treeView`, `ishikawa`, `venn` and `cynefin`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block`, `architecture`, `treeView`, `ishikawa`, `venn`, `cynefin`, `eventmodeling` and `wardley`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -1147,6 +1147,76 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - From Mermaid text, `cynefin` or `cynefin-beta` starts the diagram, with the
   name of a domain, its texts in quotes below it, and
   `complex --> complicated : "Text"`.
+
+## Event model
+
+```json
+{
+  "iteru": 1,
+  "kind": "eventmodeling",
+  "frames": [
+    {"id": "01", "type": "ui", "name": "Cart"},
+    {"id": "02", "type": "command", "name": "Add item", "data": "id: 17\\ncount: 2"},
+    {"id": "03", "type": "event", "name": "Item added", "namespace": "Shop"},
+    {"id": "04", "type": "readmodel", "name": "Items", "from": ["03"]}
+  ]
+}
+```
+
+- `frames` stand from left to right in the order of time. `type` is `ui`,
+  `processor`, `command`, `readmodel` or `event`, and gives the lane and the
+  colour. Each `namespace` has lanes of its own.
+- `data` is shown below the name, line by line. `data_type` is kept and not
+  drawn.
+- `from` lists the frames a frame follows from. Without it, Iteru joins it to
+  the last one before it that can be its cause: a command follows from a
+  screen or a processor, an event from a command, a read model from an event,
+  a screen from a read model, a processor from an event or a read model.
+  `"reset": true` starts anew, so that nothing before it counts.
+- The settings in the group `eventmodeling` are `fontSize` and
+  `wrappingWidth`.
+- From Mermaid text, `eventmodeling` starts the model, with
+  `tf 01 ui Cart`, `rf` for a new start, `{ data }` or `[[Name]]` behind a
+  frame, `->> 01` for `from`, and `data Name { … }`.
+
+## Wardley map
+
+```json
+{
+  "iteru": 1,
+  "kind": "wardley",
+  "components": [
+    {"name": "Guest", "type": "anchor", "visibility": 0.95, "evolution": 0.6},
+    {"name": "Cup of tea", "visibility": 0.8, "evolution": 0.6},
+    {"name": "Kettle", "visibility": 0.4, "evolution": 0.35, "evolve_to": 0.6,
+     "sourcing": "buy", "inertia": true}
+  ],
+  "links": [
+    {"from": "Guest", "to": "Cup of tea"},
+    {"from": "Cup of tea", "to": "Kettle", "label": "boils", "flow": "forward"}
+  ],
+  "notes": [{"text": "Soon standard", "visibility": 0.3, "evolution": 0.5}]
+}
+```
+
+- Places are given as `visibility`, from 0 at the bottom to 1 at the top, and
+  `evolution`, from 0 at the left to 1 at the right.
+- A component has a `name` and may have `evolve_to` (a red arrow), `trend`
+  (an arrow to any place), `sourcing` (`build`, `buy`, `outsource` or
+  `market`), `inertia` and a `pipeline`: parts with a `name` and an
+  `evolution` in a box below it. An `anchor` is a name alone. Names look for a
+  free place unless `label_offset` gives one: `[right, down]`.
+- A link joins two components or parts by name. `flow` is `forward`, `back`
+  or `both`; `dashed` is true or false.
+- `stages` are strips from left to right with a `name`, a second name in
+  `note`, and where they end in `until`.
+- `notes` are texts. `annotations` are numbers on the map, each with a
+  `number`, a `text` and places in `at`; the texts stand in a list, at
+  `annotations_at` if that is given. `forces` are thick arrows, of the type
+  `accelerator` or `deaccelerator`.
+- `width` (1100) and `height` (600) may also be set in the group `wardley`,
+  with `fontSize`.
+- From Mermaid text, `wardley` or `wardley-beta` starts the map.
 
 ## The scene
 

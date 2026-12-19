@@ -15,6 +15,7 @@ mod class;
 mod cynefin;
 pub mod draw;
 mod er;
+mod eventmodeling;
 mod flowchart;
 mod gantt;
 mod gitgraph;
@@ -34,6 +35,7 @@ mod timeline;
 mod treemap;
 mod treeview;
 mod venn;
+mod wardley;
 mod xychart;
 
 /// Draws a diagram.
@@ -64,6 +66,8 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Ishikawa(d) => ishikawa::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Venn(d) => venn::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Cynefin(d) => cynefin::draw(d, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::EventModel(d) => eventmodeling::draw(d, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Wardley(d) => wardley::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::C4(d) => c4::draw(d, &cfg, &doc.meta.config, limits, &deadline)?,
         Diagram::Requirement(r) => requirement::draw(r, &cfg, limits, &deadline)?,
         Diagram::GitGraph(g) => gitgraph::draw(g, &cfg, &doc.meta.config, &deadline)?,

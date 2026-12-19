@@ -1,0 +1,46 @@
+wardley
+title Software Platform Strategy
+size [1100, 800]
+
+evolution Genesis / Concept@0.25 -> Custom / Emerging@0.5 -> Product / Converging@0.75 -> Commodity / Accepted@1.0
+
+anchor Customer [0.90, 0.95]
+
+component "Mobile App" [0.80, 0.85] (build)
+component "Web App" [0.75, 0.80] label [-60, 10] (build)
+component "API Gateway" [0.70, 0.65] (buy)
+component "Auth Service" [0.60, 0.55] (outsource)
+component "Database" [0.50, 0.45] (buy) (inertia)
+component "Cloud Platform" [0.30, 0.95] (market)
+component Storage [0.2, 0.5]
+
+Customer -> "Mobile App"
+Customer -> "Web App"
+"Mobile App" -> "API Gateway"
+"Web App" -> "API Gateway"
+"API Gateway" +'tokens'> "Auth Service"
+"API Gateway" -> "Database"
+"Database" +<> "Cloud Platform"
+"Database" -.-> "SQL DB"; keeps
+Storage -.- (0.7, 0.1)
+
+pipeline Storage {
+  component "File System" [0.25]
+  component "SQL DB" [0.50]
+  component "NoSQL" [0.60]
+  component "Cloud DB" [0.80]
+}
+
+evolve "API Gateway" 0.85
+evolve "Database" 0.75
+
+accelerator "Cloud Native" [0.20, 0.85]
+deaccelerator "Legacy Data" [0.45, 0.35]
+
+annotations [0.97, 0.02]
+annotation 1,[0.78, 0.82] "User touchpoints"
+annotation 2,[0.70, 0.60] "Integration layer"
+annotation 3,[[0.50, 0.40],[0.1, 0.1]] "Data persistence"
+
+note "Build mobile-first experience" [0.85, 0.90]
+note "Migrate to cloud-native database" [0.60, 0.50]

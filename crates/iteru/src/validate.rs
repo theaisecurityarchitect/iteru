@@ -746,6 +746,173 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn eventmodeling(&mut self, d: &crate::model::EventModel) -> Result<()> {
+        let l = self.limits;
+        Limits::check("the number of frames", d.frames.len(), l.max_nodes)?;
+        Limits::check(
+            "the number of relations",
+            d.frames.iter().map(|f| f.from.len()).sum(),
+            l.max_edges,
+        )?;
+        let names: HashSet<&str> = d.frames.iter().map(|f| f.id.as_str()).collect();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for (i, f) in d.frames.iter().enumerate() {
+            let path = format!("/frames/{i}");
+            self.id(&format!("{path}/id"), &f.id);
+            if !seen.insert(&f.id) {
+                self.problem(
+                    format!("{path}/id"),
+                    format!("the number \"{}\" is used twice", short(&f.id)),
+                    None,
+                );
+            }
+            self.label(&format!("{path}/name"), &f.name)?;
+            self.opt_label(&format!("{path}/namespace"), f.namespace.as_ref())?;
+            self.opt_label(&format!("{path}/data"), f.data.as_ref())?;
+            self.opt_label(&format!("{path}/data_type"), f.data_type.as_ref())?;
+            for (j, from) in f.from.iter().enumerate() {
+                let path = format!("{path}/from/{j}");
+                if !names.contains(from.as_str()) {
+                    self.unknown(path, "frame", from, &names);
+                } else if *from == f.id {
+                    self.problem(path, "a frame cannot follow from itself".into(), None);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn wardley(&mut self, d: &crate::model::Wardley) -> Result<()> {
+        let l = self.limits;
+        let parts: usize = d.components.iter().map(|c| c.pipeline.len()).sum();
+        let points: usize = d.annotations.iter().map(|a| a.at.len()).sum();
+        Limits::check(
+            "the number of components",
+            d.components.len() + parts,
+            l.max_nodes,
+        )?;
+        Limits::check("the number of links", d.links.len(), l.max_edges)?;
+        Limits::check(
+            "the number of notes, annotations and forces",
+            d.notes.len() + d.annotations.len() + points + d.forces.len(),
+            l.max_nodes,
+        )?;
+        Limits::check("the number of stages", d.stages.len(), 20)?;
+        for (name, v) in [("width", d.width), ("height", d.height)] {
+            if v.is_some_and(|v| !(100.0..=10_000.0).contains(&v)) {
+                self.problem(
+                    format!("/{name}"),
+                    "the size of the map is from 100 to 10000".into(),
+                    None,
+                );
+            }
+        }
+        let place = |c: &mut Self, path: &str, name: &str, v: f64| {
+            if !(0.0..=1.0).contains(&v) {
+                c.problem(
+                    format!("{path}/{name}"),
+                    "a place on the map is from 0 to 1".into(),
+                    None,
+                );
+            }
+        };
+        let mut before = 0.0;
+        for (i, s) in d.stages.iter().enumerate() {
+            let path = format!("/stages/{i}");
+            self.label(&format!("{path}/name"), &s.name)?;
+            self.opt_label(&format!("{path}/note"), s.note.as_ref())?;
+            if let Some(v) = s.until {
+                if !(v > before && v <= 1.0) {
+                    self.problem(
+                        format!("{path}/until"),
+                        "a stage ends after the one before it, at 1 at the latest".into(),
+                        None,
+                    );
+                }
+                before = v;
+            }
+        }
+        let mut names: HashSet<&str> = HashSet::new();
+        for (i, c) in d.components.iter().enumerate() {
+            let path = format!("/components/{i}");
+            let all = std::iter::once((format!("{path}/name"), &c.name)).chain(
+                c.pipeline
+                    .iter()
+                    .enumerate()
+                    .map(|(j, p)| (format!("{path}/pipeline/{j}/name"), &p.name)),
+            );
+            for (path, name) in all {
+                self.id(&path, name);
+                if !names.insert(name) {
+                    let m = format!("the name \"{}\" is used twice", short(name));
+                    self.problem(path, m, None);
+                }
+            }
+            place(self, &path, "visibility", c.visibility);
+            place(self, &path, "evolution", c.evolution);
+            if let Some(v) = c.evolve_to {
+                place(self, &path, "evolve_to", v);
+            }
+            if let Some(t) = &c.trend {
+                place(self, &format!("{path}/trend"), "visibility", t.visibility);
+                place(self, &format!("{path}/trend"), "evolution", t.evolution);
+            }
+            for (j, p) in c.pipeline.iter().enumerate() {
+                place(
+                    self,
+                    &format!("{path}/pipeline/{j}"),
+                    "evolution",
+                    p.evolution,
+                );
+            }
+            if c.label_offset
+                .is_some_and(|o| o.iter().any(|v| !(-2000.0..=2000.0).contains(v)))
+            {
+                self.problem(
+                    format!("{path}/label_offset"),
+                    "a name stands at most 2000 from its point".into(),
+                    None,
+                );
+            }
+        }
+        for (i, e) in d.links.iter().enumerate() {
+            let path = format!("/links/{i}");
+            for (end, name) in [("from", &e.from), ("to", &e.to)] {
+                if !names.contains(name.as_str()) {
+                    self.unknown(format!("{path}/{end}"), "component", name, &names);
+                }
+            }
+            if e.from == e.to {
+                self.problem(path.clone(), "a link joins two things".into(), None);
+            }
+            self.opt_label(&format!("{path}/label"), e.label.as_ref())?;
+        }
+        let mut spots: Vec<(String, f64, f64)> = Vec::new();
+        for (i, n) in d.notes.iter().enumerate() {
+            self.label(&format!("/notes/{i}/text"), &n.text)?;
+            spots.push((format!("/notes/{i}"), n.visibility, n.evolution));
+        }
+        for (i, a) in d.annotations.iter().enumerate() {
+            self.label(&format!("/annotations/{i}/text"), &a.text)?;
+            for (j, p) in a.at.iter().enumerate() {
+                let path = format!("/annotations/{i}/at/{j}");
+                spots.push((path, p.visibility, p.evolution));
+            }
+        }
+        if let Some(p) = &d.annotations_at {
+            spots.push(("/annotations_at".into(), p.visibility, p.evolution));
+        }
+        for (i, f) in d.forces.iter().enumerate() {
+            self.label(&format!("/forces/{i}/text"), &f.text)?;
+            spots.push((format!("/forces/{i}"), f.visibility, f.evolution));
+        }
+        for (path, v, e) in spots {
+            place(self, &path, "visibility", v);
+            place(self, &path, "evolution", e);
+        }
+        Ok(())
+    }
+
     fn c4(&mut self, d: &crate::model::C4) -> Result<()> {
         let l = self.limits;
         Limits::check(
@@ -2236,6 +2403,8 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::GitGraph(g) => c.gitgraph(g, &doc.meta.config)?,
         Diagram::Requirement(r) => c.requirement(r)?,
         Diagram::C4(d) => c.c4(d)?,
+        Diagram::Wardley(d) => c.wardley(d)?,
+        Diagram::EventModel(d) => c.eventmodeling(d)?,
         Diagram::Cynefin(d) => c.cynefin(d)?,
         Diagram::Venn(d) => c.venn(d)?,
         Diagram::Ishikawa(d) => c.ishikawa(d)?,

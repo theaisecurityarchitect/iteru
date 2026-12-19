@@ -33,6 +33,8 @@ const TREEVIEW: &str = include_str!("fixtures/treeview.mmd");
 const ISHIKAWA: &str = include_str!("fixtures/ishikawa.mmd");
 const VENN: &str = include_str!("fixtures/venn.mmd");
 const CYNEFIN: &str = include_str!("fixtures/cynefin.mmd");
+const EVENTMODELING: &str = include_str!("fixtures/eventmodeling.mmd");
+const WARDLEY: &str = include_str!("fixtures/wardley.mmd");
 const C4: &str = include_str!("fixtures/c4.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
@@ -58,6 +60,8 @@ const ALL: &[(&str, &str)] = &[
     ("gitgraph", GITGRAPH),
     ("requirement", REQUIREMENT),
     ("c4", C4),
+    ("wardley", WARDLEY),
+    ("eventmodeling", EVENTMODELING),
     ("cynefin", CYNEFIN),
     ("venn", VENN),
     ("ishikawa", ISHIKAWA),
@@ -2587,4 +2591,92 @@ fn cynefin_diagram_shows_what_was_written() {
     sound(r#"{"iteru":1,"kind":"cynefin"}"#, &["Complex", "Clear"]);
     // The same picture every time, though the lines look drawn by hand.
     assert_eq!(scene_of(CYNEFIN).to_svg(), scene_of(CYNEFIN).to_svg());
+}
+
+#[test]
+fn event_model_shows_what_was_written() {
+    let scene = sound(
+        EVENTMODELING,
+        &[
+            "Adding something to the cart",
+            "CartUI",
+            "AddItem",
+            "avatar_john",
+            "price: number",
+            "count: number",
+            "External",
+            "InventoryProcessor",
+            "UI / Automation",
+            "Events",
+        ],
+    );
+    words_apart(&scene);
+    let boxes = boxes_of(&scene, Role::Node);
+    assert_eq!(boxes.len(), 10);
+    // Time runs to the right, and nothing lies on anything.
+    for (i, a) in boxes.iter().enumerate() {
+        for b in &boxes[i + 1..] {
+            assert!(apart(a.1, b.1), "{} and {} overlap", a.0, b.0);
+            assert!(a.1.center().x < b.1.center().x);
+        }
+    }
+    let y = |n: &str| box_of(&scene, Role::Node, n).center().y;
+    assert!((y("01") - y("07")).abs() < 0.01 && y("01") < y("02") && y("02") < y("03"));
+    assert!(y("03") < y("06"), "namespaces have lanes of their own");
+    let mut edges = Vec::new();
+    groups(&scene.items, Role::Edge, &mut edges);
+    let edges: Vec<&str> = edges.iter().filter_map(|g| g.id.as_deref()).collect();
+    assert_eq!(
+        edges,
+        [
+            "01-02", "02-03", "03-04", "04-05", "06-07", "07-08", "08-09", "03-10", "09-10"
+        ]
+    );
+    sound(r#"{"iteru":1,"kind":"eventmodeling"}"#, &[]);
+}
+
+#[test]
+fn wardley_map_shows_what_was_written() {
+    let scene = sound(
+        WARDLEY,
+        &[
+            "Software Platform Strategy",
+            "Customer",
+            "Mobile App",
+            "Cloud Platform",
+            "tokens",
+            "keeps",
+            "File System",
+            "NoSQL",
+            "Cloud Native",
+            "Legacy Data",
+            "User touchpoints",
+            "Build mobile-first",
+            "Genesis",
+            "Accepted",
+            "Evolution",
+            "Value chain",
+        ],
+    );
+    words_apart(&scene);
+    // Places are as given: 1100 wide and 800 high.
+    let mut found = Vec::new();
+    groups(&scene.items, Role::Node, &mut found);
+    let at = |n: &str| {
+        let g = found.iter().find(|g| g.id.as_deref() == Some(n)).unwrap();
+        let last = g.items.iter().rev().find_map(|i| match i {
+            Item::Shape(s) => s.geom.bounds().filter(|r| (r.w - r.h).abs() < 0.01),
+            _ => None,
+        });
+        last.unwrap().center()
+    };
+    let (web, cloud, sql) = (at("Web App"), at("Cloud Platform"), at("SQL DB"));
+    assert!((cloud.x - web.x - 0.15 * 1100.0).abs() < 0.1);
+    assert!((cloud.y - web.y - 0.45 * 800.0).abs() < 0.1);
+    assert!((sql.x - at("Storage").x).abs() < 0.1 && sql.y > at("Storage").y);
+    sound(r#"{"iteru":1,"kind":"wardley"}"#, &["Genesis", "Commodity"]);
+    sound(
+        "wardley\ncomponent A [0.5, 0.5]\ncomponent B [0.5, 0.5]\nA -> B\nevolve A 0.5\nA -.- (0.5, 0.5)",
+        &["A", "B"],
+    );
 }

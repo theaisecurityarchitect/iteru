@@ -30,6 +30,8 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/gitgraph.mmd"),
     include_str!("fixtures/requirement.mmd"),
     include_str!("fixtures/c4.mmd"),
+    include_str!("fixtures/wardley.mmd"),
+    include_str!("fixtures/eventmodeling.mmd"),
     include_str!("fixtures/cynefin.mmd"),
     include_str!("fixtures/venn.mmd"),
     include_str!("fixtures/ishikawa.mmd"),
@@ -705,6 +707,16 @@ fn mutated_diagrams_do_no_harm() {
         "cynefin-beta\n",
         "complex\n\"a\"\n",
         "clear --> confusion : \"b\"\n",
+        "eventmodeling\n",
+        "tf 01 ui A.B { x: 1 }\n",
+        "rf 02 evt C [[D]] ->> 01\n",
+        "data D `json`{\n a\n}\n",
+        "wardley\n",
+        "component A [0.5, 0.5] label [1, 2] (buy)\n",
+        "A +'x'> B\n",
+        "pipeline A {\ncomponent B [0.5]\n}\n",
+        "annotation 1,[0.5, 0.5] \"x\"\n",
+        "evolve A 0.7\n",
         "C4Context\n",
         "C4Deployment\n",
         "Person(a, \"A\")\n",
@@ -2760,4 +2772,113 @@ fn cynefin_diagrams_keep_to_the_limits() {
     let _ = survive(&format!("cynefin\nclear\n{many}"), &Limits::default());
     let moves = "complex --> clear : \"a longer text on it\"\n".repeat(100);
     let _ = survive(&format!("cynefin\n{moves}"), &Limits::default());
+}
+
+#[test]
+fn event_models_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_edges: 1,
+        max_label_chars: 10,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("eventmodeling\n{body}"), &few);
+    is_limit(read("tf 1 ui a\ntf 2 ui b\ntf 3 ui c"), "number of frames");
+    is_limit(
+        read("tf 1 ui a\ntf 2 ui b ->> 1 ->> 1"),
+        "number of relations",
+    );
+    is_limit(read("tf 1 ui a { 12345678901 }"), "length of");
+    // One block of data in many frames is many texts.
+    let mut src = format!("eventmodeling\ndata D {{ {} }}\n", "x".repeat(3000));
+    for i in 0..1000 {
+        src.push_str(&format!("tf {i} ui a [[D]]\n"));
+    }
+    is_limit(draw(&src, &Limits::default()), "length of all data");
+    all_refused(
+        "eventmodeling",
+        &[
+            (
+                r#""frames":[{"id":"1","type":"ui","name":"a"},{"id":"1","type":"ui","name":"b"}]"#,
+                "used twice",
+            ),
+            (
+                r#""frames":[{"id":"1","type":"ui","name":"a","from":["2"]}]"#,
+                "/frames/0/from/0",
+            ),
+            (
+                r#""frames":[{"id":"1","type":"ui","name":"a","from":["1"]}]"#,
+                "follow from itself",
+            ),
+            (
+                r#""frames":[{"id":"1","type":"x","name":"a"}]"#,
+                "/frames/0/type",
+            ),
+        ],
+    );
+    let mut src = String::from("eventmodeling\n");
+    for i in 0..300 {
+        let kind = ["ui", "cmd", "evt", "rmo"][i % 4];
+        src.push_str(&format!(
+            "tf {i} {kind} N{}.a ->> {}\n",
+            i % 7,
+            (i * 31 + 1) % 300
+        ));
+    }
+    let _ = survive(&src, &Limits::default());
+}
+
+#[test]
+fn wardley_maps_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_edges: 1,
+        max_label_chars: 10,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("wardley\n{body}"), &few);
+    let two = "component a [0, 0]\ncomponent b [1, 1]\n";
+    is_limit(read(&format!("{two}component c [1, 1]")), "components");
+    is_limit(
+        read(&format!("{two}pipeline a {{\n component c [1]\n}}")),
+        "components",
+    );
+    is_limit(read(&format!("{two}a -> b\nb -> a")), "number of links");
+    is_limit(read("note \"12345678901\" [0, 0]"), "length of");
+    is_limit(
+        read(&format!("evolution {}a", "a -> ".repeat(30))),
+        "stages",
+    );
+    all_refused(
+        "wardley",
+        &[
+            (
+                r#""components":[{"name":"a","visibility":2,"evolution":0}]"#,
+                "/components/0/visibility",
+            ),
+            (
+                r#""components":[{"name":"a","visibility":0,"evolution":0},{"name":"a","visibility":0,"evolution":0}]"#,
+                "used twice",
+            ),
+            (r#""links":[{"from":"a","to":"b"}]"#, "/links/0/from"),
+            (r#""width":1e9"#, "/width"),
+            (
+                r#""stages":[{"name":"a","until":0.5},{"name":"b","until":0.4}]"#,
+                "/stages/1/until",
+            ),
+            (
+                r#""components":[{"name":"a","visibility":0,"evolution":0,"label_offset":[1e9,0]}]"#,
+                "label_offset",
+            ),
+        ],
+    );
+    // Many names that want the same place.
+    let mut src = String::from("wardley\n");
+    for i in 0..600 {
+        src.push_str(&format!("component c{i} [0.5, 0.5]\n"));
+    }
+    for i in 0..1500 {
+        src.push_str(&format!("c{} +'x'> c{}\n", i % 600, (i * 7 + 1) % 600));
+    }
+    let _ = survive(&src.replace("c99 +'x'> c94\n", ""), &Limits::default());
 }

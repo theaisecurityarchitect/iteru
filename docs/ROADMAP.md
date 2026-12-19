@@ -71,7 +71,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [ ] ZenUML
 - [ ] Agent flow
 - [x] Cynefin: the five domains with their entries, transitions with texts
-- [ ] Event modeling
+- [x] Event modeling: frames in lanes, namespaces, data in frames and in blocks, edges as written or by what can be the cause
 - [x] Ishikawa (fishbone): causes of causes to any depth, bones above and below the spine
 - [ ] JSON and YAML as a diagram
 - [ ] Railroad diagram
@@ -79,7 +79,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Tree view: set in or drawn with lines, descriptions, highlights, icons for files and folders
 - [ ] Use case diagram
 - [x] Venn diagram: sets and overlaps of given sizes, texts in each part, styles
-- [ ] Wardley map
+- [x] Wardley map: components, anchors, links with flows, evolution, pipelines, stages, notes, annotations, forces; names look for a free place
 - [ ] Any kind added to Mermaid since this list was checked (last check: Mermaid 13.0, December 2026)
 
 ## 4. Use in documents

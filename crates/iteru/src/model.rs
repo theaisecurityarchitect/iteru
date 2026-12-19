@@ -2485,6 +2485,298 @@ pub struct Cynefin {
 }
 
 // ---------------------------------------------------------------------------
+// Event model
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// What a frame of an event model shows.
+    pub enum FrameKind {
+        /// A screen someone works with.
+        Ui = "ui",
+        /// Something that works on its own.
+        Processor = "processor" | "pcr",
+        /// A wish to change something.
+        Command = "command" | "cmd",
+        /// What can be looked up.
+        ReadModel = "readmodel" | "rmo",
+        /// Something that has happened.
+        Event = "event" | "evt",
+    }
+}
+
+/// A frame of an event model: one thing at one time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EventFrame {
+    /// The number or name others refer to, for example `01`.
+    pub id: String,
+    /// What it is.
+    #[serde(rename = "type")]
+    pub kind: FrameKind,
+    /// The text in the box.
+    pub name: String,
+    /// The part of the system it belongs to. Each has lanes of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    /// Its data, shown below the name line by line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    /// What the data is written in, for example `json`. Kept, not drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_type: Option<String>,
+    /// The frames it follows from. Without any it follows from the last one
+    /// before it that can be its cause.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from: Vec<String>,
+    /// Starts anew: this frame and later ones do not follow from earlier
+    /// ones unless `from` says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reset: bool,
+}
+
+/// An event model: what happens in a system, from left to right in time.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EventModel {
+    /// The frames in the order of time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<EventFrame>,
+}
+
+// ---------------------------------------------------------------------------
+// Wardley map
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// What a thing on a Wardley map is.
+    pub enum WardleyType {
+        /// Something that is needed.
+        Component = "component",
+        /// Who the map is for, at the top.
+        Anchor = "anchor",
+    }
+}
+
+string_enum! {
+    /// Where a component comes from.
+    pub enum Sourcing {
+        /// Made by oneself.
+        Build = "build",
+        /// Bought ready-made.
+        Buy = "buy",
+        /// Done by others.
+        Outsource = "outsource",
+        /// Taken from the market.
+        Market = "market",
+    }
+}
+
+string_enum! {
+    /// What flows along a link.
+    pub enum Flow {
+        /// Nothing is said.
+        None = "none",
+        /// Towards the end.
+        Forward = "forward",
+        /// Towards the start.
+        Back = "back",
+        /// Both ways.
+        Both = "both",
+    }
+}
+
+impl Flow {
+    /// Whether nothing is said.
+    pub fn is_none(&self) -> bool {
+        *self == Self::None
+    }
+}
+
+string_enum! {
+    /// What a force does to evolution.
+    pub enum ForceType {
+        /// Speeds it up.
+        Accelerator = "accelerator",
+        /// Slows it down.
+        Deaccelerator = "deaccelerator" | "decelerator",
+    }
+}
+
+/// A stage of evolution: a strip of the map from the one before it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WardleyStage {
+    /// Its name, below the map.
+    pub name: String,
+    /// A second name under the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Where it ends, from 0 to 1. Stages without one share the room evenly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<f64>,
+}
+
+/// A part of a pipeline. It stands at the height of its component.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PipelinePart {
+    /// Its name.
+    pub name: String,
+    /// How far it has evolved, from 0 to 1.
+    pub evolution: f64,
+}
+
+/// A point on the map.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WardleyPoint {
+    /// How visible it is to the user, from 0 (bottom) to 1 (top).
+    pub visibility: f64,
+    /// How far it has evolved, from 0 (new, left) to 1 (a utility, right).
+    pub evolution: f64,
+}
+
+/// A thing on a Wardley map.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WardleyComponent {
+    /// Its name, also for links.
+    pub name: String,
+    /// What it is.
+    #[serde(rename = "type", default = "WardleyComponent::plain")]
+    pub kind: WardleyType,
+    /// How visible it is to the user, from 0 (bottom) to 1 (top).
+    pub visibility: f64,
+    /// How far it has evolved, from 0 (new, left) to 1 (a utility, right).
+    pub evolution: f64,
+    /// Where the name stands, right and down from the point. Without one a
+    /// free place is looked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_offset: Option<[f64; 2]>,
+    /// Where it comes from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sourcing: Option<Sourcing>,
+    /// Whether it resists change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inertia: bool,
+    /// How far it will evolve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evolve_to: Option<f64>,
+    /// Where it is heading, also up or down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trend: Option<WardleyPoint>,
+    /// The kinds of it there are side by side, in a box around them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pipeline: Vec<PipelinePart>,
+}
+
+impl WardleyComponent {
+    fn plain() -> WardleyType {
+        WardleyType::Component
+    }
+}
+
+/// A link: one thing needs another.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WardleyLink {
+    /// Who needs.
+    pub from: String,
+    /// What is needed.
+    pub to: String,
+    /// The text on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// What flows along it.
+    #[serde(default = "WardleyLink::still", skip_serializing_if = "Flow::is_none")]
+    pub flow: Flow,
+    /// Whether the line is dashed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dashed: bool,
+}
+
+impl WardleyLink {
+    fn still() -> Flow {
+        Flow::None
+    }
+}
+
+/// A text on the map.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WardleyNote {
+    /// The text.
+    pub text: String,
+    /// How visible it is to the user, from 0 (bottom) to 1 (top).
+    pub visibility: f64,
+    /// How far it has evolved, from 0 (new, left) to 1 (a utility, right).
+    pub evolution: f64,
+}
+
+/// A numbered remark: the number stands on the map, the text in a list.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WardleyAnnotation {
+    /// The number.
+    pub number: u32,
+    /// The text in the list.
+    pub text: String,
+    /// Where the number stands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub at: Vec<WardleyPoint>,
+}
+
+/// Something that speeds evolution up or slows it down.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WardleyForce {
+    /// What it does.
+    #[serde(rename = "type")]
+    pub kind: ForceType,
+    /// The text.
+    pub text: String,
+    /// How visible it is to the user, from 0 (bottom) to 1 (top).
+    pub visibility: f64,
+    /// How far it has evolved, from 0 (new, left) to 1 (a utility, right).
+    pub evolution: f64,
+}
+
+/// A Wardley map: what users need, by how visible it is to them and how far
+/// it has evolved.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Wardley {
+    /// The width of the map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    /// The height of the map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    /// The stages of evolution from left to right. Without any they are
+    /// Genesis, Custom built, Product and Commodity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages: Vec<WardleyStage>,
+    /// The things on the map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<WardleyComponent>,
+    /// What needs what.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<WardleyLink>,
+    /// Texts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<WardleyNote>,
+    /// Numbered remarks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<WardleyAnnotation>,
+    /// Where the list of the remarks stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotations_at: Option<WardleyPoint>,
+    /// What drives or slows evolution.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forces: Vec<WardleyForce>,
+}
+
+// ---------------------------------------------------------------------------
 // Sankey diagram
 // ---------------------------------------------------------------------------
 
@@ -2774,6 +3066,10 @@ pub enum Diagram {
     Requirement(Requirements),
     /// A C4 diagram.
     C4(C4),
+    /// A Wardley map.
+    Wardley(Wardley),
+    /// An event model.
+    EventModel(EventModel),
     /// A Cynefin diagram.
     Cynefin(Cynefin),
     /// A Venn diagram.
@@ -2810,6 +3106,8 @@ pub const KINDS: &[&str] = &[
     "gitgraph",
     "requirement",
     "c4",
+    "wardley",
+    "eventmodeling",
     "cynefin",
     "venn",
     "ishikawa",
@@ -2842,6 +3140,8 @@ impl Diagram {
             Self::GitGraph(_) => "gitgraph",
             Self::Requirement(_) => "requirement",
             Self::C4(_) => "c4",
+            Self::Wardley(_) => "wardley",
+            Self::EventModel(_) => "eventmodeling",
             Self::Cynefin(_) => "cynefin",
             Self::Venn(_) => "venn",
             Self::Ishikawa(_) => "ishikawa",

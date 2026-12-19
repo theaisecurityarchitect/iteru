@@ -1,0 +1,24 @@
+eventmodeling
+title Adding something to the cart
+
+tf 01 ui CartUI
+tf 02 cmd AddItem [[AddItem01]]
+tf 03 evt Cart.ItemAdded [[ItemAdded]]
+tf 04 rmo CartItems { count: number }
+tf 05 ui CartView
+
+rf 06 evt External.InventoryChanged
+tf 07 pcr InventoryProcessor
+tf 08 cmd ChangeInventory
+tf 09 evt Cart.InventoryChanged
+rf 10 rmo Report `json`{ "name": "foo" } ->> 03 ->> 09
+
+data AddItem01 {
+  description: 'john'
+  image: 'avatar_john'
+  price: 20.4
+}
+data ItemAdded {
+  description: string
+  price: number
+}

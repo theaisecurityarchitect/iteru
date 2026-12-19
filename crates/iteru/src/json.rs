@@ -11,10 +11,10 @@ use serde_json::{Map, Value, json};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    Architecture, Blocks, C4, ClassDiagram, Cynefin, Diagram, Document, Er, FORMAT_VERSION,
-    Flowchart, Gantt, GitGraph, Ishikawa, Journey, KINDS, Kanban, Meta, Mindmap, Packet, Pie,
-    Quadrant, Radar, Requirements, Sankey, Sequence, StateDiagram, Timeline, TreeView, Treemap,
-    Venn, XyChart,
+    Architecture, Blocks, C4, ClassDiagram, Cynefin, Diagram, Document, Er, EventModel,
+    FORMAT_VERSION, Flowchart, Gantt, GitGraph, Ishikawa, Journey, KINDS, Kanban, Meta, Mindmap,
+    Packet, Pie, Quadrant, Radar, Requirements, Sankey, Sequence, StateDiagram, Timeline, TreeView,
+    Treemap, Venn, Wardley, XyChart,
 };
 use crate::validate;
 
@@ -310,6 +310,8 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         "gitgraph" => Diagram::GitGraph(decode::<GitGraph>(rest)?),
         "requirement" => Diagram::Requirement(decode::<Requirements>(rest)?),
         "c4" => Diagram::C4(decode::<C4>(rest)?),
+        "wardley" => Diagram::Wardley(decode::<Wardley>(rest)?),
+        "eventmodeling" => Diagram::EventModel(decode::<EventModel>(rest)?),
         "cynefin" => Diagram::Cynefin(decode::<Cynefin>(rest)?),
         "venn" => Diagram::Venn(decode::<Venn>(rest)?),
         "ishikawa" => Diagram::Ishikawa(decode::<Ishikawa>(rest)?),
@@ -377,6 +379,8 @@ pub fn to_json(doc: &Document) -> String {
         Diagram::GitGraph(d) => write(doc, d),
         Diagram::Requirement(d) => write(doc, d),
         Diagram::C4(d) => write(doc, d),
+        Diagram::Wardley(d) => write(doc, d),
+        Diagram::EventModel(d) => write(doc, d),
         Diagram::Cynefin(d) => write(doc, d),
         Diagram::Venn(d) => write(doc, d),
         Diagram::Ishikawa(d) => write(doc, d),
@@ -450,6 +454,8 @@ pub fn schema() -> String {
         kind_schema::<GitGraph>("gitgraph", &mut defs),
         kind_schema::<Requirements>("requirement", &mut defs),
         kind_schema::<C4>("c4", &mut defs),
+        kind_schema::<Wardley>("wardley", &mut defs),
+        kind_schema::<EventModel>("eventmodeling", &mut defs),
         kind_schema::<Cynefin>("cynefin", &mut defs),
         kind_schema::<Venn>("venn", &mut defs),
         kind_schema::<Ishikawa>("ishikawa", &mut defs),

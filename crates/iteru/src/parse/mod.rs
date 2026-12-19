@@ -17,6 +17,7 @@ mod c4;
 mod class;
 mod cynefin;
 mod er;
+mod eventmodeling;
 mod flowchart;
 mod gantt;
 mod gitgraph;
@@ -36,6 +37,7 @@ mod timeline;
 mod treemap;
 mod treeview;
 mod venn;
+mod wardley;
 mod xychart;
 
 pub(crate) use state::MAX_REGIONS;
@@ -753,6 +755,7 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("treeView", Some("treeview")),
     ("venn", Some("venn")),
     ("cynefin", Some("cynefin")),
+    ("wardley", Some("wardley")),
     ("C4Context", Some("c4")),
     ("C4Container", Some("c4")),
     ("C4Component", Some("c4")),
@@ -775,12 +778,12 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("ishikawa", Some("ishikawa")),
     ("ishikawa-beta", Some("ishikawa")),
     ("treeView-beta", Some("treeview")),
-    ("wardley-beta", None),
+    ("wardley-beta", Some("wardley")),
     ("railroad-beta", None),
     ("usecase", None),
     ("swimlane", None),
     ("cynefin-beta", Some("cynefin")),
-    ("eventmodeling", None),
+    ("eventmodeling", Some("eventmodeling")),
     ("agentflow", None),
     ("info", None),
 ];
@@ -822,6 +825,10 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("packet"))) => packet::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("kanban"))) => kanban::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("c4"))) => c4::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("wardley"))) => wardley::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("eventmodeling"))) => {
+            eventmodeling::parse(&mut c, &mut meta, limits, &mut marks)?
+        }
         Some((_, Some("cynefin"))) => cynefin::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("venn"))) => venn::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("ishikawa"))) => ishikawa::parse(&mut c, &mut meta, limits, &mut marks)?,
@@ -841,7 +848,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block, architecture, treeView, ishikawa, venn, cynefin and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
+                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block, architecture, treeView, ishikawa, venn, cynefin, eventmodeling, wardley and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
                     ),
             ));
         }
