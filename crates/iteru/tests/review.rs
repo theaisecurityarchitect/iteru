@@ -3581,3 +3581,62 @@ fn notes_stand_on_the_side_they_ask_for() {
     assert!((note("left") - note("right")).abs() < 1.0);
     assert!(((both - alone) - 2.0 * (note("right") - alone)).abs() < 2.0);
 }
+
+#[test]
+fn namespaces_of_class_diagrams_are_compact() {
+    // Twelve classes that nothing joins do not stand in one long row, alone
+    // or in a namespace.
+    let classes: String = (0..12).map(|i| format!("    class Part{i}\n")).collect();
+    for src in [
+        format!("classDiagram\n{classes}"),
+        format!("classDiagram\n  namespace N {{\n{classes}  }}"),
+        format!("classDiagram\n  direction LR\n  namespace N {{\n{classes}  }}"),
+    ] {
+        let scene = scene_of(&src);
+        let shape = scene.width / scene.height;
+        assert!((0.3..4.0).contains(&shape), "{shape}: {src}");
+    }
+    // A class without relations stands among the others of its namespace and
+    // does not stretch it up to the first rank.
+    let chain = "  A --> B\n  B --> C\n  C --> D";
+    let with = scene_of(&format!(
+        "classDiagram\n  namespace N {{\n    class D\n    class Alone\n  }}\n{chain}"
+    ));
+    let without = scene_of(&format!(
+        "classDiagram\n  namespace N {{\n    class D\n  }}\n{chain}"
+    ));
+    assert!(with.height < without.height + 1.0);
+}
+
+#[test]
+fn texts_at_the_ends_of_relations_cover_nothing() {
+    use iteru::scene::{Item, Role};
+    let targets = ["Phone", "Boss", "Desk", "Car", "House", "Person"];
+    let relations: String = (targets.iter())
+        .map(|t| format!("  Company \"1\" --> \"0..*\" {t} : knows\n"))
+        .collect();
+    for dir in ["TB", "LR"] {
+        let scene = scene_of(&format!("classDiagram\n  direction {dir}\n{relations}"));
+        let mut boxes = Vec::new();
+        let mut texts = Vec::new();
+        for item in &scene.items {
+            let Item::Group(g) = item else { continue };
+            match g.role {
+                Role::Node => boxes.push(item.bounds().unwrap()),
+                Role::EdgeLabel => texts.push(item.bounds().unwrap()),
+                _ => {}
+            }
+        }
+        assert_eq!((boxes.len(), texts.len()), (7, 18));
+        let meet = |a: &iteru::geom::Rect, b: &iteru::geom::Rect| {
+            a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+        };
+        for (i, t) in texts.iter().enumerate() {
+            assert!(boxes.iter().all(|b| !meet(t, b)), "{dir}: {t:?} on a class");
+            assert!(
+                texts[i + 1..].iter().all(|o| !meet(t, o)),
+                "{dir}: {t:?} on a text"
+            );
+        }
+    }
+}

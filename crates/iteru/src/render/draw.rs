@@ -242,6 +242,19 @@ pub fn still_on(points: &[Point], at: Point) -> Point {
     if near { at } else { point_along(points, 0.5) }
 }
 
+/// The box around an outline or a line.
+pub fn bounds(hull: &[Point]) -> Rect {
+    let (mut x0, mut y0) = (f64::INFINITY, f64::INFINITY);
+    let (mut x1, mut y1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for p in hull {
+        x0 = x0.min(p.x);
+        y0 = y0.min(p.y);
+        x1 = x1.max(p.x);
+        y1 = y1.max(p.y);
+    }
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
+}
+
 /// How much of `taken` a text of size `w` by `h` around `p` covers.
 fn covered(p: Point, w: f64, h: f64, taken: &[Rect]) -> f64 {
     let r = Rect::centered(p, w + 4.0, h + 4.0);

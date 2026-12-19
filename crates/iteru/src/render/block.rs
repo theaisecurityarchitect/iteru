@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-use super::draw::{Look, clip_end, clip_start, crosses, point_along, polygon, rect_points};
+use super::draw::{Look, bounds, clip_end, clip_start, crosses, point_along, polygon, rect_points};
 use super::flowchart::{draw_node, edge_items, edge_look, node_size};
 use super::shapes::{shows_text, text_at};
 use crate::error::Result;
@@ -367,19 +367,6 @@ impl<'a> Canvas<'a> {
     }
 }
 
-/// The box around an outline.
-fn bounds(hull: &[Point]) -> Rect {
-    let (mut x0, mut y0) = (f64::INFINITY, f64::INFINITY);
-    let (mut x1, mut y1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for p in hull {
-        x0 = x0.min(p.x);
-        y0 = y0.min(p.y);
-        x1 = x1.max(p.x);
-        y1 = y1.max(p.y);
-    }
-    Rect::new(x0, y0, x1 - x0, y1 - y0)
-}
-
 /// Where a line from one box to another runs: straight down or across if
 /// the boxes face each other, and from middle to middle if not.
 fn course(a: &Rect, b: &Rect) -> (Point, Point) {
@@ -510,6 +497,7 @@ impl Canvas<'_> {
             edge_sep: 0.0,
             cluster_pad: 0.0,
             lanes: false,
+            compact: false,
             max_points: 0,
         };
         let mut out = vec![Route::default(); d.edges.len()];

@@ -115,6 +115,10 @@ pub struct Graph {
     /// the nodes, without room between them, each from the first rank to the
     /// last.
     pub lanes: bool,
+    /// Whether things that no edge holds in place may stand where they take
+    /// least room: parts without edges between them in several rows, and
+    /// nodes without edges on any rank of their cluster.
+    pub compact: bool,
     /// The most points the layout may place; see `Limits::max_layout_points`.
     pub max_points: usize,
 }
@@ -823,6 +827,7 @@ impl Default for Graph {
             edge_sep: 20.0,
             cluster_pad: 15.0,
             lanes: false,
+            compact: false,
             max_points: crate::limits::Limits::default().max_layout_points,
         }
     }
@@ -962,7 +967,207 @@ impl Flows {
 /// of its own, and then stand in the graph around them as one node.
 pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
     let mut left = g.max_points;
+    if g.compact {
+        return packed(g, &mut left, deadline);
+    }
     nested(g, &mut left, deadline)
+}
+
+/// Lays the parts of a graph that nothing joins out on their own, and puts
+/// them side by side in as many rows as it takes to be about as wide as high.
+fn packed(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
+    let n = g.nodes.len();
+    // Every part has a name: the first of its nodes.
+    let mut name: Vec<usize> = (0..n).collect();
+    fn find(name: &mut [usize], mut i: usize) -> usize {
+        while name[i] != i {
+            name[i] = name[name[i]];
+            i = name[i];
+        }
+        i
+    }
+    let parent = parents(g);
+    let up = (parent.iter().enumerate()).filter_map(|(i, p)| Some((i, (*p)?)));
+    let along = (g.edges.iter())
+        .filter(|e| e.from < n && e.to < n)
+        .map(|e| (e.from, e.to));
+    for (a, b) in up.chain(along) {
+        let (a, b) = (find(&mut name, a), find(&mut name, b));
+        name[a.max(b)] = a.min(b);
+    }
+    let mut parts: BTreeMap<usize, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
+    for i in 0..n {
+        let k = find(&mut name, i);
+        parts.entry(k).or_default().0.push(i);
+    }
+    if parts.len() < 2 {
+        return nested(g, left, deadline);
+    }
+    for (ei, e) in g.edges.iter().enumerate() {
+        if e.from < n && e.to < n {
+            let k = find(&mut name, e.from);
+            parts.entry(k).or_default().1.push(ei);
+        }
+    }
+    let mut place = vec![NONE; n];
+    let mut done = Vec::with_capacity(parts.len());
+    for (nodes, edges) in parts.into_values() {
+        deadline.check()?;
+        for (k, &i) in nodes.iter().enumerate() {
+            place[i] = k;
+        }
+        let sub = Graph {
+            nodes: (nodes.iter())
+                .map(|&i| Node {
+                    parent: parent[i].map(|p| place[p]),
+                    ..g.nodes[i].clone()
+                })
+                .collect(),
+            edges: (edges.iter())
+                .map(|&ei| Edge {
+                    from: place[g.edges[ei].from],
+                    to: place[g.edges[ei].to],
+                    ..g.edges[ei].clone()
+                })
+                .collect(),
+            ..*g
+        };
+        done.push((nodes, edges, nested(&sub, left, deadline)?));
+    }
+    // Rows run across the ranks.
+    let horiz = g.dir.horizontal();
+    let size = |p: &Placed| {
+        if horiz {
+            (p.height, p.width)
+        } else {
+            (p.width, p.height)
+        }
+    };
+    let sep = g.node_sep;
+    let (mut widest, mut area) = (0.0f64, 0.0);
+    for (_, _, p) in &done {
+        let (w, h) = size(p);
+        widest = widest.max(w);
+        area += (w + sep) * (h + sep);
+    }
+    // Few small things stand in one row, as everywhere.
+    let most = widest.max((area * 1.6f64).sqrt()).max(800.0);
+    let mut out = Placed {
+        nodes: vec![Rect::default(); n],
+        edges: vec![Route::default(); g.edges.len()],
+        width: 0.0,
+        height: 0.0,
+    };
+    let (mut breadth, mut length, mut at) = (0.0f64, 0.0, 0);
+    while at < done.len() {
+        let (mut end, mut w, mut h) = (at, 0.0, 0.0f64);
+        while end < done.len() {
+            let (pw, ph) = size(&done[end].2);
+            if end > at && w + sep + pw > most {
+                break;
+            }
+            w += pw + if end > at { sep } else { 0.0 };
+            h = h.max(ph);
+            end += 1;
+        }
+        let mut x = 0.0;
+        for (nodes, edges, p) in &mut done[at..end] {
+            let (pw, ph) = size(p);
+            // The first ranks of a row stand in one line.
+            let back = if matches!(g.dir, Dir::Bt | Dir::Rl) {
+                h - ph
+            } else {
+                0.0
+            };
+            let by = if horiz {
+                Point::new(length + back, x)
+            } else {
+                Point::new(x, length + back)
+            };
+            for (k, &i) in nodes.iter().enumerate() {
+                let r = p.nodes[k];
+                out.nodes[i] = Rect::new(r.x + by.x, r.y + by.y, r.w, r.h);
+            }
+            for (k, &ei) in edges.iter().enumerate() {
+                let mut route = std::mem::take(&mut p.edges[k]);
+                for q in route.points.iter_mut().chain(&mut route.label) {
+                    *q = *q + by;
+                }
+                out.edges[ei] = route;
+            }
+            x += pw + sep;
+        }
+        breadth = breadth.max(w);
+        length += h + g.rank_sep;
+        at = end;
+    }
+    length -= g.rank_sep;
+    (out.width, out.height) = if horiz {
+        (length, breadth)
+    } else {
+        (breadth, length)
+    };
+    Ok(out)
+}
+
+/// Moves nodes without edges to ranks where their cluster has room. Clusters
+/// in which nothing has edges get a block of a few rows.
+fn fill_ranks(
+    rank: &mut [i64],
+    step: i64,
+    linked: &[bool],
+    // For each node the clusters around it, the nearest first.
+    around: &[Vec<usize>],
+    width: &dyn Fn(usize) -> f64,
+    height: &dyn Fn(usize) -> f64,
+) {
+    // The ranks every cluster takes because of edges.
+    let mut span: HashMap<usize, (i64, i64)> = HashMap::new();
+    for (k, r) in rank.iter().enumerate().filter(|(k, _)| linked[*k]) {
+        for &c in &around[k] {
+            let s = span.entry(c).or_insert((*r, *r));
+            *s = (s.0.min(*r), s.1.max(*r));
+        }
+    }
+    let mut free: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for k in (0..rank.len()).filter(|k| !linked[*k]) {
+        if let Some(&c) = around[k].first() {
+            free.entry(c).or_default().push(k);
+        }
+    }
+    for (c, list) in free {
+        // How wide every rank of the cluster is already.
+        let mut used: BTreeMap<i64, f64> = BTreeMap::new();
+        let mut area: f64 = list.iter().map(|&k| width(k) * height(k)).sum();
+        for k in (0..rank.len()).filter(|k| linked[*k] && around[*k].contains(&c)) {
+            *used.entry(rank[k]).or_default() += width(k);
+            area += width(k) * height(k);
+        }
+        let (lo, hi) = match span.get(&c) {
+            Some(s) => *s,
+            // It starts where the nearest cluster with edges around it does.
+            None => {
+                let lo = (around[list[0]].iter())
+                    .find_map(|c| span.get(c))
+                    .map_or(0, |s| s.0);
+                (lo, lo)
+            }
+        };
+        let most = (list.iter().map(|&k| width(k)))
+            .chain(used.values().copied())
+            .fold((area * 2.0).sqrt(), f64::max);
+        let mut last = hi;
+        for k in list {
+            let w = width(k);
+            let mut r = lo;
+            while r <= last && used.get(&r).copied().unwrap_or(0.0) + w > most + 1.0 {
+                r += step;
+            }
+            last = last.max(r);
+            *used.entry(r).or_default() += w;
+            rank[k] = r;
+        }
+    }
 }
 
 fn nested(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
@@ -1271,7 +1476,23 @@ fn flat(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
             weight: i64::from(g.edges[l.2].weight.clamp(1, 1000)),
         })
         .collect();
-    let rank = ns::solve(ln, &ns_edges, 10_000, deadline)?;
+    let mut rank = ns::solve(ln, &ns_edges, 10_000, deadline)?;
+    if g.compact {
+        let mut linked = vec![false; ln];
+        for l in &links {
+            linked[l.0] = true;
+            linked[l.1] = true;
+        }
+        let around: Vec<Vec<usize>> = leaves.iter().map(|&i| ancestors(i)).collect();
+        fill_ranks(
+            &mut rank,
+            factor,
+            &linked,
+            &around,
+            &|k| size(leaves[k]).0 + g.node_sep,
+            &|k| size(leaves[k]).1 + g.rank_sep,
+        );
+    }
     let max_rank = rank.iter().copied().max().unwrap_or(0) as usize;
 
     // --- Step 3: stand-ins ----------------------------------------------

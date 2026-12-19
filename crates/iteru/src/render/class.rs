@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use super::draw::{
-    Look, clip_end, clip_start, flatten, frame_title, line_path, open_head, point_along, polygon,
-    polyline_length, rect_points, safe_link, shorten_end,
+    Look, bounds, clip_end, clip_start, crosses, flatten, frame_title, line_path, open_head,
+    point_along, polygon, polyline_length, rect_points, safe_link, shorten_end,
 };
 use super::flowchart::dir_of;
 use crate::error::Result;
@@ -194,6 +194,137 @@ fn mark(end: RelationEnd, tip: Point, dir: Point, line: Color, bkg: Color, out: 
     }
 }
 
+/// Finds places for the texts at the ends of relations.
+#[derive(Default)]
+struct EndTexts {
+    /// The lines of all relations with the boxes around them.
+    lines: Vec<(Rect, Vec<Point>)>,
+    /// What no text may cover: classes, notes and other texts.
+    taken: Vec<Rect>,
+    /// How many of them are no texts.
+    fixed: usize,
+    /// How many comparisons were made.
+    spent: usize,
+}
+
+impl EndTexts {
+    /// What all searches together may cost.
+    const BUDGET: usize = 60_000_000;
+
+    fn add_line(&mut self, line: Vec<Point>) {
+        self.lines.push((bounds(&line), line));
+    }
+
+    /// The place for a text of size `w` by `h` that belongs to the start of
+    /// line `own`, at least `from` along it. The second value says that it
+    /// stands on the line, which is the last choice, and not beside it.
+    fn find(&mut self, own: usize, backwards: bool, w: f64, h: f64, from: f64) -> (Point, bool) {
+        let mut line = self.lines[own].1.clone();
+        if backwards {
+            line.reverse();
+        }
+        let length = polyline_length(&line).max(1e-9);
+        let most = (length * 0.45).max(from).min(from + 120.0);
+        // Only what is near the first part of the line can be in the way.
+        let mut room = bounds(&line);
+        let start = line[0];
+        let reach = most + w.max(h) + 20.0;
+        room = overlap(
+            &room_around(&room, w.max(h) + 20.0),
+            &Rect::centered(start, 2.0 * reach, 2.0 * reach),
+        );
+        self.spent += self.lines.len() + self.taken.len();
+        let near: Vec<(usize, Point, Point)> = (self.lines.iter().enumerate())
+            .filter(|(_, (b, _))| meets(b, &room))
+            .flat_map(|(i, (_, pts))| pts.windows(2).map(move |p| (i, p[0], p[1])))
+            .filter(|(_, a, b)| meets(&bounds(&[*a, *b]), &room))
+            .collect();
+        let boxes: Vec<Rect> = (self.taken.iter())
+            .filter(|b| meets(b, &room))
+            .copied()
+            .collect();
+        // Those after the classes and notes are texts.
+        let fixed = (self.taken[..self.fixed.min(self.taken.len())].iter())
+            .filter(|b| meets(b, &room))
+            .count();
+        let mut best: Option<(f64, Point, bool)> = None;
+        // Beside the line on its left, on its right, and on the line.
+        for (kind, side) in [(0, 1.0), (1, -1.0), (2, 0.0)] {
+            let mut along = from.min(length / 2.0);
+            loop {
+                let price = f64::from(kind) * 6.0 + (along - from) * 0.1;
+                let spent = self.spent > Self::BUDGET;
+                if best.as_ref().is_none_or(|b| price < b.0) && !(spent && best.is_some()) {
+                    let p = point_along(&line, along / length);
+                    let q = point_along(&line, (along + 1.0).min(length) / length);
+                    let len = p.dist(q).max(1e-9);
+                    let n = Point::new(-(q.y - p.y) / len * side, (q.x - p.x) / len * side);
+                    let off = 8.0 + (w * n.x.abs() + h * n.y.abs()) / 2.0;
+                    let at = Point::new(p.x + n.x * off, p.y + n.y * off);
+                    let r = Rect::centered(at, w + 4.0, h);
+                    let mut cost = price + if kind == 2 { 40.0 } else { 0.0 };
+                    for b in &boxes {
+                        if meets(b, &r) {
+                            cost += 1000.0;
+                        }
+                    }
+                    for (i, a, b) in &near {
+                        if !(kind == 2 && *i == own) && crosses(*a, *b, &r) {
+                            cost += if *i == own { 100.0 } else { 200.0 };
+                        }
+                    }
+                    // Where another line or text is as near as the own line,
+                    // nobody sees what it belongs to.
+                    let wide = room_around(&r, 9.0);
+                    if kind != 2
+                        && near
+                            .iter()
+                            .any(|(i, a, b)| *i != own && crosses(*a, *b, &wide))
+                    {
+                        cost += 60.0;
+                    }
+                    if boxes[fixed..]
+                        .iter()
+                        .any(|b| meets(b, &room_around(&r, 4.0)))
+                    {
+                        cost += 30.0;
+                    }
+                    self.spent += 2 * near.len() + boxes.len();
+                    if best.as_ref().is_none_or(|b| cost < b.0) {
+                        best = Some((cost, at, kind == 2));
+                    }
+                }
+                along += 6.0;
+                if along > most {
+                    break;
+                }
+            }
+        }
+        let (_, at, on) = best.unwrap_or((0.0, start, false));
+        self.taken.push(Rect::centered(at, w + 4.0, h));
+        (at, on)
+    }
+}
+
+fn room_around(r: &Rect, by: f64) -> Rect {
+    Rect::new(r.x - by, r.y - by, r.w + 2.0 * by, r.h + 2.0 * by)
+}
+
+fn overlap(a: &Rect, b: &Rect) -> Rect {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    let (right, bottom) = (a.right().min(b.right()), a.bottom().min(b.bottom()));
+    Rect::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
+}
+
+fn meets(a: &Rect, b: &Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+        || a.w * a.h == 0.0
+            && a.x <= b.right()
+            && b.x <= a.right()
+            && a.y <= b.bottom()
+            && b.y <= a.bottom()
+}
+
 /// Draws a class diagram as items anywhere on the plane.
 pub(crate) fn draw(
     d: &ClassDiagram,
@@ -208,6 +339,7 @@ pub(crate) fn draw(
         rank_sep: 60.0,
         edge_sep: 20.0,
         cluster_pad: 20.0,
+        compact: true,
         max_points: limits.max_layout_points,
         ..Graph::default()
     };
@@ -384,6 +516,14 @@ pub(crate) fn draw(
         }));
     }
 
+    let mut ends = EndTexts {
+        taken: placed.nodes[..space_at].to_vec(),
+        fixed: space_at,
+        ..EndTexts::default()
+    };
+    // Texts at the ends wait until all lines are known: the relation, the
+    // line, the start or the end, the text and how far from the end it stands.
+    let mut waiting: Vec<(usize, usize, bool, TextBlock, f64)> = Vec::new();
     for (ri, r) in d.relations.iter().enumerate() {
         let route = &placed.edges[ri];
         let (Some(&a), Some(&b)) = (index.get(r.from.as_str()), index.get(r.to.as_str())) else {
@@ -417,6 +557,7 @@ pub(crate) fn draw(
             middle.x / whole.len().max(1) as f64,
             middle.y / whole.len().max(1) as f64,
         );
+        ends.add_line(whole.clone());
         let tip_b = pts[pts.len() - 1];
         let dir_b = shorten_end(&mut pts, mark_length(r.to_end));
         pts.reverse();
@@ -461,6 +602,7 @@ pub(crate) fn draw(
                 None,
             )));
             b.draw_centered(&mut items, at);
+            ends.taken.push(Rect::centered(at, b.width + 8.0, b.height));
         }
         // The texts at the ends stand beside the line, clear of the mark.
         let length = polyline_length(&whole);
@@ -502,24 +644,8 @@ pub(crate) fn draw(
                 b.draw_centered(&mut items, c);
                 continue;
             }
-            let along = (mark_length(end) + 10.0 + b.height / 2.0).min(length / 2.0);
-            let (t, t2) = if from_start {
-                (along / length, (along + 1.0).min(length) / length)
-            } else {
-                (
-                    (length - along) / length,
-                    (length - along - 1.0).max(0.0) / length,
-                )
-            };
-            let p = point_along(&whole, t);
-            let q = point_along(&whole, t2);
-            let len = p.dist(q).max(1e-9);
-            // To the side of the line, always the same side of its course.
-            let side = if from_start { 1.0 } else { -1.0 };
-            let n = Point::new(-(q.y - p.y) / len * side, (q.x - p.x) / len * side);
-            let off = 8.0 + (b.width * n.x.abs() + b.height * n.y.abs()) / 2.0;
-            let c = Point::new(p.x + n.x * off, p.y + n.y * off);
-            b.draw_centered(&mut items, c);
+            let along = mark_length(end) + 4.0 + b.height / 2.0;
+            waiting.push((ri, ends.lines.len() - 1, from_start, b, along));
         }
         if !items.is_empty() {
             label_items.push(Item::Group(Group {
@@ -530,6 +656,27 @@ pub(crate) fn draw(
                 ..Group::default()
             }));
         }
+    }
+    for (ri, line, from_start, b, along) in waiting {
+        deadline.check()?;
+        let (at, on) = ends.find(line, !from_start, b.width, b.height, along);
+        let mut items = Vec::new();
+        if on {
+            items.push(Item::Shape(Shape::rect(
+                Rect::centered(at, b.width + 6.0, b.height),
+                0.0,
+                Some(theme.label_ground()),
+                None,
+            )));
+        }
+        b.draw_centered(&mut items, at);
+        label_items.push(Item::Group(Group {
+            role: Role::EdgeLabel,
+            from: Some(d.relations[ri].from.clone()),
+            to: Some(d.relations[ri].to.clone()),
+            items,
+            ..Group::default()
+        }));
     }
     for &(note, class, edge) in &note_edges {
         let mut pts = placed.edges[edge].points.clone();
