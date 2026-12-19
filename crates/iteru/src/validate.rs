@@ -473,6 +473,124 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn architecture(&mut self, d: &crate::model::Architecture) -> Result<()> {
+        let l = self.limits;
+        Limits::check(
+            "the number of services, junctions and groups",
+            d.services.len() + d.junctions.len() + d.groups.len(),
+            l.max_nodes,
+        )?;
+        Limits::check("the number of edges", d.edges.len(), l.max_edges)?;
+        Limits::check("the number of alignments", d.align.len(), l.max_nodes)?;
+        let mut names: HashSet<&str> = HashSet::new();
+        let all = (d.services.iter().enumerate())
+            .map(|(i, s)| (format!("/services/{i}"), &s.id))
+            .chain(
+                (d.junctions.iter().enumerate()).map(|(i, j)| (format!("/junctions/{i}"), &j.id)),
+            )
+            .chain((d.groups.iter().enumerate()).map(|(i, g)| (format!("/groups/{i}"), &g.id)));
+        for (path, id) in all {
+            self.id(&format!("{path}/id"), id);
+            if !names.insert(id) {
+                self.problem(
+                    format!("{path}/id"),
+                    format!("the name \"{}\" is used twice", short(id)),
+                    None,
+                );
+            }
+        }
+        let texts = (d.services.iter().enumerate())
+            .map(|(i, s)| (format!("/services/{i}"), &s.label, &s.icon))
+            .chain(
+                (d.groups.iter().enumerate())
+                    .map(|(i, g)| (format!("/groups/{i}"), &g.label, &g.icon)),
+            );
+        for (path, label, icon) in texts {
+            self.opt_label(&format!("{path}/label"), label.as_ref())?;
+            self.opt_label(&format!("{path}/icon"), icon.as_ref())?;
+        }
+        let frames: HashSet<&str> = d.groups.iter().map(|g| g.id.as_str()).collect();
+        let mut points = names.clone();
+        points.retain(|n| !frames.contains(n));
+        let groups: Vec<(&str, &[String])> = d
+            .groups
+            .iter()
+            .map(|g| (g.id.as_str(), g.members.as_slice()))
+            .collect();
+        let words = Nesting {
+            groups: "groups",
+            group: "group",
+            member: "service, junction or group",
+            links: "edges",
+            link: "an edge",
+        };
+        self.nesting(&words, &groups, &[], &names)?;
+        let mut parent: HashMap<&str, &str> = HashMap::new();
+        for g in &d.groups {
+            for m in &g.members {
+                parent.insert(m, &g.id);
+            }
+        }
+        for (i, e) in d.edges.iter().enumerate() {
+            for (field, name, frame) in [("from", &e.from, e.from_group), ("to", &e.to, e.to_group)]
+            {
+                if frames.contains(name.as_str()) {
+                    self.problem(
+                        format!("/edges/{i}/{field}"),
+                        format!("\"{}\" is a group, and an edge joins services", short(name)),
+                        Some(format!(
+                            "name a service in the group and set \"{field}_group\": true (service{{group}} in Mermaid)"
+                        )),
+                    );
+                } else if !points.contains(name.as_str()) {
+                    self.unknown(
+                        format!("/edges/{i}/{field}"),
+                        "service or junction",
+                        name,
+                        &points,
+                    );
+                } else if frame && !parent.contains_key(name.as_str()) {
+                    self.problem(
+                        format!("/edges/{i}/{field}_group"),
+                        format!("\"{}\" is in no group", short(name)),
+                        None,
+                    );
+                }
+            }
+            if e.from == e.to {
+                self.problem(
+                    format!("/edges/{i}"),
+                    format!("an edge cannot join \"{}\" with itself", short(&e.from)),
+                    None,
+                );
+            }
+            self.opt_label(&format!("/edges/{i}/label"), e.label.as_ref())?;
+        }
+        let mut members = 0usize;
+        for (i, a) in d.align.iter().enumerate() {
+            members += a.members.len();
+            Limits::check("the number of things in alignments", members, l.max_edges)?;
+            let path = format!("/align/{i}");
+            if a.members.len() < 2 {
+                self.problem(
+                    path.clone(),
+                    "an alignment names at least two things".into(),
+                    None,
+                );
+            }
+            let mut seen = HashSet::new();
+            for (j, m) in a.members.iter().enumerate() {
+                let path = format!("{path}/members/{j}");
+                if !names.contains(m.as_str()) {
+                    self.unknown(path, "service, junction or group", m, &names);
+                } else if !seen.insert(m.as_str()) {
+                    self.problem(path, format!("\"{}\" is there twice", short(m)), None);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn c4(&mut self, d: &crate::model::C4) -> Result<()> {
         let l = self.limits;
         Limits::check(
@@ -1960,6 +2078,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::GitGraph(g) => c.gitgraph(g, &doc.meta.config)?,
         Diagram::Requirement(r) => c.requirement(r)?,
         Diagram::C4(d) => c.c4(d)?,
+        Diagram::Architecture(d) => c.architecture(d)?,
         Diagram::Blocks(d) => c.block(d)?,
         Diagram::Gantt(g) => {
             let deadline = crate::limits::Deadline::start(limits.max_time);

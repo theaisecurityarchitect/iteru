@@ -1,0 +1,19 @@
+architecture-beta
+    title Public and private
+    group public_api(cloud)[Public API]
+    group private_api(cloud)[Private API] in public_api
+    service subnet(internet)[Subnet] in private_api
+    service server(server)[Server] in public_api
+    service gateway(logos:aws-api-gateway)[Gateway of the whole thing]
+    service db1(database)[db1] in private_api
+    service db2(database)[db2] in private_api
+    service db3(database)[db3] in private_api
+    service mon[Monitor]
+    align column db1 db2 db3
+    subnet:R --> L:db1
+    subnet:R --> L:db2
+    subnet:R --> L:db3
+    server{group}:R <--> L:gateway
+    server:B -[calls]-> T:subnet{group}
+    mon:B --> T:gateway
+    mon:L --> R:db3

@@ -2153,6 +2153,146 @@ pub struct Blocks {
 }
 
 // ---------------------------------------------------------------------------
+// Architecture diagram
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// A side of a service that an edge leaves from.
+    pub enum ArchSide {
+        /// The top.
+        Top = "top" | "T",
+        /// The bottom.
+        Bottom = "bottom" | "B",
+        /// The left side.
+        Left = "left" | "L",
+        /// The right side.
+        Right = "right" | "R",
+    }
+}
+
+string_enum! {
+    /// What an alignment lines up.
+    pub enum ArchAxis {
+        /// Things side by side, from left to right.
+        Row = "row",
+        /// Things under one another, from top to bottom.
+        Column = "column",
+    }
+}
+
+/// A service of an architecture diagram: a picture with a text below.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArchService {
+    /// The name edges and groups use.
+    pub id: String,
+    /// The text below the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The picture: `cloud`, `database`, `disk`, `internet` or `server`.
+    /// Any other name is written in the box instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+/// A point of an architecture diagram where edges meet.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArchJunction {
+    /// The name edges and groups use.
+    pub id: String,
+}
+
+/// A frame around services, junctions and other groups.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArchGroup {
+    /// The name other groups use.
+    pub id: String,
+    /// The text at the top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The small picture beside the text, with the names of the services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// The names of what is in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+}
+
+fn side_right() -> ArchSide {
+    ArchSide::Right
+}
+fn side_left() -> ArchSide {
+    ArchSide::Left
+}
+
+/// An edge of an architecture diagram. Its sides say where the things
+/// stand: an edge from the right side of one to the left side of another
+/// puts the other to the right.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArchEdge {
+    /// The service or junction it starts at.
+    pub from: String,
+    /// The service or junction it ends at.
+    pub to: String,
+    /// The side it leaves from. The right side by default.
+    #[serde(default = "side_right")]
+    pub from_side: ArchSide,
+    /// The side it comes in at. The left side by default.
+    #[serde(default = "side_left")]
+    pub to_side: ArchSide,
+    /// Whether it starts at the frame around `from` instead.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub from_group: bool,
+    /// Whether it ends at the frame around `to` instead.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub to_group: bool,
+    /// The text on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// What is drawn at the start. Nothing by default.
+    #[serde(default = "arrow_none", skip_serializing_if = "is_no_arrow")]
+    pub arrow_start: ArrowHead,
+    /// What is drawn at the end. An arrowhead by default.
+    #[serde(default = "arrow_default", skip_serializing_if = "is_arrow")]
+    pub arrow_end: ArrowHead,
+}
+
+/// Things that stand in one line.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArchAlign {
+    /// Side by side or under one another.
+    pub axis: ArchAxis,
+    /// The names of the services, junctions and groups, in their order. All
+    /// of them are in the same group.
+    pub members: Vec<String>,
+}
+
+/// An architecture diagram: services with the ways between them.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Architecture {
+    /// The services.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<ArchService>,
+    /// The junctions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub junctions: Vec<ArchJunction>,
+    /// The groups.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<ArchGroup>,
+    /// The edges.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edges: Vec<ArchEdge>,
+    /// What stands in one line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub align: Vec<ArchAlign>,
+}
+
+// ---------------------------------------------------------------------------
 // Sankey diagram
 // ---------------------------------------------------------------------------
 
@@ -2442,6 +2582,8 @@ pub enum Diagram {
     Requirement(Requirements),
     /// A C4 diagram.
     C4(C4),
+    /// An architecture diagram.
+    Architecture(Architecture),
     /// A block diagram.
     Blocks(Blocks),
 }
@@ -2468,6 +2610,7 @@ pub const KINDS: &[&str] = &[
     "gitgraph",
     "requirement",
     "c4",
+    "architecture",
     "block",
 ];
 
@@ -2495,6 +2638,7 @@ impl Diagram {
             Self::GitGraph(_) => "gitgraph",
             Self::Requirement(_) => "requirement",
             Self::C4(_) => "c4",
+            Self::Architecture(_) => "architecture",
             Self::Blocks(_) => "block",
         }
     }

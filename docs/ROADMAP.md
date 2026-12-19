@@ -64,7 +64,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Block diagram: columns, blocks over several columns, spaces, block arrows to all sides, groups in groups, all shapes of the flowchart, edges with texts, classes and styles
 - [ ] Block diagram: edges that run around the blocks in their way
 - [x] Packet diagram: fields by their bits or by their length, rows of bits with their numbers, texts fitted to their field, sizes and colours from the settings
-- [ ] Architecture diagram
+- [x] Architecture diagram: services with five pictures of our own, junctions, groups in groups, edges by their sides and at frames, texts on edges, alignments
+- [ ] Architecture diagram: pictures handed over by the caller
 - [x] Kanban board: columns with tasks, ticket, person and priority of a task, links to tickets as data
 - [x] Treemap: tiles with areas by their values, groups in groups with their sums, classes, sizes from the settings
 - [ ] ZenUML

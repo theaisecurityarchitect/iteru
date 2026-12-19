@@ -8,6 +8,7 @@ use crate::scene::{Group, Item, Role, Scene, bounds_of};
 use crate::text::{TextBlock, TextStyle};
 use crate::theme::Config;
 
+mod architecture;
 mod block;
 mod c4;
 mod class;
@@ -54,6 +55,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Sankey(s) => sankey::draw(s, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Mindmap(m) => mindmap::draw(m, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Blocks(d) => block::draw(d, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Architecture(d) => architecture::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::C4(d) => c4::draw(d, &cfg, &doc.meta.config, limits, &deadline)?,
         Diagram::Requirement(r) => requirement::draw(r, &cfg, limits, &deadline)?,
         Diagram::GitGraph(g) => gitgraph::draw(g, &cfg, &doc.meta.config, &deadline)?,

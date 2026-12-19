@@ -11,6 +11,7 @@ use crate::limits::Limits;
 use crate::model::{Document, Meta};
 use crate::validate;
 
+mod architecture;
 mod block;
 mod c4;
 mod class;
@@ -753,8 +754,8 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("block-beta", Some("block")),
     ("packet", Some("packet")),
     ("packet-beta", Some("packet")),
-    ("architecture", None),
-    ("architecture-beta", None),
+    ("architecture", Some("architecture")),
+    ("architecture-beta", Some("architecture")),
     ("kanban", Some("kanban")),
     ("mindmap", Some("mindmap")),
     ("treemap", Some("treemap")),
@@ -811,6 +812,9 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("packet"))) => packet::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("kanban"))) => kanban::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("c4"))) => c4::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("architecture"))) => {
+            architecture::parse(&mut c, &mut meta, limits, &mut marks)?
+        }
         Some((_, Some("block"))) => block::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("requirement"))) => {
             requirement::parse(&mut c, &mut meta, limits, &mut marks)?
@@ -823,7 +827,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
+                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block, architecture and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
                     ),
             ));
         }

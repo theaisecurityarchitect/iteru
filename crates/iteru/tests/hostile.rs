@@ -30,6 +30,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/gitgraph.mmd"),
     include_str!("fixtures/requirement.mmd"),
     include_str!("fixtures/c4.mmd"),
+    include_str!("fixtures/architecture.mmd"),
     include_str!("fixtures/block.mmd"),
 ];
 
@@ -682,6 +683,13 @@ fn mutated_diagrams_do_no_harm() {
         "a<[\"x\"]>(right)",
         "<[",
         "end\n",
+        "architecture-beta\n",
+        "group g(cloud)[G]\n",
+        "service a(disk)[A] in g\n",
+        "junction j\n",
+        "a:R --> L:b\n",
+        "a{group}:T <-[x]- B:j\n",
+        "align row a b\n",
         "C4Context\n",
         "C4Deployment\n",
         "Person(a, \"A\")\n",
@@ -2525,4 +2533,69 @@ fn block_diagrams_keep_to_the_limits() {
         &format!("block\ncolumns 1000\n{}", "space:1000 ".repeat(1999)),
         &limits,
     );
+}
+
+#[test]
+fn architecture_diagrams_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_edges: 1,
+        max_label_chars: 10,
+        max_depth: 2,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("architecture-beta\n{body}"), &few);
+    is_limit(
+        read("service a\njunction b\ngroup c"),
+        "services, junctions",
+    );
+    is_limit(
+        read("service a\nservice b\na:R -- L:b\na:L -- R:b"),
+        "edges",
+    );
+    is_limit(read("service a[12345678901]"), "length of");
+    is_limit(read("group a(12345678901)"), "length of");
+    let deep = Limits {
+        max_depth: 2,
+        ..Limits::default()
+    };
+    is_limit(
+        draw(
+            "architecture-beta\ngroup a\ngroup b in a\ngroup c in b",
+            &deep,
+        ),
+        "nesting",
+    );
+    all_refused(
+        "architecture",
+        &[
+            (r#""services":[{"id":"a"},{"id":"a"}]"#, "used twice"),
+            (
+                r#""groups":[{"id":"a","members":["b"]},{"id":"b","members":["a"]}]"#,
+                "/groups/",
+            ),
+            (
+                r#""services":[{"id":"a"}],"edges":[{"from":"a","to":"x"}]"#,
+                "/edges/0/to",
+            ),
+            (
+                r#""services":[{"id":"a"},{"id":"b"}],"edges":[{"from":"a","to":"b","to_group":true}]"#,
+                "/edges/0/to_group",
+            ),
+            (
+                r#""services":[{"id":"a"},{"id":"b"}],"align":[{"axis":"row","members":["a","a"]}]"#,
+                "/align/0/members/1",
+            ),
+        ],
+    );
+    // Many things that all want the same place, and a long way around.
+    let limits = Limits::default();
+    let mut src = String::from("architecture-beta\nservice a\n");
+    for i in 0..150 {
+        src.push_str(&format!("service s{i}(disk)[S]\na:R --> L:s{i}\n"));
+    }
+    for i in 0..149 {
+        src.push_str(&format!("s{i}:L --> R:s{}\n", (i * 7 + 3) % 150));
+    }
+    let _ = survive(&src.replace("s3:L --> R:s24\n", ""), &limits);
 }

@@ -28,6 +28,7 @@ const SANKEY: &str = include_str!("fixtures/sankey.mmd");
 const MINDMAP: &str = include_str!("fixtures/mindmap.mmd");
 const REQUIREMENT: &str = include_str!("fixtures/requirement.mmd");
 const BLOCK: &str = include_str!("fixtures/block.mmd");
+const ARCHITECTURE: &str = include_str!("fixtures/architecture.mmd");
 const C4: &str = include_str!("fixtures/c4.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
@@ -53,6 +54,7 @@ const ALL: &[(&str, &str)] = &[
     ("gitgraph", GITGRAPH),
     ("requirement", REQUIREMENT),
     ("c4", C4),
+    ("architecture", ARCHITECTURE),
     ("block", BLOCK),
 ];
 
@@ -2321,5 +2323,64 @@ fn block_diagram_shows_what_was_written() {
             &format!(r#"{{"iteru":1,"kind":"block",{body}}}"#).replace(",}", "}"),
             &[],
         );
+    }
+}
+
+#[test]
+fn architecture_diagram_shows_what_was_written() {
+    let scene = sound(
+        ARCHITECTURE,
+        &[
+            "Public and private",
+            "Public API",
+            "Private API",
+            "Subnet",
+            "Server",
+            "Gateway of the",
+            "aws api",
+            "Monitor",
+            "calls",
+        ],
+    );
+    let at = |name: &str| box_of(&scene, Role::Node, name);
+    let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    // The sides of the edges say who stands where.
+    let (one, two, three) = (at("db1"), at("db2"), at("db3"));
+    assert!(near(one.x, two.x) && near(two.x, three.x));
+    assert!(one.y + one.h < two.y && two.y + two.h < three.y);
+    assert!(at("subnet").x + at("subnet").w < two.x && near(at("subnet").y, two.y));
+    assert!(near(at("server").y, at("gateway").y));
+    assert!(at("mon").y + at("mon").h < at("gateway").y);
+    let (public, private) = (
+        box_of(&scene, Role::Cluster, "public_api"),
+        box_of(&scene, Role::Cluster, "private_api"),
+    );
+    let within =
+        |p: Rect, q: Rect| p.x > q.x && p.x + p.w < q.x + q.w && p.y > q.y && p.y + p.h < q.y + q.h;
+    assert!(within(private, public) && within(one, private) && within(at("server"), public));
+    assert!(apart(at("server"), private) && apart(at("gateway"), public));
+    let boxes = boxes_of(&scene, Role::Node);
+    for (i, a) in boxes.iter().enumerate() {
+        for b in &boxes[i + 1..] {
+            assert!(apart(a.1, b.1), "{} and {} overlap", a.0, b.0);
+        }
+    }
+    // Two edges that want the same place, rings and sides of all kinds.
+    for body in [
+        "",
+        r#""groups":[{"id":"g"}],"services":[{"id":"a"},{"id":"b","icon":"disk","label":"B"}]"#,
+        r#""services":[{"id":"a"},{"id":"b"},{"id":"c"}],"edges":[{"from":"a","to":"b"},{"from":"b","to":"c"},{"from":"c","to":"a"}]"#,
+        r#""services":[{"id":"a"},{"id":"b"},{"id":"c"}],"junctions":[{"id":"j"}],"edges":[{"from":"a","to":"b","from_side":"top","to_side":"top"},{"from":"a","to":"c","from_side":"top","to_side":"left"},{"from":"a","to":"j","from_side":"bottom","to_side":"right","arrow_end":"circle"}],"align":[{"axis":"row","members":["c","b"]}]"#,
+    ] {
+        let scene = sound(
+            &format!(r#"{{"iteru":1,"kind":"architecture",{body}}}"#).replace(",}", "}"),
+            &[],
+        );
+        let boxes = boxes_of(&scene, Role::Node);
+        for (i, a) in boxes.iter().enumerate() {
+            for b in &boxes[i + 1..] {
+                assert!(apart(a.1, b.1), "{} and {} overlap: {body}", a.0, b.0);
+            }
+        }
     }
 }

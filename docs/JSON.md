@@ -10,7 +10,7 @@ The rules are the same everywhere:
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
   `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
   `kanban`, `treemap`, `sankey`, `mindmap`,
-  `gitgraph`, `requirement`, `c4` or `block`.
+  `gitgraph`, `requirement`, `c4`, `block` or `architecture`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -36,7 +36,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4` and `block`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block` and `architecture`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -990,6 +990,49 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   `columns 3`, `space:2`, `block:name:2 ... end` and
   `a<["Text"]>(right, down)` are the other forms. `x` stands for left and
   right, `y` for up and down.
+
+## Architecture diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "architecture",
+  "services": [
+    {"id": "web", "icon": "server", "label": "Web shop"},
+    {"id": "db", "icon": "database", "label": "Orders"},
+    {"id": "files", "icon": "disk", "label": "Files"}
+  ],
+  "groups": [
+    {"id": "shop", "icon": "cloud", "label": "Shop", "members": ["web", "db", "files"]}
+  ],
+  "edges": [
+    {"from": "web", "to": "db", "label": "stores"},
+    {"from": "web", "from_side": "bottom", "to": "files", "to_side": "top"}
+  ]
+}
+```
+
+- A service has an `id` and may have a `label` and an `icon`: `cloud`,
+  `database`, `disk`, `internet` or `server`. Iteru loads no other pictures;
+  any other name, such as `logos:aws-lambda`, is written in the box.
+- A junction has only an `id`: a point where edges meet.
+- A group is a frame around its `members`: services, junctions and other
+  groups. It may have a `label` and an `icon`.
+- An edge runs `from` one service or junction `to` another. `from_side` (by
+  default `right`) and `to_side` (by default `left`) name the sides, and they
+  say where things stand: from the right side of one to the left side of
+  another puts the other to the right, in the same row. `from_group` and
+  `to_group` end the edge at the frame around the service instead.
+  `arrow_start` and `arrow_end` are as in a flowchart. Edges run level and
+  upright and go around what is in their way.
+- `align` puts things in one line: `{"axis": "row", "members": ["a", "b"]}`
+  side by side, `"column"` under one another. They are in the same group.
+- The settings in the group `architecture` are `iconSize` (80), `padding`
+  (40) and `fontSize`. Those of Mermaid that steer a search with chance
+  have no meaning here: the same diagram always gives the same picture.
+- From Mermaid text, `architecture` or `architecture-beta` starts the
+  diagram, with `group id(icon)[Text] in parent`, `service`, `junction`,
+  `a:R --> L:b`, `a{group}:B -[Text]- T:b` and `align row a b`.
 
 ## The scene
 
