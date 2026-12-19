@@ -350,3 +350,42 @@ fn diagrams_in_diagrams_go_through_json_at_any_depth_that_is_read() {
     }
     assert!(read >= 12, "only {read} could be read");
 }
+
+/// Characters of two, three and four bytes at every place of every example:
+/// text is never cut inside a character.
+#[test]
+fn characters_of_several_bytes_at_every_place() {
+    let limits = Limits::default();
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    let mut sources: Vec<String> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "mmd"))
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect();
+    assert!(sources.len() > 30);
+    sources.push("flowchart LR\n A[\"$$\\frac{a_1}{\\sqrt[3]{b}} \\text{if} x^{2}$$\"]\n".into());
+    let (mut tried, mut read) = (0, 0);
+    for src in &sources {
+        for (at, old) in src.char_indices() {
+            for (n, new) in ['ä', '\u{2003}', '漢', '😀'].into_iter().enumerate() {
+                for rest in [at, at + old.len_utf8()] {
+                    let text = format!("{}{new}{}", &src[..at], &src[rest..]);
+                    tried += 1;
+                    let Ok(doc) = iteru::read(&text, &limits) else {
+                        continue;
+                    };
+                    read += 1;
+                    // Drawing takes longer, so only some are drawn.
+                    if (at + n) % 23 == 0 {
+                        let _ = iteru::render(&doc, &limits);
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        tried > 100_000 && read > 10_000,
+        "{tried} tried, {read} read"
+    );
+}
