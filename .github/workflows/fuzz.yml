@@ -1,0 +1,62 @@
+name: Fuzz
+
+# Once a week every target looks for inputs that break something. What was
+# learned is kept for the next time.
+on:
+  schedule:
+    - cron: "23 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds for each target
+        default: "600"
+
+permissions:
+  contents: read
+
+env:
+  FUZZ: "0.13.2"
+  NIGHTLY: nightly-2026-12-18
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$NIGHTLY" --profile minimal
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/bin/cargo-fuzz
+            fuzz/corpus
+          key: fuzz-${{ runner.os }}-${{ env.FUZZ }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ runner.os }}-${{ env.FUZZ }}-
+      - run: command -v cargo-fuzz || cargo install --locked "cargo-fuzz@$FUZZ"
+      - name: Give every target something to begin with
+        run: |
+          mkdir -p fuzz/corpus/{diagram,formula,picture,font,icon,scene}
+          cp crates/iteru/tests/fixtures/*.mmd fuzz/corpus/diagram/
+          cp crates/iteru/tests/pictures/* fuzz/corpus/picture/
+      - run: cargo "+$NIGHTLY" fuzz build
+      - name: Look for faults
+        env:
+          SECONDS_EACH: ${{ inputs.seconds || '600' }}
+        run: |
+          failed=0
+          for target in diagram formula picture font icon scene; do
+            echo "::group::$target"
+            cargo "+$NIGHTLY" fuzz run "$target" -- "-max_total_time=$SECONDS_EACH" \
+              -max_len=16384 -timeout=20 -rss_limit_mb=3000 || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: what-was-found
+          path: fuzz/artifacts
+          if-no-files-found: ignore
