@@ -488,6 +488,7 @@ impl Parser<'_> {
             position,
             participants,
             text: text.to_string(),
+            markdown: false,
         })
     }
 

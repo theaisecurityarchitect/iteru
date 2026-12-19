@@ -157,6 +157,16 @@ fn entity(s: &str, numeric_hash: bool) -> Option<(char, usize)> {
     Some((ch, end + 1))
 }
 
+/// Whether a text has marks of Markdown that change how it looks.
+pub fn marked(s: &str) -> bool {
+    s.contains(['*', '_', '~'])
+        && RichText::parse(s, true)
+            .lines
+            .iter()
+            .flatten()
+            .any(|span| span.bold || span.italic || span.strike)
+}
+
 impl RichText {
     /// Plain text without any markup, one line per line of `s`.
     pub fn plain(s: &str) -> Self {

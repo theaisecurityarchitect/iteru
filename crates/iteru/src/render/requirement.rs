@@ -65,7 +65,12 @@ pub(super) fn draw(
         max_points: limits.max_layout_points,
         ..Graph::default()
     };
-    let card = |id, kind: &str, rows: Vec<(&str, String)>, classes: &[String], own: &Style| {
+    let card = |id,
+                markdown: bool,
+                kind: &str,
+                rows: Vec<(&str, String)>,
+                classes: &[String],
+                own: &Style| {
         let mut style = Style::default();
         for name in std::iter::once("default").chain(classes.iter().map(String::as_str)) {
             if let Some(class) = d.classes.get(name) {
@@ -84,7 +89,7 @@ pub(super) fn draw(
         ts.italic = look.italic;
         let head = [
             TextBlock::layout(&RichText::plain(&format!("<<{kind}>>")), &ts, None),
-            TextBlock::layout(&RichText::parse(id, false), &ts.bold(), Some(WIDEST)),
+            TextBlock::layout(&RichText::parse(id, markdown), &ts.bold(), Some(WIDEST)),
         ];
         ts.bold = look.bold;
         let rows: Vec<TextBlock> = rows
@@ -92,7 +97,7 @@ pub(super) fn draw(
             .map(|(key, value)| {
                 // Only what was written goes through the reader of texts.
                 TextBlock::layout(
-                    &RichText::parse(&format!("{key}: {value}"), false),
+                    &RichText::parse(&format!("{key}: {value}"), markdown),
                     &ts,
                     Some(WIDEST),
                 )
@@ -137,7 +142,14 @@ pub(super) fn draw(
         if let Some(v) = r.verify_method {
             rows.push(("Verification", capital(v.as_str())));
         }
-        cards.push(card(&r.id, type_name(r.ty), rows, &r.classes, &r.style));
+        cards.push(card(
+            &r.id,
+            r.markdown,
+            type_name(r.ty),
+            rows,
+            &r.classes,
+            &r.style,
+        ));
     }
     for e in &d.elements {
         deadline.check()?;
@@ -148,7 +160,9 @@ pub(super) fn draw(
         if let Some(t) = &e.doc_ref {
             rows.push(("Doc Ref", t.clone()));
         }
-        cards.push(card(&e.id, "Element", rows, &e.classes, &e.style));
+        cards.push(card(
+            &e.id, e.markdown, "Element", rows, &e.classes, &e.style,
+        ));
     }
     let mut index: HashMap<&str, usize> = HashMap::new();
     for (i, card) in cards.iter().enumerate() {
@@ -259,7 +273,7 @@ pub(super) fn draw(
             let mut items = vec![Item::Shape(Shape::rect(
                 Rect::centered(at, b.width + 6.0, b.height),
                 0.0,
-                Some(theme.edge_label_bkg.with_alpha(0.9)),
+                Some(theme.label_ground()),
                 None,
             ))];
             b.draw_centered(&mut items, at);

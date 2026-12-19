@@ -42,6 +42,11 @@ pub(super) fn node_size(shape: NodeShape, tw: f64, th: f64, pad: f64) -> (f64, f
             let d = (tw + pad).max(th + pad).max(2.0 * pad);
             (d, d)
         }
+        // An ellipse around a box is wider and higher by the root of 2.
+        NodeShape::Ellipse => (
+            (tw + pad) * std::f64::consts::SQRT_2,
+            (th + pad) * std::f64::consts::SQRT_2,
+        ),
         NodeShape::DoubleCircle => {
             let d = (tw + pad).max(th + pad).max(2.0 * pad) + 10.0;
             (d, d)
@@ -180,6 +185,14 @@ pub(super) fn draw_node(
                 ry: rad,
             }));
             ellipse_points(c, rad, rad)
+        }
+        NodeShape::Ellipse => {
+            out.push(look.shape(Geom::Ellipse {
+                center: c,
+                rx: w / 2.0,
+                ry: h / 2.0,
+            }));
+            ellipse_points(c, w / 2.0, h / 2.0)
         }
         NodeShape::DoubleCircle | NodeShape::FramedCircle => {
             let rad = w.min(h) / 2.0;
@@ -716,7 +729,7 @@ fn draw_as(
             let mut items = vec![Item::Shape(Shape::rect(
                 bg,
                 0.0,
-                Some(theme.edge_label_bkg),
+                Some(theme.label_ground()),
                 None,
             ))];
             b.draw_centered(&mut items, at);

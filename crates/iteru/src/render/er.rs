@@ -135,7 +135,7 @@ pub(crate) fn draw(
         let mut ts = TextStyle::new(look.size, look.text);
         ts.italic = look.italic;
         let name = TextBlock::layout(
-            &RichText::parse(e.label.as_deref().unwrap_or(&e.id), false),
+            &RichText::parse(e.label.as_deref().unwrap_or(&e.id), e.markdown),
             &if e.attributes.is_empty() && !look.bold {
                 ts
             } else {
@@ -375,7 +375,7 @@ pub(crate) fn draw(
             let mut items = vec![Item::Shape(Shape::rect(
                 bg,
                 0.0,
-                Some(theme.edge_label_bkg.with_alpha(0.9)),
+                Some(theme.label_ground()),
                 None,
             ))];
             b.draw_centered(&mut items, at);

@@ -9,6 +9,7 @@ use crate::model::{
     Attribute, AttributeKey, Cardinality, Diagram, Direction, Entity, Er, Meta, Relationship,
     Style, Subgraph,
 };
+use crate::text::marked;
 
 struct Parser<'a, 'c> {
     c: &'c mut Cursor<'a>,
@@ -357,6 +358,9 @@ impl<'a> Parser<'a, '_> {
                     .problem_at(start, "this subgraph is not closed")
                     .hint("close it with a line that says end"),
             ));
+        }
+        for e in &mut self.er.entities {
+            e.markdown = marked(e.label.as_deref().unwrap_or(&e.id));
         }
         if self.subs.is_empty() {
             return Ok(self.er);

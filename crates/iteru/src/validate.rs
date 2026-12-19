@@ -1457,6 +1457,7 @@ impl Checker<'_> {
                     position,
                     participants,
                     text,
+                    ..
                 } => {
                     let ok = match position {
                         NotePosition::Over => (1..=2).contains(&participants.len()),

@@ -2730,3 +2730,61 @@ fn diagrams_stand_in_nodes() {
     );
     assert!(e.contains("slcies"), "{e}");
 }
+
+#[test]
+fn an_ellipse_is_not_a_text_that_starts_with_a_minus() {
+    let m = model(
+        "flowchart LR\n a(-in an ellipse-) --> b(-5 to 5)\n c(-\"q (b)\"-) --> d(x-)\n e(-5) --> f(y-)",
+    );
+    let of = |i: usize| {
+        let n = &m["nodes"][i];
+        (
+            n["shape"].as_str().unwrap_or_default().to_string(),
+            n["label"].as_str().unwrap_or_default().to_string(),
+        )
+    };
+    let want = [
+        ("ellipse", "in an ellipse"),
+        ("rounded", "-5 to 5"),
+        ("ellipse", "q (b)"),
+        ("rounded", "x-"),
+        ("rounded", "-5"),
+        ("rounded", "y-"),
+    ];
+    for (i, (shape, label)) in want.into_iter().enumerate() {
+        assert_eq!(of(i), (shape.to_string(), label.to_string()));
+    }
+}
+
+#[test]
+fn names_and_notes_may_have_marks_of_markdown() {
+    for (src, gone) in [
+        ("erDiagram\n \"This **is** _it_\"", "**"),
+        (
+            "requirementDiagram\n requirement \"__r__\" {\n id: 1\n text: \"*slanted* **bold**\"\n }",
+            "**",
+        ),
+        ("zenuml\n // a **bold** word\n A.run()", "**"),
+    ] {
+        let svg = svg_of(src);
+        let words = svg.split('>').filter_map(|s| s.split('<').next());
+        assert!(!words.collect::<String>().contains(gone), "{src}: {svg}");
+        assert!(svg.contains("font-weight=\"bold\""), "{src}: {svg}");
+        // The JSON says it too, and draws the same.
+        let json = iteru::read(src, &Limits::default()).unwrap().to_json();
+        assert!(json.contains("\"markdown\""), "{json}");
+        assert_eq!(svg_of(&json), svg);
+    }
+    // A name that only has the characters stays as it is.
+    assert!(svg_of("erDiagram\n \"a_b_c\"").contains(">a_b_c<"));
+    assert!(model("erDiagram\n \"a_b_c\"")["entities"][0]["markdown"].is_null());
+}
+
+#[test]
+fn lines_do_not_show_through_the_texts_on_them() {
+    let svg = svg_of("flowchart LR\n a ==>|text| b");
+    assert!(
+        !svg.contains("e8e8e8cc") && !svg.contains("fill-opacity"),
+        "{svg}"
+    );
+}

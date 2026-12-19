@@ -448,23 +448,42 @@ impl<'a, 'c> Parser<'a, 'c> {
             ("{", &["}"], &[NodeShape::Diamond]),
             (">", &["]"], &[NodeShape::Odd]),
         ];
+        // An ellipse: (-text-). A text may start with a minus as well.
+        if self.c.starts_with("(-") {
+            let at = self.c.pos();
+            self.c.eat("(-");
+            let quoted = self.c.rest().trim_start().starts_with('"');
+            if let Ok((text, md, _)) = self.bracket_text(at, "(-", &["-)"])
+                && (!text.contains(['(', ')']) || quoted)
+            {
+                self.shaped(id, text, md, NodeShape::Ellipse)?;
+                return Ok(());
+            }
+            self.c.set_pos(at);
+        }
         for (open, closes, shapes) in SHAPES {
             if self.c.starts_with(open) {
                 let open_at = self.c.pos();
                 self.c.eat(open);
                 let (text, md, which) = self.bracket_text(open_at, open, closes)?;
-                Limits::check(
-                    "the length of a label in characters",
-                    text.chars().count(),
-                    self.limits.max_label_chars,
-                )?;
-                let node = self.node_mut(id)?;
-                node.label = Some(text);
-                node.markdown = md;
-                node.shape = shapes[which];
+                self.shaped(id, text, md, shapes[which])?;
                 break;
             }
         }
+        Ok(())
+    }
+
+    /// Gives a node its text and shape.
+    fn shaped(&mut self, id: &str, text: String, md: bool, shape: NodeShape) -> Result<()> {
+        Limits::check(
+            "the length of a label in characters",
+            text.chars().count(),
+            self.limits.max_label_chars,
+        )?;
+        let node = self.node_mut(id)?;
+        node.label = Some(text);
+        node.markdown = md;
+        node.shape = shape;
         Ok(())
     }
 

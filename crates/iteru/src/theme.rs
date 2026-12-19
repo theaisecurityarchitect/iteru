@@ -207,6 +207,18 @@ const fn c(v: u32) -> Color {
 pub const THEMES: &[&str] = &["default", "neutral", "dark", "forest", "base"];
 
 impl Theme {
+    /// The ground of texts on lines. The line must not show through, so it is
+    /// mixed with the ground of the picture where it is not opaque.
+    pub fn label_ground(&self) -> Color {
+        let c = self.edge_label_bkg;
+        if c.alpha() == 0.0 {
+            return c;
+        }
+        self.background
+            .with_alpha(1.0)
+            .mix(c.with_alpha(1.0), c.alpha())
+    }
+
     fn default_theme() -> Self {
         let border = Color::hsl(259.626, 0.598, 0.879);
         Self {

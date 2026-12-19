@@ -322,6 +322,8 @@ string_enum! {
         FramedCircle = "fr-circ" | "framed-circle" | "stop",
         /// A filled circle.
         FilledCircle = "f-circ" | "filled-circle" | "junction",
+        /// An ellipse.
+        Ellipse = "ellipse",
         /// A thick bar.
         Fork = "fork" | "join",
         /// A spiky outline.
@@ -788,6 +790,9 @@ pub enum SeqEvent {
         participants: Vec<String>,
         /// The text.
         text: String,
+        /// Whether the text uses Markdown for bold and italic words.
+        #[serde(default, skip_serializing_if = "is_default")]
+        markdown: bool,
     },
     /// A participant becomes active.
     Activate {
@@ -895,6 +900,9 @@ pub struct Entity {
     /// The text shown. Without one the name is shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Whether the text uses Markdown for bold and italic words.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub markdown: bool,
     /// The rows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attributes: Vec<Attribute>,
@@ -1933,6 +1941,9 @@ pub struct Requirement {
     /// What is required.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Whether the text and the name uses Markdown for bold and italic words.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub markdown: bool,
     /// How bad it is if it is not met.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub risk: Option<Risk>,
@@ -1953,6 +1964,9 @@ pub struct Requirement {
 pub struct RequirementElement {
     /// The name relations use; it is shown as the heading.
     pub id: String,
+    /// Whether the text of its name and rows uses Markdown for bold and italic words.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub markdown: bool,
     /// What it is, in free words.
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub ty: Option<String>,

@@ -380,7 +380,7 @@ impl Walk<'_> {
         tb.draw_centered(&mut self.front, at);
     }
 
-    fn note(&mut self, position: NotePosition, who: &[String], text: &str) {
+    fn note(&mut self, position: NotePosition, who: &[String], text: &str, markdown: bool) {
         let ids: Vec<usize> = who
             .iter()
             .filter_map(|w| self.index.get(w.as_str()).copied())
@@ -390,7 +390,8 @@ impl Walk<'_> {
         let mut ts = self.text;
         ts.color = theme.note_text;
         let m = self.cfg.note_margin;
-        let tb = block(text, &ts, Some(self.cfg.actor_width.max(250.0)));
+        let widest = Some(self.cfg.actor_width.max(250.0));
+        let tb = TextBlock::layout(&RichText::parse(text, markdown), &ts, widest);
         let w = tb.width + 2.0 * m;
         let h = tb.height + 2.0 * m;
         let y = self.cursor + 10.0;
@@ -588,7 +589,8 @@ impl Walk<'_> {
                     position,
                     participants,
                     text,
-                } => self.note(*position, participants, text),
+                    markdown,
+                } => self.note(*position, participants, text, *markdown),
                 SeqEvent::Activate { participant } => {
                     if let Some(&i) = self.index.get(participant.as_str()) {
                         self.active[i].push(self.last_line.max(self.cursor - 10.0));
@@ -888,14 +890,16 @@ pub(crate) fn draw(s: &Sequence, cfg: &Config, deadline: &Deadline) -> Result<Ve
                 position,
                 participants,
                 text: t,
+                markdown,
             } => {
                 let ids: Vec<usize> = participants
                     .iter()
                     .filter_map(|w| index.get(w.as_str()).copied())
                     .collect();
                 let Some(&i) = ids.first() else { continue };
-                let w =
-                    block(t, &text, Some(cfg.actor_width.max(250.0))).width + 2.0 * cfg.note_margin;
+                let rich = RichText::parse(t, *markdown);
+                let widest = Some(cfg.actor_width.max(250.0));
+                let w = TextBlock::layout(&rich, &text, widest).width + 2.0 * cfg.note_margin;
                 match position {
                     NotePosition::RightOf if i + 1 < n => {
                         gaps[i] = gaps[i].max(NOTE_GAP + w + widths[i + 1] / 2.0 + 10.0)

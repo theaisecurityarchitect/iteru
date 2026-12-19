@@ -26,7 +26,8 @@ The rules are the same everywhere:
   go with what they hold. Angle brackets around anything else, as in
   `List<String>`, stay as they are. With `"markdown": true` a label
   takes `**bold**`, `*italic*` and `~~struck~~` and is broken into lines to
-  fit.
+  fit. An entity, a requirement, an element of a requirement diagram and a
+  note in a sequence diagram take `markdown` for their texts too.
 - Colours are CSS colours: `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `hsl()` or
   a name.
 
@@ -105,7 +106,7 @@ placed in rows and columns instead of by the direction of its lines:
 - `direction`: `TB` (default), `BT`, `LR`, `RL`.
 - Node `shape`: `rect` (default), `rounded`, `stadium`, `fr-rect`, `cyl`,
   `circle`, `odd`, `diamond`, `hex`, `lean-r`, `lean-l`, `trap-b`, `trap-t`,
-  `dbl-circ`, `text`, `sm-circ`, `fr-circ`, `f-circ`, `fork`, `bang`, `cloud`,
+  `dbl-circ`, `ellipse`, `text`, `sm-circ`, `fr-circ`, `f-circ`, `fork`, `bang`, `cloud`,
   `notch-rect`, `hourglass`, `bolt`, `brace`, `brace-r`, `braces`, `delay`,
   `h-cyl`, `lin-cyl`, `curv-trap`, `div-rect`, `doc`, `lin-doc`, `tag-doc`,
   `docs`, `st-rect`, `tag-rect`, `lin-rect`, `win-pane`, `tri`, `flip-tri`,

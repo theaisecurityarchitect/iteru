@@ -9,6 +9,7 @@ use crate::model::{
     Diagram, Direction, Meta, Requirement, RequirementElement, RequirementLink,
     RequirementRelation, RequirementType, Requirements, Risk, Style, VerifyMethod,
 };
+use crate::text::marked;
 
 const HINT: &str = "write a box as: requirement name { id: 1 ... } or element name { type: ... }, and a relation as: name - satisfies -> name";
 
@@ -224,6 +225,7 @@ pub(super) fn parse(
                         }
                     }
                 }
+                r.markdown = marked(&r.id) || r.text.as_deref().is_some_and(marked);
                 marks.at(format!("/requirements/{}", d.requirements.len()), at);
                 known.insert(name.to_string(), At::Requirement(d.requirements.len()));
                 d.requirements.push(r);
@@ -247,6 +249,7 @@ pub(super) fn parse(
                         }
                     }
                 }
+                e.markdown = marked(&e.id);
                 marks.at(format!("/elements/{}", d.elements.len()), at);
                 known.insert(name.to_string(), At::Element(d.elements.len()));
                 d.elements.push(e);

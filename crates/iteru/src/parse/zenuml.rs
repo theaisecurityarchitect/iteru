@@ -10,6 +10,7 @@ use crate::model::{
     BlockKind, Diagram, MessageHead, MessageLine, Meta, NotePosition, Participant, ParticipantBox,
     ParticipantKind, Section, SeqEvent, Sequence,
 };
+use crate::text::marked;
 
 /// Who calls when nobody is named: the one who starts it all.
 const STARTER: &str = "_STARTER_";
@@ -234,6 +235,7 @@ impl Parser<'_, '_, '_> {
                 SeqEvent::Note {
                     position: NotePosition::Over,
                     participants,
+                    markdown: marked(&text),
                     text,
                 },
             );
@@ -687,6 +689,7 @@ impl Parser<'_, '_, '_> {
                 position: NotePosition::Over,
                 participants: Vec::new(),
                 text,
+                markdown: false,
             },
         )
     }
@@ -723,6 +726,7 @@ impl Parser<'_, '_, '_> {
                 position: NotePosition::Over,
                 participants,
                 text,
+                markdown: false,
             },
         )?;
         self.ends()

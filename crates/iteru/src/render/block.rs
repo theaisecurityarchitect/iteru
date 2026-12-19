@@ -498,7 +498,7 @@ pub(super) fn draw(
             let mut items = vec![Item::Shape(Shape::rect(
                 Rect::centered(mid, text.width + 6.0, text.height),
                 0.0,
-                Some(theme.edge_label_bkg),
+                Some(theme.label_ground()),
                 None,
             ))];
             text.draw_centered(&mut items, mid);

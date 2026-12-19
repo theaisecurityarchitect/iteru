@@ -21,7 +21,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] The same input gives the same bytes
 - [x] Links and scripts in diagrams are data: nothing is loaded, no script reaches the SVG
 - [ ] Links as an option of the SVG output, for callers that want them (only `http`, `https`, `mailto`)
-- [ ] Comparison with published example diagrams of every kind
+- [x] Comparison with published example diagrams of every kind: all 522 examples of Mermaid's public manual (version 13) are drawn, and each picture was looked at; icons and formulas in them are still shown as text
 - [x] Embedded diagrams: a whole diagram of any kind inside a node of a flowchart or a state, up to four deep
 
 ## 2. Layout
@@ -39,8 +39,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [ ] Tree, radial and force-directed layouts where a kind needs them
 
 ## 3. Kinds of diagram
-- [x] Flowchart: the fourteen bracket shapes, all kinds of edges and arrowheads, edge labels, chains and `&`, subgraphs, classes and styles
-- [x] Flowchart: the further shapes of `@{ shape: ... }`, 48 in all
+- [x] Flowchart: the fifteen bracket shapes, all kinds of edges and arrowheads, edge labels, chains and `&`, subgraphs, classes and styles
+- [x] Flowchart: the further shapes of `@{ shape: ... }`, 49 in all
 - [ ] Flowchart: icons and images
 - [x] Sequence diagram: participants of all eight kinds, messages, activation, loops, alternatives, parallel and critical parts, breaks, coloured regions, notes, boxes, numbering, creating and destroying
 - [x] Sequence diagram: the newer arrows (half heads, central connections), menus on participants as data

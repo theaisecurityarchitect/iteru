@@ -455,7 +455,7 @@ pub(crate) fn draw(
             items.push(Item::Shape(Shape::rect(
                 Rect::centered(at, b.width + 8.0, b.height),
                 0.0,
-                Some(theme.edge_label_bkg.with_alpha(0.9)),
+                Some(theme.label_ground()),
                 None,
             )));
             b.draw_centered(&mut items, at);
