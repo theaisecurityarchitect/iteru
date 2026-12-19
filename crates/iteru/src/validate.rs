@@ -961,6 +961,69 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn requirement(&mut self, d: &crate::model::Requirements) -> Result<()> {
+        let l = self.limits;
+        Limits::check(
+            "the number of requirements and elements",
+            d.requirements.len() + d.elements.len(),
+            l.max_nodes,
+        )?;
+        Limits::check("the number of relations", d.relations.len(), l.max_edges)?;
+        Limits::check("the number of classes", d.classes.len(), l.max_nodes)?;
+        let mut names: HashSet<&str> = HashSet::new();
+        let boxes = d
+            .requirements
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (format!("/requirements/{i}"), &r.id, &r.classes, &r.style))
+            .chain(
+                d.elements
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| (format!("/elements/{i}"), &e.id, &e.classes, &e.style)),
+            );
+        for (path, id, classes, style) in boxes {
+            self.id(&format!("{path}/id"), id);
+            if !names.insert(id) {
+                self.problem(
+                    path.clone(),
+                    format!("the name \"{}\" is used twice", short(id)),
+                    None,
+                );
+            }
+            Limits::check("the number of classes of one box", classes.len(), 32)?;
+            for (j, class) in classes.iter().enumerate() {
+                self.id(&format!("{path}/classes/{j}"), class);
+            }
+            self.style(&format!("{path}/style"), style);
+        }
+        for (i, r) in d.requirements.iter().enumerate() {
+            self.opt_label(&format!("/requirements/{i}/number"), r.number.as_ref())?;
+            self.opt_label(&format!("/requirements/{i}/text"), r.text.as_ref())?;
+        }
+        for (i, e) in d.elements.iter().enumerate() {
+            self.opt_label(&format!("/elements/{i}/type"), e.ty.as_ref())?;
+            self.opt_label(&format!("/elements/{i}/doc_ref"), e.doc_ref.as_ref())?;
+        }
+        for (i, r) in d.relations.iter().enumerate() {
+            for (field, name) in [("from", &r.from), ("to", &r.to)] {
+                if !names.contains(name.as_str()) {
+                    self.unknown(
+                        format!("/relations/{i}/{field}"),
+                        "requirement or element",
+                        name,
+                        &names,
+                    );
+                }
+            }
+        }
+        for (name, st) in &d.classes {
+            self.id(&format!("/classes/{name}"), name);
+            self.style(&format!("/classes/{name}"), st);
+        }
+        Ok(())
+    }
+
     fn gitgraph(
         &mut self,
         g: &crate::model::GitGraph,
@@ -1609,6 +1672,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::Sankey(s) => c.sankey(s)?,
         Diagram::Mindmap(m) => c.mindmap(m)?,
         Diagram::GitGraph(g) => c.gitgraph(g, &doc.meta.config)?,
+        Diagram::Requirement(r) => c.requirement(r)?,
         Diagram::Gantt(g) => {
             let deadline = crate::limits::Deadline::start(limits.max_time);
             match crate::gantt::schedule(g, limits, &deadline) {

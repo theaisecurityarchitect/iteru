@@ -21,6 +21,7 @@ mod packet;
 mod pie;
 mod quadrant;
 mod radar;
+mod requirement;
 mod sankey;
 mod sequence;
 mod state;
@@ -50,6 +51,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Treemap(t) => treemap::draw(t, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Sankey(s) => sankey::draw(s, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Mindmap(m) => mindmap::draw(m, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Requirement(r) => requirement::draw(r, &cfg, limits, &deadline)?,
         Diagram::GitGraph(g) => gitgraph::draw(g, &cfg, &doc.meta.config, &deadline)?,
     };
     // The title stands above the diagram, centred.

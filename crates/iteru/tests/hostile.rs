@@ -28,6 +28,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/sankey.mmd"),
     include_str!("fixtures/mindmap.mmd"),
     include_str!("fixtures/gitgraph.mmd"),
+    include_str!("fixtures/requirement.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -671,6 +672,11 @@ fn mutated_diagrams_do_no_harm() {
         "treemap-beta\n",
         "mindmap\n",
         "gitGraph\n",
+        "requirementDiagram\n",
+        "requirement a {\n",
+        "element b { type: x }\n",
+        "a - satisfies -> b\n",
+        "a <- copies - b\n",
         "commit id: \"a\" tag: \"b\"\n",
         "branch b order: 1\n",
         "checkout main\n",
@@ -2288,5 +2294,72 @@ fn git_graphs_keep_to_the_limits() {
         src.push_str(&format!("branch b{i}\n"));
     }
     // Wider than a picture may be: a limit, not a crash.
+    let _ = survive(&src, &limits);
+}
+
+#[test]
+fn requirement_diagrams_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_edges: 1,
+        max_label_chars: 10,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("requirementDiagram\n{body}"), &few);
+    is_limit(
+        read("element a {\n}\nelement b {\n}\nelement c {\n}"),
+        "requirements and elements",
+    );
+    is_limit(
+        read("element a {\n}\na - copies -> a\na - copies -> a"),
+        "relations",
+    );
+    let long = "x".repeat(11);
+    is_limit(
+        read(&format!("requirement a {{\ntext: {long}\n}}")),
+        "length of",
+    );
+    is_limit(
+        read(&format!("element a {{\ntype: {long}\n}}")),
+        "length of",
+    );
+    is_limit(read("class a b\nclass a b\nclass a b"), "styles");
+
+    let limits = Limits::default();
+    let refused = |src: &str, word: &str| {
+        let e = iteru::read(src, &limits).map(|_| ()).expect_err(src);
+        assert!(e.to_string().contains(word), "{src}: {e}");
+    };
+    for (body, word) in [
+        (
+            r#""requirements":[{"id":"a","risk":"big"}]"#,
+            "/requirements/0/risk",
+        ),
+        (
+            r#""requirements":[{"id":"a"}],"elements":[{"id":"a"}]"#,
+            "used twice",
+        ),
+        (
+            r#""elements":[{"id":"a"}],"relations":[{"from":"a","to":"b","type":"traces"}]"#,
+            "/relations/0/to",
+        ),
+        (r#""elements":[{"id":""}]"#, "/elements/0/id"),
+    ] {
+        refused(
+            &format!(r#"{{"iteru":1,"kind":"requirement",{body}}}"#),
+            word,
+        );
+    }
+
+    let mut src = String::from("requirementDiagram\n");
+    for i in 0..300 {
+        src.push_str(&format!(
+            "requirement r{i} {{\n id: {i}\n text: What is wanted\n risk: low\n}}\n"
+        ));
+        if i > 0 {
+            src.push_str(&format!("r{} - contains -> r{i}\n", i / 4));
+        }
+    }
+    // A picture, or an honest limit on its width.
     let _ = survive(&src, &limits);
 }

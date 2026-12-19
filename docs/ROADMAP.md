@@ -58,7 +58,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Timeline: periods with their events, sections, both directions, one colour for each section or period
 - [x] User journey: steps with scores as faces, the people of each step with a legend, sections
 - [x] Git graph: commits, branches with their order, merges, picked commits, tags and the three kinds of commit; left to right, down and up; steps that cannot be done are refused
-- [ ] Requirement diagram
+- [x] Requirement diagram: the six types of requirement, elements, the seven relations, directions, classes and styles
 - [ ] C4 diagrams
 - [x] Sankey diagram: flows as bands as wide as their amounts, things in columns by the order of the flows, four ways to align them, names with amounts that keep clear of each other
 - [ ] Block diagram

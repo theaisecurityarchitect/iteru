@@ -1731,6 +1731,159 @@ pub struct GitGraph {
 }
 
 // ---------------------------------------------------------------------------
+// Requirement diagram
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// What a requirement is about.
+    #[derive(Default)]
+    pub enum RequirementType {
+        /// A requirement of no special type.
+        #[default]
+        Requirement = "requirement",
+        /// What the thing must do.
+        Functional = "functional" | "functionalRequirement",
+        /// How it meets something else.
+        Interface = "interface" | "interfaceRequirement",
+        /// How well it must do it.
+        Performance = "performance" | "performanceRequirement",
+        /// How it must be made.
+        Physical = "physical" | "physicalRequirement",
+        /// What limits the design.
+        Design = "design-constraint" | "designConstraint",
+    }
+}
+
+string_enum! {
+    /// How bad it is if a requirement is not met.
+    pub enum Risk {
+        /// Not bad.
+        Low = "low" | "Low",
+        /// In between.
+        Medium = "medium" | "Medium",
+        /// Very bad.
+        High = "high" | "High",
+    }
+}
+
+string_enum! {
+    /// How it is found out whether a requirement is met.
+    pub enum VerifyMethod {
+        /// By calculating or modelling.
+        Analysis = "analysis" | "Analysis",
+        /// By showing it at work.
+        Demonstration = "demonstration" | "Demonstration",
+        /// By looking at it.
+        Inspection = "inspection" | "Inspection",
+        /// By a test.
+        Test = "test" | "Test",
+    }
+}
+
+string_enum! {
+    /// What one part of a requirement diagram is to another.
+    pub enum RequirementLink {
+        /// The first is made of the second, among others.
+        Contains = "contains",
+        /// The first repeats the second.
+        Copies = "copies",
+        /// The first follows from the second.
+        Derives = "derives",
+        /// The first does what the second asks for.
+        Satisfies = "satisfies",
+        /// The first shows that the second is met.
+        Verifies = "verifies",
+        /// The first says the second in more detail.
+        Refines = "refines",
+        /// The first is the reason for the second, or the other way round.
+        Traces = "traces",
+    }
+}
+
+/// A requirement.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Requirement {
+    /// The name relations use; it is shown as the heading.
+    pub id: String,
+    /// What it is about.
+    #[serde(default, rename = "type", skip_serializing_if = "is_default")]
+    pub ty: RequirementType,
+    /// Its number in a list of requirements, such as `1.2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<String>,
+    /// What is required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// How bad it is if it is not met.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<Risk>,
+    /// How it is found out whether it is met.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_method: Option<VerifyMethod>,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Its own style.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// Something that requirements are about: a part, a document, a test.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RequirementElement {
+    /// The name relations use; it is shown as the heading.
+    pub id: String,
+    /// What it is, in free words.
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub ty: Option<String>,
+    /// Where it is described.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_ref: Option<String>,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Its own style.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// A relation between two requirements or elements.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RequirementRelation {
+    /// The first.
+    pub from: String,
+    /// The second.
+    pub to: String,
+    /// What the first is to the second.
+    #[serde(rename = "type")]
+    pub ty: RequirementLink,
+}
+
+/// A requirement diagram.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Requirements {
+    /// The direction of layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    /// The requirements.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requirements: Vec<Requirement>,
+    /// The elements.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<RequirementElement>,
+    /// The relations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relations: Vec<RequirementRelation>,
+    /// Styles by class name. The class "default" applies to every box.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Style>,
+}
+
+// ---------------------------------------------------------------------------
 // Sankey diagram
 // ---------------------------------------------------------------------------
 
@@ -2016,6 +2169,8 @@ pub enum Diagram {
     Mindmap(Mindmap),
     /// A git graph.
     GitGraph(GitGraph),
+    /// A requirement diagram.
+    Requirement(Requirements),
 }
 
 /// The kinds of diagram as named in JSON.
@@ -2038,6 +2193,7 @@ pub const KINDS: &[&str] = &[
     "sankey",
     "mindmap",
     "gitgraph",
+    "requirement",
 ];
 
 impl Diagram {
@@ -2062,6 +2218,7 @@ impl Diagram {
             Self::Sankey(_) => "sankey",
             Self::Mindmap(_) => "mindmap",
             Self::GitGraph(_) => "gitgraph",
+            Self::Requirement(_) => "requirement",
         }
     }
 }

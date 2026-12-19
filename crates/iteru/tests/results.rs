@@ -25,6 +25,7 @@ const KANBAN: &str = include_str!("fixtures/kanban.mmd");
 const TREEMAP: &str = include_str!("fixtures/treemap.mmd");
 const SANKEY: &str = include_str!("fixtures/sankey.mmd");
 const MINDMAP: &str = include_str!("fixtures/mindmap.mmd");
+const REQUIREMENT: &str = include_str!("fixtures/requirement.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
 const ALL: &[(&str, &str)] = &[
@@ -47,6 +48,7 @@ const ALL: &[(&str, &str)] = &[
     ("sankey", SANKEY),
     ("mindmap", MINDMAP),
     ("gitgraph", GITGRAPH),
+    ("requirement", REQUIREMENT),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -2050,6 +2052,81 @@ fn gitgraph_shows_what_was_written() {
         r#""direction":"BT","actions":[{"action":"commit","tag":"Supercalifragilisticexpialidocious-and-more-and-more-and-more"},{"action":"branch","name":"b"},{"action":"commit"}],"config":{"gitGraph":{"parallelCommits":true,"rotateCommitLabel":false},"themeVariables":{"git0":"red","commitLabelFontSize":48,"tagLabelFontSize":"48px"}}"#,
     ] {
         let src = format!(r#"{{"iteru":1,"kind":"gitgraph",{body}}}"#).replace(",}", "}");
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+    }
+}
+
+#[test]
+fn requirement_diagram_shows_what_was_written() {
+    let scene = scene_of(REQUIREMENT);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "<<Requirement>>",
+        "<<Functional Requirement>>",
+        "<<Design Constraint>>",
+        "<<Element>>",
+        "test_req6",
+        "ID: 1.2.1",
+        "Text: the fourth test text.",
+        "Risk: High",
+        "Verification: Demonstration",
+        "Type: test suite",
+        "Doc Ref: reqs/test_entity",
+        "<<satisfies>>",
+        "<<contains>>",
+        "<<copies>>",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    let boxes = boxes_of(&scene, Role::Node);
+    let mut lines = Vec::new();
+    groups(&scene.items, Role::Edge, &mut lines);
+    assert_eq!((boxes.len(), lines.len()), (9, 8));
+    let at = |name: &str| boxes.iter().find(|(n, _)| n == name).unwrap().1;
+    // The first of a relation stands above the second.
+    assert!(at("test_req").y + at("test_req").h < at("test_req3").y);
+    assert!(at("test_entity2").y + at("test_entity2").h < at("test_req").y);
+    // `a <- copies - b` is a relation from b to a.
+    assert!(
+        lines
+            .iter()
+            .any(|g| g.from.as_deref() == Some("test_entity2")
+                && g.to.as_deref() == Some("test_req"))
+    );
+    for (i, a) in boxes.iter().enumerate() {
+        for b in &boxes[i + 1..] {
+            let (p, q) = (a.1, b.1);
+            let apart =
+                p.x + p.w <= q.x || q.x + q.w <= p.x || p.y + p.h <= q.y || q.y + q.h <= p.y;
+            assert!(apart, "{} and {} overlap", a.0, b.0);
+        }
+    }
+    assert!(svg.contains("#ff9966"));
+
+    // The same picture comes from the JSON form.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(REQUIREMENT, &limits).unwrap();
+    let json = doc.to_json();
+    assert!(json.contains("\"verify_method\": \"test\"") && json.contains("\"doc_ref\""));
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+    read_png(&scene.to_png(1.0, &limits).unwrap());
+
+    // The edges: nothing, bare boxes, a relation to itself, all directions.
+    for body in [
+        "",
+        r#""requirements":[{"id":"a"}],"elements":[{"id":"b"}]"#,
+        r#""requirements":[{"id":"a"}],"relations":[{"from":"a","to":"a","type":"traces"},{"from":"a","to":"a","type":"contains"}]"#,
+        r#""direction":"RL","elements":[{"id":"a","classes":["none"],"style":{"fill":"none","stroke":{"thickness":100}}},{"id":"b"}],"relations":[{"from":"a","to":"b","type":"contains"},{"from":"b","to":"a","type":"derives"}]"#,
+    ] {
+        let src = format!(r#"{{"iteru":1,"kind":"requirement",{body}}}"#).replace(",}", "}");
         let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
         let scene = iteru::render(&doc, &limits).unwrap();
         let svg = scene.to_svg();

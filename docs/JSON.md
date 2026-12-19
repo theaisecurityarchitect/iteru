@@ -9,7 +9,8 @@ The rules are the same everywhere:
 - A diagram is one object. `"iteru": 1` is the version of the format and
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
   `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
-  `kanban`, `treemap`, `sankey`, `mindmap` or `gitgraph`.
+  `kanban`, `treemap`, `sankey`, `mindmap`,
+  `gitgraph` or `requirement`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -845,6 +846,46 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   it if wanted: `gitGraph TB:`. The steps are `commit id: "a" tag: "v1"
   type: REVERSE`, `branch name order: 2`, `checkout name` or `switch name`,
   `merge name id: "m"` and `cherry-pick id: "a" parent: "b"`.
+
+## Requirement diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "requirement",
+  "requirements": [
+    {
+      "id": "login",
+      "type": "functional",
+      "number": "1.1",
+      "text": "People sign in with two factors.",
+      "risk": "high",
+      "verify_method": "test"
+    }
+  ],
+  "elements": [{"id": "login page", "type": "module", "doc_ref": "docs/login"}],
+  "relations": [{"from": "login page", "to": "login", "type": "satisfies"}]
+}
+```
+
+- A requirement has an `id`, which relations use and which is its heading,
+  and may have a `type` (`requirement`, `functional`, `interface`,
+  `performance`, `physical` or `design-constraint`), a `number`, a `text`, a
+  `risk` (`low`, `medium` or `high`) and a `verify_method` (`analysis`,
+  `demonstration`, `inspection` or `test`).
+- An element has an `id` and may have a `type` in free words and a
+  `doc_ref`. No two requirements or elements have the same `id`.
+- A relation runs `from` one `to` the other. Its `type` is `contains` (a
+  solid line with a circled plus at the whole), `copies`, `derives`,
+  `satisfies`, `verifies`, `refines` or `traces` (dashed arrows).
+- `direction`, `classes` and `style` work as in the entity relationship
+  diagram. The distances come from `nodeSpacing` and `rankSpacing` in the
+  group `flowchart`.
+- From Mermaid text, `requirementDiagram` starts the diagram. A box is
+  `functionalRequirement name { id: 1.1 ... }` with one key on each line:
+  `id`, `text`, `risk` and `verifymethod`, or `type` and `docref` for an
+  `element`. A relation is `a - satisfies -> b` or `b <- satisfies - a`.
+  `direction`, `classDef`, `class`, `style` and `name:::class` work too.
 
 ## The scene
 

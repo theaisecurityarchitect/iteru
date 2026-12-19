@@ -177,6 +177,8 @@ struct State<'a> {
     /// Scratch for sorting a rank: the weighted place of each node's
     /// neighbours on the rank that stays fixed.
     bary: Vec<Option<(f64, f64)>>,
+    /// Whether nodes with the same average change places.
+    swap_ties: bool,
     deadline: &'a Deadline,
 }
 
@@ -279,7 +281,10 @@ impl State<'_> {
         sorted.sort_by(|a, b| {
             let ka = entries[*a].sum / entries[*a].weight;
             let kb = entries[*b].sum / entries[*b].weight;
-            ka.total_cmp(&kb).then(a.cmp(b))
+            // Two with the same average stay as they are, or change places:
+            // only trying tells which way gives fewer crossings.
+            let tie = if self.swap_ties { b.cmp(a) } else { a.cmp(b) };
+            ka.total_cmp(&kb).then(tie)
         });
         let mut order: Vec<usize> = (0..entries.len()).collect();
         for (slot, src) in slots.iter().zip(&sorted) {
@@ -456,6 +461,7 @@ impl State<'_> {
             }
             self.deadline.check()?;
             let mut seq: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
+            self.swap_ties = round % 4 >= 2;
             if round % 2 == 0 {
                 self.sort_layer(0, None, &mut pos, &mut seq);
                 for r in 1..ranks {
@@ -1162,6 +1168,7 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
         preds,
         succs,
         span,
+        swap_ties: false,
         bary: Vec::new(),
         deadline,
     };
@@ -1519,6 +1526,19 @@ mod tests {
         assert_eq!(c[1].y - c[0].y, 90.0);
         assert_eq!(p.height, 220.0);
         assert_eq!(p.width, 80.0);
+    }
+
+    #[test]
+    fn nodes_with_the_same_average_are_tried_both_ways() {
+        // 0 leads to 2 and 3, 1 leads to 2: with 3 first nothing crosses.
+        let n = || node(40.0, 20.0);
+        let p = run(&graph(
+            vec![n(), n(), n(), n()],
+            vec![edge(0, 2), edge(0, 3), edge(1, 2)],
+            Dir::Tb,
+        ));
+        let x = |i: usize| p.nodes[i].center().x;
+        assert_eq!(x(0) < x(1), x(3) < x(2));
     }
 
     #[test]
