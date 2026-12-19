@@ -18,7 +18,9 @@ echo "iteru evals/container, pid $$" > "$lock/owner"
 for p in medu hieratic heseb kheru iteru; do
   mkdir -p "$context/src/$p"
   git -C "$projects/$p" archive HEAD | tar -x -C "$context/src/$p"
+  # Its history without what else is kept in the repository, such as refs of tools.
+  git clone --quiet --bare --single-branch --no-tags "file://$projects/$p" "$context/git/$p"
   echo "$p $(git -C "$projects/$p" rev-parse HEAD)" >> "$context/commits.txt"
 done
 cat "$context/commits.txt"
-docker build --progress plain -f "$here/Dockerfile" --target "$target" -t "iteru-evals:$target" "$context"
+docker build --progress plain --build-arg "PROJECTS=$projects" -f "$here/Dockerfile" --target "$target" -t "iteru-evals:$target" "$context"

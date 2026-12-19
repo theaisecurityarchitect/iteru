@@ -15,6 +15,9 @@ COPY src/ ./
 RUN mkdir /bin5
 RUN cd iteru && cargo build --release --locked --bin iteru && mv target/release/iteru /bin5/ && rm -r target
 RUN cd medu && cargo build --release --locked --bin medu && mv target/release/medu /bin5/ && rm -r target
+# Some name commits of their neighbours by the place of the repository.
+ARG PROJECTS=/projects
+COPY git/ ${PROJECTS}/
 RUN cd hieratic && cargo build --release --locked --bin hieratic && mv target/release/hieratic /bin5/ && rm -r target
 RUN cd heseb && cargo build --release --locked --bin heseb && mv target/release/heseb /bin5/ && rm -r target
 RUN cd kheru && cargo build --release --locked --bin kheru && mv target/release/kheru /bin5/ && rm -r target
