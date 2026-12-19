@@ -218,6 +218,19 @@ fn a_mind_map_all_around_fits_into_a_png() {
 }
 
 #[test]
+fn elements_without_relations_do_not_make_a_c4_diagram_wide() {
+    let mut src = String::from("C4Context\n Enterprise_Boundary(b, \"Bank\") {\n");
+    for i in 0..12 {
+        src.push_str(&format!("  Person(p{i}, \"Customer {i}\")\n"));
+    }
+    src.push_str("  System(s, \"Bank\")\n }\n Rel(p0, s, \"Uses\")\n");
+    check(&src);
+    let scene = scene_of(&src);
+    let ratio = scene.width / scene.height;
+    assert!((0.4..2.5).contains(&ratio), "{ratio}");
+}
+
+#[test]
 fn curves_keep_clear_of_nodes() {
     check(
         "classDiagram\ndirection RL\nnamespace N0 {\nclass C1\nclass C4 {\n+int a\n}\n}\nnamespace N1 {\nclass C0 {\n+int a\n}\nclass C2\n}\nC1 o-- C2\nC1 \"1\" o-- \"many\" C3",

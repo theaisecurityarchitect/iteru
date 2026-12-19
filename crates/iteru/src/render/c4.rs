@@ -118,6 +118,8 @@ pub(super) fn draw(
         rank_sep: num(settings, "c4BoundaryMargin", 60.0, 0.0, 400.0).max(30.0),
         edge_sep: 20.0,
         cluster_pad: 20.0,
+        // What no relation holds in place stands where there is room.
+        compact: true,
         max_points: limits.max_layout_points,
         ..Graph::default()
     };

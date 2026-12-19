@@ -1164,6 +1164,8 @@ placed in rows and columns instead of by the direction of its lines:
 - A boundary is a dashed frame around its `members`, which are elements or
   other boundaries. Its `type` is any text and stands in brackets. With
   `"deployment": true` it is a node that things run on, with a solid frame.
+- Elements without relations, and parts that no relation joins, stand in
+  several rows where there is room, so that the picture does not get wide.
 - A relation runs `from` one thing `to` another, boundaries included, and may
   have a `label` and a `technology`. `both_ways` gives it two heads.
   `"towards": "back"` places its end before its start. Its `description` is
