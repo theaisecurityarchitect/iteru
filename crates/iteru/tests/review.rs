@@ -3095,3 +3095,30 @@ fn pictures_have_a_limit() {
     limits.max_picture_bytes += 1;
     iteru::render(&doc, &limits).unwrap();
 }
+
+#[test]
+fn links_work_only_when_asked_for() {
+    let options = iteru::svg::SvgOptions { links: true };
+    let mut scene = scene_of(
+        "flowchart LR\n  A\n  B\n  click A \"https://example.org/?a=1&b=2\"\n  click B href \"javascript:alert(1)\"",
+    );
+    assert!(!scene.to_svg().contains("href"));
+    let svg = scene.to_svg_with(options);
+    read_xml(&svg).unwrap();
+    assert_eq!(svg.matches("<a ").count(), 1);
+    assert!(svg.contains(
+        "href=\"https://example.org/?a=1&amp;b=2\" target=\"_blank\" rel=\"noopener noreferrer\""
+    ));
+    // A scene from elsewhere is not trusted, and links do not nest.
+    scene.items = vec![Item::Group(iteru::scene::Group {
+        link: Some("https://example.org".into()),
+        items: scene.items,
+        ..iteru::scene::Group::default()
+    })];
+    assert_eq!(scene.to_svg_with(options).matches("<a ").count(), 1);
+    if let Item::Group(g) = &mut scene.items[0] {
+        g.link = Some("JavaScript:alert(1)".into());
+    }
+    let svg = scene.to_svg_with(options);
+    assert!(!svg.contains("lert"), "{svg}");
+}

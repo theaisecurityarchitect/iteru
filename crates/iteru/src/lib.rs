@@ -126,9 +126,14 @@ impl Document {
 }
 
 impl Scene {
-    /// The scene as an SVG document.
+    /// The scene as an SVG document, without links.
     pub fn to_svg(&self) -> String {
-        svg::to_svg(self)
+        svg::to_svg(self, svg::SvgOptions::default())
+    }
+
+    /// The scene as an SVG document with what the options ask for.
+    pub fn to_svg_with(&self, options: svg::SvgOptions) -> String {
+        svg::to_svg(self, options)
     }
 
     /// The scene as a PNG file with `scale` pixels for each unit.

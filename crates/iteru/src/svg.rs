@@ -1,7 +1,7 @@
 //! Writes a scene as SVG.
 //!
-//! The SVG holds shapes and text only: no script, no style sheet, no outside
-//! reference. Every piece of text from the diagram is escaped.
+//! The SVG holds shapes, text and whole pictures only: no script, no style
+//! sheet, and no outside reference unless links are asked for. Every piece of text from the diagram is escaped.
 
 use std::fmt::Write as _;
 
@@ -269,7 +269,27 @@ fn role_class(r: Role) -> &'static str {
     }
 }
 
-fn group(out: &mut String, g: &Group, depth: usize) {
+/// What an SVG may hold besides the drawing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SvgOptions {
+    /// Links of nodes and the like can be followed. Only `http`, `https` and
+    /// `mailto` addresses are written, and they open in a new window that
+    /// learns nothing of the page the picture is on. Switch this on only
+    /// where whoever looks at the picture may be sent to where its author
+    /// wants.
+    pub links: bool,
+}
+
+fn group(out: &mut String, g: &Group, depth: usize, links: bool) {
+    // A link does not stand in a link. A scene may come from elsewhere, so
+    // the address is looked at again.
+    let link = g.link.as_ref().filter(|_| links);
+    let link = crate::render::draw::safe_link(link);
+    if let Some(link) = &link {
+        out.push_str("<a href=\"");
+        escape(out, link);
+        out.push_str("\" target=\"_blank\" rel=\"noopener noreferrer\">");
+    }
     out.push_str("<g");
     let class = role_class(g.role);
     if !class.is_empty() {
@@ -296,11 +316,14 @@ fn group(out: &mut String, g: &Group, depth: usize) {
         escape(out, tip);
         out.push_str("</title>");
     }
-    items(out, &g.items, depth + 1);
+    items(out, &g.items, depth + 1, links && link.is_none());
     out.push_str("</g>");
+    if link.is_some() {
+        out.push_str("</a>");
+    }
 }
 
-fn items(out: &mut String, list: &[Item], depth: usize) {
+fn items(out: &mut String, list: &[Item], depth: usize, links: bool) {
     // Scenes built by Iteru are shallow; a hand-made one is cut off rather
     // than allowed to exhaust the stack.
     if depth > 64 {
@@ -308,7 +331,7 @@ fn items(out: &mut String, list: &[Item], depth: usize) {
     }
     for item in list {
         match item {
-            Item::Group(g) => group(out, g, depth),
+            Item::Group(g) => group(out, g, depth, links),
             Item::Shape(s) => {
                 let Some(p) = &s.picture else {
                     shape(out, s);
@@ -329,7 +352,7 @@ fn items(out: &mut String, list: &[Item], depth: usize) {
 }
 
 /// The scene as an SVG document.
-pub fn to_svg(scene: &Scene) -> String {
+pub fn to_svg(scene: &Scene, options: SvgOptions) -> String {
     let mut out = String::with_capacity(4096);
     out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\"");
     attr(&mut out, "width", scene.width);
@@ -339,7 +362,11 @@ pub fn to_svg(scene: &Scene) -> String {
     out.push(' ');
     num(&mut out, scene.height);
     out.push('"');
-    let _ = write!(out, " font-family=\"{SVG_FAMILY}\" role=\"img\"");
+    let _ = write!(out, " font-family=\"{SVG_FAMILY}\"");
+    // What is one picture to a reader has nothing in it that can be reached.
+    if !options.links {
+        out.push_str(" role=\"img\"");
+    }
     if !scene.kind.is_empty() {
         out.push_str(" aria-roledescription=\"");
         escape(&mut out, &scene.kind);
@@ -369,7 +396,7 @@ pub fn to_svg(scene: &Scene) -> String {
         color_attr(&mut out, "fill", bg);
         out.push_str("/>");
     }
-    items(&mut out, &scene.items, 0);
+    items(&mut out, &scene.items, 0, options.links);
     out.push_str("</svg>\n");
     out
 }

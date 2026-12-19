@@ -5,13 +5,14 @@ use std::process::ExitCode;
 
 use iteru::icons::IconPack;
 use iteru::picture::Picture;
+use iteru::svg::SvgOptions;
 use iteru::{Document, Error, Limits};
 
 const USAGE: &str = "\
 Iteru draws Mermaid diagrams without a browser.
 
 Usage:
-  iteru render <input> [-o <output>] [--format svg|png|scene] [--scale <n>] [--transparent]
+  iteru render <input> [-o <output>] [--format svg|png|scene] [--scale <n>] [--transparent] [--links]
                [--icons <file>]... [--picture <name>=<file>]...
   iteru check <input>
   iteru convert <input> [-o <output>]
@@ -25,6 +26,9 @@ of the output file (.svg, .png, .json) unless --format says otherwise.
 icon, or a pack of icons in the JSON format of Iconify. --picture gives a PNG
 or JPEG file the name a node uses for it. Both can be given more than once.
 Nothing is ever loaded from an address.
+
+--links makes the links in a diagram work in an SVG (http, https and mailto).
+Use it only for diagrams whose author you trust to send your readers places.
 
   render   draws the diagram
   check    reads the diagram and reports what is wrong with it
@@ -119,6 +123,7 @@ struct Args {
     format: Option<String>,
     scale: f64,
     transparent: bool,
+    links: bool,
     icons: Vec<String>,
     pictures: Vec<String>,
 }
@@ -130,6 +135,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         format: None,
         scale: 2.0,
         transparent: false,
+        links: false,
         icons: Vec::new(),
         pictures: Vec::new(),
     };
@@ -152,6 +158,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             }
             "--icons" => a.icons.push(value("--icons")?),
             "--picture" => a.pictures.push(value("--picture")?),
+            "--links" => a.links = true,
             "--transparent" => a.transparent = true,
             s if s.starts_with('-') && s != "-" => return Err(format!("unknown option {s}")),
             s => {
@@ -232,7 +239,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         scene.background = None;
                     }
                     let data = match format.as_str() {
-                        "svg" => scene.to_svg().into_bytes(),
+                        "svg" => scene
+                            .to_svg_with(SvgOptions { links: a.links })
+                            .into_bytes(),
                         "png" => scene.to_png(a.scale, &limits).map_err(fail)?,
                         "scene" => {
                             let mut s = scene.to_json();

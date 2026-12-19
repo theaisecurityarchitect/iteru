@@ -21,7 +21,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [ ] Fuzzing with coverage feedback, run regularly
 - [x] The same input gives the same bytes
 - [x] Links and scripts in diagrams are data: nothing is loaded, no script reaches the SVG
-- [ ] Links as an option of the SVG output, for callers that want them (only `http`, `https`, `mailto`)
+- [x] Links as an option of the SVG output, for callers that want them (only `http`, `https`, `mailto`)
 - [x] Comparison with published example diagrams of every kind: all 522 examples of Mermaid's public manual (version 13) are drawn, and each picture was looked at; brand icons in them are left out unless a pack is handed over
 - [x] Embedded diagrams: a whole diagram of any kind inside a node of a flowchart or a state, up to four deep
 

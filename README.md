@@ -78,7 +78,8 @@ line 3, column 10: the text that starts with [ is not closed (end it with ])
   out; see [the design](docs/DESIGN.md).
 - 181 icons are built in (`fa:fa-truck` in a label, or on a node). Others, and
   pictures, are handed over by the caller; nothing is loaded from an address.
-- Links in a diagram are kept as data and are not written into the SVG.
+- Links in a diagram are kept as data. They are written into the SVG only with
+  `--links` (`Scene::to_svg_with`), and only `http`, `https` and `mailto`.
 - [Limits](crates/iteru/src/limits.rs) bound the size of the input, the
   number of parts, the nesting, the points the layout places, the size of
   the picture and the time. They can be changed by the caller. The time limit
