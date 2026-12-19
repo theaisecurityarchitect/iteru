@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::{Cursor, Marks, accessibility, excerpt, listed, loose_value};
+use super::{Cursor, Marks, accessibility, class_list, excerpt, listed, loose_value};
 use crate::data::{Data, TWICE};
 use crate::error::{Error, Result, suggest};
 use crate::limits::Limits;
@@ -637,6 +637,13 @@ impl Parser<'_, '_, '_> {
                 "write it like style Login fill:#f96, class Login hot or classDef hot fill:#f96",
             );
         }
+        // Read once: a long list of names may share a long style.
+        let style = if word == "class" {
+            Style::default()
+        } else {
+            Style::from_css(what)
+        };
+        let classes = class_list(if word == "class" { what } else { "" })?;
         for name in names {
             if word == "classDef" {
                 Limits::check(
@@ -649,7 +656,7 @@ impl Parser<'_, '_, '_> {
                     .classes
                     .entry(name.to_string())
                     .or_default()
-                    .apply(&Style::from_css(what));
+                    .apply(&style);
                 continue;
             }
             Limits::check(
@@ -658,17 +665,10 @@ impl Parser<'_, '_, '_> {
                 self.limits.max_edges,
             )?;
             let mut e = Extras::default();
-            let mut style = Style::default();
             if word == "class" {
-                e.classes = what
-                    .split([',', ' '])
-                    .filter(|c| !c.is_empty())
-                    .map(str::to_string)
-                    .collect();
-            } else {
-                style = Style::from_css(what);
+                e.classes = classes.iter().map(|c| c.to_string()).collect();
             }
-            self.later.push((at, name.to_string(), e, style));
+            self.later.push((at, name.to_string(), e, style.clone()));
         }
         Ok(())
     }

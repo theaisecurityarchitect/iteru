@@ -1502,6 +1502,15 @@ impl Checker<'_> {
             }
             self.opt_label(&format!("/participants/{i}/label"), p.label.as_ref())?;
             self.opt_label(&format!("/participants/{i}/link"), p.link.as_ref())?;
+            Limits::check(
+                "the number of links of a participant",
+                p.menu.len(),
+                MAX_MENU,
+            )?;
+            for (j, m) in p.menu.iter().enumerate() {
+                self.label(&format!("/participants/{i}/menu/{j}/label"), &m.label)?;
+                self.label(&format!("/participants/{i}/menu/{j}/link"), &m.link)?;
+            }
         }
         let order: HashMap<&str, usize> = s
             .participants
@@ -2755,6 +2764,9 @@ impl Checker<'_> {
 
 /// The most sets of a Venn diagram. More circles say nothing to anyone.
 const MAX_VENN_SETS: usize = 24;
+
+/// The most links a participant of a sequence diagram has in its menu.
+pub const MAX_MENU: usize = 100;
 
 /// The largest value a slice of a pie chart may have.
 pub const MAX_SLICE_VALUE: f64 = 1e15;

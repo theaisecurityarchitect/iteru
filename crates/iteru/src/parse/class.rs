@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{Cursor, Marks, accessibility, excerpt, listed, unquote};
+use super::{Cursor, Marks, accessibility, class_list, excerpt, listed, unquote};
 use crate::error::{Error, Result};
 use crate::limits::Limits;
 use crate::model::{
@@ -619,6 +619,8 @@ impl<'a> Parser<'a, '_> {
                 .c
                 .fail(format!("a name is missing after {keyword}"), None);
         }
+        let css = class_list(if keyword == "cssClass" { rest } else { "" })?;
+        let style = Style::from_css(if keyword == "cssClass" { "" } else { rest });
         for name in names
             .into_iter()
             .filter(|n| !n.is_empty())
@@ -635,17 +637,17 @@ impl<'a> Parser<'a, '_> {
                         .css_classes
                         .entry(name.to_string())
                         .or_default()
-                        .apply(&Style::from_css(rest));
+                        .apply(&style);
                 }
                 "cssClass" => {
                     let i = self.class(name)?;
-                    for css in rest.split([',', ' ']).filter(|c| !c.is_empty()).take(32) {
+                    for css in &css {
                         self.add_css(i, css);
                     }
                 }
                 _ => {
                     let i = self.class(name)?;
-                    self.d.classes[i].style.apply(&Style::from_css(rest));
+                    self.d.classes[i].style.apply(&style);
                 }
             }
         }

@@ -91,6 +91,11 @@ impl<'a> Cursor<'a> {
         self.rest().starts_with(s)
     }
 
+    /// The character before the current place.
+    pub(crate) fn before(&self) -> Option<char> {
+        self.src[..self.pos].chars().next_back()
+    }
+
     pub(crate) fn bump(&mut self) -> Option<char> {
         let c = self.peek()?;
         self.pos += c.len_utf8();
@@ -247,6 +252,28 @@ pub(crate) fn excerpt(s: &str) -> String {
     out
 }
 
+/// The most classes one thing may have.
+const MAX_CLASSES: usize = 32;
+
+/// The names of classes in what a line gives to a list of things: each once,
+/// with blanks or commas between them. Every thing of the list gets a copy,
+/// so how many there are and how long they are is bounded here.
+pub(crate) fn class_list(text: &str) -> Result<Vec<&str>> {
+    let mut out: Vec<&str> = Vec::new();
+    for name in text.split([',', ' ', '\t']).filter(|c| !c.is_empty()) {
+        if !out.contains(&name) {
+            Limits::check(
+                "the number of classes in a line",
+                out.len() + 1,
+                MAX_CLASSES,
+            )?;
+            Limits::check("the length of the name of a class", name.len(), 400)?;
+            out.push(name);
+        }
+    }
+    Ok(out)
+}
+
 /// Cuts a list of names off the start of a line: names, bare or in double
 /// quotes, with commas between them and spaces around the commas as one
 /// likes. Returns them and what follows.
@@ -279,6 +306,44 @@ pub(crate) fn listed(line: &str) -> (Vec<&str>, &str) {
             None => return (out, rest.trim()),
         }
     }
+}
+
+/// Where the brace that `text` starts with is closed. Braces inside are
+/// counted. Those in quotes are not, where a quote opens after a blank or a
+/// sign and is closed on its line: the one in "don't" opens nothing.
+pub(crate) fn closing_brace(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut before = ' ';
+    let mut chars = text.char_indices();
+    while let Some((i, ch)) = chars.next() {
+        match quote {
+            Some(q) => {
+                if ch == '\\' && q == '"' {
+                    chars.next();
+                } else if ch == q {
+                    quote = None;
+                }
+            }
+            None => match ch {
+                '"' | '\'' if !before.is_alphanumeric() => {
+                    let line = &text[i + 1..];
+                    let end = line.find([ch, '\n']);
+                    quote = end.filter(|e| line[*e..].starts_with(ch)).map(|_| ch);
+                }
+                '{' => depth += 1,
+                '}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            },
+        }
+        before = ch;
+    }
+    None
 }
 
 /// A line without the remark at its end. A remark starts with `%%` after a
@@ -608,10 +673,21 @@ pub(crate) fn prepare(src: &str) -> Result<Prepared> {
     // keeps its line and column.
     let mut out = String::with_capacity(text.len());
     let mut pos = 0;
+    let mut started = false;
     while pos < text.len() {
         let line_end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
         let line = &text[pos..line_end];
         let lead = line.len() - line.trim_start().len();
+        if !started && !line[lead..].is_empty() && !line[lead..].starts_with("%%") {
+            started = true;
+            let word = line[lead..].split_whitespace().next().unwrap_or("");
+            if matches!(word, "yaml" | "yaml-beta") {
+                // A text of the data may have lines that only look like
+                // remarks. Which are some is known when YAML is read.
+                out.push_str(&text[pos..]);
+                break;
+            }
+        }
         if line[lead..].starts_with("%%{") {
             let start = pos + lead;
             let Some(len) = text[start..].find("}%%") else {

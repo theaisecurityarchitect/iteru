@@ -1,6 +1,6 @@
 //! Reads data drawn as a diagram: `json` and `yaml`.
 
-use super::{Cursor, Marks, accessibility, excerpt, listed, loose_value, yaml};
+use super::{Cursor, Marks, accessibility, class_list, excerpt, listed, loose_value, yaml};
 use crate::data::{Data, TWICE, read_path};
 use crate::error::{Error, Problem, Result};
 use crate::limits::Limits;
@@ -94,6 +94,7 @@ fn statement(
                     "write it like classDef hot fill:#f96",
                 );
             }
+            let style = Style::from_css(css);
             for name in names {
                 Limits::check(
                     "the number of classes",
@@ -101,10 +102,7 @@ fn statement(
                     limits.max_nodes,
                 )?;
                 marks.at(format!("/classes/{name}"), at);
-                d.classes
-                    .entry(name.to_string())
-                    .or_default()
-                    .apply(&Style::from_css(css));
+                d.classes.entry(name.to_string()).or_default().apply(&style);
             }
         }
         "class" | "style" => {
@@ -116,13 +114,20 @@ fn statement(
                     "write it like style jobs.build fill:#eef or class jobs.build hot",
                 );
             };
+            Limits::check(
+                "the number of paths in a line",
+                names.len(),
+                limits.max_edges,
+            )?;
+            let style = Style::from_css(if word == "style" { what } else { "" });
+            let classes = class_list(if word == "class" { what } else { "" })?;
             for name in names {
                 let e = entry(c, d, name, at, limits, marks)?;
                 if word == "style" {
-                    e.style.apply(&Style::from_css(what));
+                    e.style.apply(&style);
                     continue;
                 }
-                for class in what.split([',', ' ']).filter(|c| !c.is_empty()) {
+                for &class in &classes {
                     if !e.classes.iter().any(|have| have == class) {
                         Limits::check(
                             "the number of classes of one entry",

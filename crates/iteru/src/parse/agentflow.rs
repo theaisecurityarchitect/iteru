@@ -8,6 +8,25 @@ use crate::error::Result;
 use crate::limits::Limits;
 use crate::model::{AgentFlow, AgentNode, AgentNodeType, AgentPart, Diagram, Meta, NodeShape};
 
+/// Takes away keys that would reach into the objects of a program that reads
+/// the JSON form in JavaScript, as Mermaid does.
+fn without_traps(data: &mut serde_json::Map<String, Value>) {
+    for key in ["__proto__", "constructor", "prototype"] {
+        data.remove(key);
+    }
+    for v in data.values_mut() {
+        tame(v);
+    }
+}
+
+fn tame(v: &mut Value) {
+    match v {
+        Value::Object(o) => without_traps(o),
+        Value::Array(a) => a.iter_mut().for_each(tame),
+        _ => {}
+    }
+}
+
 pub(super) fn parse(
     c: &mut Cursor<'_>,
     meta: &mut Meta,
@@ -18,6 +37,7 @@ pub(super) fn parse(
     let mut p = body(c, meta, limits, Some(Agent::default()))?;
     let mut agent = p.agent.take().unwrap_or_default();
     let chart = p.finish()?;
+    agent.data.values_mut().for_each(without_traps);
     let mut d = AgentFlow {
         direction: chart.direction,
         edges: chart.edges,

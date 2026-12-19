@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
 
-use super::{Cursor, accessibility, excerpt, listed, loose_value};
-use crate::error::{Error, Result, suggest};
+use super::{Cursor, accessibility, class_list, closing_brace, excerpt, listed, loose_value, yaml};
+use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
     AgentNodeType, ArrowHead, Diagram, Direction, Edge, EdgeLine, Flowchart, Meta, Node, NodeShape,
@@ -64,6 +64,43 @@ pub(super) struct Parser<'a, 'c> {
     pending_link: Vec<(usize, Option<usize>, Style)>,
     /// Clicks: (node, link, tooltip).
     pending_click: Vec<(String, Option<String>, Option<String>)>,
+}
+
+/// Reads what stands in `@{ }`: a flow on one line, or lines of YAML. Lines
+/// that end with commas are read as a flow too.
+fn properties(inner: &str, limits: &Limits) -> Result<serde_json::Map<String, Value>> {
+    let lines: Vec<&str> = inner.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.is_empty() {
+        return Ok(serde_json::Map::new());
+    }
+    let loose = || {
+        // Lines inside may stand for commas.
+        let parts: Vec<&str> = (lines.iter())
+            .map(|l| l.trim().trim_end_matches(','))
+            .collect();
+        match loose_value(&format!("{{{}}}", parts.join(", "))) {
+            Some(Value::Object(map)) => Some(map),
+            _ => None,
+        }
+    };
+    let strict = |text: &str| -> Result<serde_json::Map<String, Value>> {
+        let data = yaml::read(&mut Cursor::new(text), limits)?;
+        match serde_json::to_value(&data) {
+            Ok(Value::Object(map)) => Ok(map),
+            _ => Err(Error::input(Problem::at(1, 1, "they are not key: value"))),
+        }
+    };
+    let flow = || strict(&format!("{{{inner}}}"));
+    let commas = (lines.iter().rev().skip(1)).any(|l| l.trim_end().ends_with(','));
+    if lines.len() > 1 && !commas {
+        // What Mermaid writes on several lines is YAML as it stands.
+        return match strict(inner) {
+            Err(e @ Error::Limit(_)) => Err(e),
+            Err(e) => loose().or_else(|| flow().ok()).ok_or(e),
+            ok => ok,
+        };
+    }
+    loose().map_or_else(flow, Ok)
 }
 
 /// Reads a text that may be quoted, and may be Markdown in backticks.
@@ -240,42 +277,34 @@ impl<'a, 'c> Parser<'a, 'c> {
     fn attributes(&mut self) -> Result<serde_json::Map<String, Value>> {
         let open_at = self.c.pos();
         let rest = self.c.rest();
-        // Find the closing brace, skipping quoted text.
-        let mut quote: Option<char> = None;
-        let mut end = None;
-        for (i, ch) in rest.char_indices().skip(1) {
-            match quote {
-                Some(q) if ch == q => quote = None,
-                Some(_) => {}
-                None if ch == '"' || ch == '\'' => quote = Some(ch),
-                None if ch == '}' => {
-                    end = Some(i);
-                    break;
-                }
-                None => {}
-            }
-        }
+        let end = closing_brace(rest);
         let Some(end) = end else {
             return Err(Error::input(
                 self.c
                     .problem_at(open_at, "the properties that start with @{ are not closed")
-                    .hint("end them with }"),
+                    .hint("end them with }, and put a text with a brace in quotes"),
             ));
         };
-        // Lines inside may stand for commas.
-        let inner: String = rest[1..end]
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(|l| l.trim_end_matches(','))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let Some(Value::Object(map)) = loose_value(&format!("{{{inner}}}")) else {
-            return Err(Error::input(
-                self.c
-                    .problem_at(open_at, "cannot read these properties")
-                    .hint("write them like @{ shape: diamond, label: \"Text\" }"),
-            ));
+        let map = match properties(&rest[1..end], self.limits) {
+            Ok(map) => map,
+            Err(e @ Error::Limit(_)) => return Err(e),
+            Err(e) => {
+                let why = match &e {
+                    Error::Input(p) => p.first().map(|p| p.message.clone()),
+                    _ => None,
+                };
+                return Err(Error::input(
+                    self.c
+                        .problem_at(
+                            open_at,
+                            match why {
+                                Some(why) => format!("cannot read these properties: {why}"),
+                                None => "cannot read these properties".to_string(),
+                            },
+                        )
+                        .hint("write them like @{ shape: diamond, label: \"Text\" }"),
+                ));
+            }
         };
         self.c.set_pos(open_at + end + 1);
         Ok(map)
@@ -961,6 +990,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                     Some("write it like class A,B important"),
                 );
             };
+            class_list(class)?;
             for t in targets.into_iter().take(self.limits.max_nodes) {
                 self.pending_class.push((t.to_string(), class.to_string()));
             }

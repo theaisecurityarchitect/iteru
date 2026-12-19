@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{Cursor, Marks, accessibility, excerpt, listed, unquote};
+use super::{Cursor, Marks, accessibility, class_list, excerpt, listed, unquote};
 use crate::error::Result;
 use crate::limits::Limits;
 use crate::model::{
@@ -256,6 +256,8 @@ pub(super) fn parse(
         if matches!(word, "classDef" | "class" | "style") && !rest.is_empty() {
             // The names, separated by commas, then what they get.
             let (names, what) = listed(rest);
+            let style = Style::from_css(if word == "class" { "" } else { what });
+            let classes = class_list(if word == "class" { what } else { "" })?;
             for name in names {
                 Limits::check(
                     "the number of styles",
@@ -265,20 +267,13 @@ pub(super) fn parse(
                 match word {
                     "classDef" => {
                         marks.at(format!("/classes/{name}"), at);
-                        d.classes
-                            .entry(name.to_string())
-                            .or_default()
-                            .apply(&Style::from_css(what));
+                        d.classes.entry(name.to_string()).or_default().apply(&style);
                     }
                     "class" => {
-                        let classes = what
-                            .split([',', ' '])
-                            .filter(|c| !c.is_empty())
-                            .map(str::to_string)
-                            .collect();
+                        let classes = classes.iter().map(|c| c.to_string()).collect();
                         later.push((at, name.to_string(), classes, Style::default()));
                     }
-                    _ => later.push((at, name.to_string(), Vec::new(), Style::from_css(what))),
+                    _ => later.push((at, name.to_string(), Vec::new(), style.clone())),
                 }
             }
             continue;

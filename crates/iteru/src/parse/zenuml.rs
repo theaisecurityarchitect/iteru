@@ -83,7 +83,7 @@ impl Parser<'_, '_, '_> {
     fn gap(&mut self) -> Option<String> {
         let mut note: Option<String> = None;
         // A remark after something on the same line is not shown.
-        let mut own_line = self.c.line_col(self.c.pos()).1 == 1;
+        let mut own_line = matches!(self.c.before(), None | Some('\n'));
         loop {
             self.c.skip_space();
             if self.c.eat("//") {
@@ -366,6 +366,9 @@ impl Parser<'_, '_, '_> {
                 line: MessageLine::Solid,
                 head: MessageHead::Arrow,
                 both_ways: false,
+                reversed: false,
+                from_center: false,
+                to_center: false,
                 activate: true,
                 deactivate: false,
             },
@@ -456,6 +459,9 @@ impl Parser<'_, '_, '_> {
                 line: MessageLine::Dotted,
                 head: MessageHead::Open,
                 both_ways: false,
+                reversed: false,
+                from_center: false,
+                to_center: false,
                 activate: false,
                 deactivate: false,
             },
@@ -514,6 +520,9 @@ impl Parser<'_, '_, '_> {
                 },
                 head: MessageHead::Open,
                 both_ways: false,
+                reversed: false,
+                from_center: false,
+                to_center: false,
                 activate: false,
                 deactivate: false,
             }
@@ -727,6 +736,7 @@ impl Parser<'_, '_, '_> {
         if self.c.starts_with("@") {
             return self.annotated(scope, out);
         }
+        let quoted = self.c.peek() == Some('"');
         let Some(name) = self.name()? else {
             let rest = excerpt(self.c.line_from(at));
             return fail(
@@ -736,7 +746,6 @@ impl Parser<'_, '_, '_> {
                 "a statement looks like A.call(), A->B: text, x = A.call() or new A()",
             );
         };
-        let quoted = self.c.line_from(at).starts_with('"');
         if !quoted {
             let opens = self.next_is("(") || self.next_is("{") || {
                 let mut c = self.c.clone();
@@ -794,11 +803,9 @@ impl Parser<'_, '_, '_> {
                             "write it like A.call() { return result }",
                         );
                     };
-                    let rest = self.c.line_from(self.c.pos());
-                    let len = rest.find([';', '}']).unwrap_or(rest.len());
-                    let rest = &rest[..len];
-                    let text = rest.split_once("//").map_or(rest, |(t, _)| t).trim();
-                    let ev = reply(me, caller, text.to_string());
+                    let (len, shown) = result(self.c.rest());
+                    let text = self.c.rest()[..shown].split_whitespace();
+                    let ev = reply(me, caller, text.collect::<Vec<_>>().join(" "));
                     self.c.set_pos(self.c.pos() + len);
                     return self.push(out, ev);
                 }
@@ -848,6 +855,33 @@ impl Parser<'_, '_, '_> {
             let me = self.me(scope);
             return self.call(me.clone(), me, answer, scope, out);
         }
+        let stray = !quoted && {
+            // Words before a call or after braces are no participants.
+            let mut c = self.c.clone();
+            c.set_pos(at);
+            while matches!(c.before(), Some(' ' | '\t')) {
+                c.set_pos(c.pos() - 1);
+            }
+            let closed = c.before() == Some('}');
+            c.set_pos(self.c.pos());
+            c.skip_space();
+            let next = c.take_while(word_char);
+            c.skip_space();
+            closed
+                || !next.is_empty()
+                    && next != "as"
+                    && [".", "(", "->", "-->", "="]
+                        .iter()
+                        .any(|s| c.starts_with(s))
+        };
+        if stray {
+            return fail(
+                self.c,
+                at,
+                format!("cannot read \"{}\" here", excerpt(&name)),
+                "a statement looks like A.call(), A->B: text, x = A.call() or new A()",
+            );
+        }
         self.declared(name, None, at)?;
         // More names may follow on the line.
         self.c.skip_space();
@@ -858,6 +892,68 @@ impl Parser<'_, '_, '_> {
     }
 }
 
+/// How long the value after `return` is, with a remark behind it, and how
+/// much of it is shown. It ends with the line, at a `;` or at the brace that
+/// closes the call; those in quotes or in braces of its own do not count.
+///
+/// A value may run over several lines in brackets of its own. If those do not
+/// match up, or not soon, the line is all there is.
+fn result(text: &str) -> (usize, usize) {
+    let line = text.find('\n').unwrap_or(text.len());
+    value_end(text, text.len().min(4000))
+        .or_else(|| value_end(&text[..line], line))
+        .unwrap_or_else(|| {
+            let end = text[..line].find([';', '}']).unwrap_or(line);
+            (end, end)
+        })
+}
+
+/// Where the value ends and what is shown of it, if its brackets match up
+/// within so many bytes.
+fn value_end(text: &str, most: usize) -> Option<(usize, usize)> {
+    let mut open: Vec<char> = Vec::new();
+    let mut quoted = false;
+    let mut shown = None;
+    let mut end = text.len();
+    for (i, ch) in text.char_indices() {
+        if i > most {
+            return None;
+        }
+        let remark = shown.is_some();
+        match ch {
+            '\n' if open.is_empty() || remark => {
+                end = i;
+                break;
+            }
+            _ if remark => {}
+            '"' => {
+                // A single quote sign is text.
+                quoted = !quoted
+                    && text[i + 1..]
+                        .find(['"', '\n'])
+                        .is_some_and(|e| text[i + 1 + e..].starts_with('"'));
+            }
+            _ if quoted => {}
+            '{' => open.push('}'),
+            '[' => open.push(']'),
+            '(' => open.push(')'),
+            '}' | ';' if open.is_empty() => {
+                end = i;
+                break;
+            }
+            '}' | ']' | ')' if open.last() == Some(&ch) => {
+                open.pop();
+            }
+            '}' => return None,
+            '/' if open.is_empty() && text[i..].starts_with("//") && !text[..i].ends_with(':') => {
+                shown = Some(i);
+            }
+            _ => {}
+        }
+    }
+    open.is_empty().then(|| (end, shown.unwrap_or(end)))
+}
+
 fn reply(from: &str, to: &str, text: String) -> SeqEvent {
     SeqEvent::Message {
         from: from.to_string(),
@@ -866,6 +962,9 @@ fn reply(from: &str, to: &str, text: String) -> SeqEvent {
         line: MessageLine::Dotted,
         head: MessageHead::Open,
         both_ways: false,
+        reversed: false,
+        from_center: false,
+        to_center: false,
         activate: false,
         deactivate: false,
     }
@@ -954,7 +1053,7 @@ pub(super) fn parse(
                 id: STARTER.to_string(),
                 label: Some(String::new()),
                 kind: ParticipantKind::Actor,
-                link: None,
+                ..Participant::default()
             },
         );
         places.insert(0, 0);

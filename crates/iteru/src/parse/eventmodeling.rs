@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{Cursor, Marks, accessibility, excerpt, unquote};
+use super::{Cursor, Marks, accessibility, closing_brace, excerpt, unquote};
 use crate::error::{Result, suggest};
 use crate::limits::Limits;
 use crate::model::{Diagram, EventFrame, EventModel, FrameKind, Meta};
@@ -39,29 +39,17 @@ fn data(c: &mut Cursor<'_>) -> Result<Option<Data>> {
         kind = Some(word.to_string()).filter(|w| !w.is_empty());
         c.skip_space();
     }
-    if !c.eat("{") {
+    if !c.starts_with("{") {
         if kind.is_some() {
             return c.fail("after the type come the data in { }", Some(HINT));
         }
         return Ok(None);
     }
-    let mut depth = 1usize;
-    let mut quote: Option<char> = None;
-    let text = c.take_while(|ch| {
-        match (quote, ch) {
-            // A quote ends with its line: an apostrophe is none.
-            (Some(q), _) if ch == q || ch == '\n' => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(ch),
-            (None, '{') => depth += 1,
-            (None, '}') => depth -= 1,
-            _ => {}
-        }
-        depth > 0
-    });
-    if !c.eat("}") {
+    let Some(end) = closing_brace(c.rest()) else {
         return fail(c, at, "the data are not closed with }".into(), HINT);
-    }
+    };
+    let text = &c.rest()[1..end];
+    c.set_pos(c.pos() + end + 1);
     // Without the space all lines have in front.
     let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
     let common = lines
@@ -167,8 +155,15 @@ pub(super) fn parse(
             }
             text
         } else {
-            c.take_while(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '.' | '-'))
-                .trim_end_matches('-')
+            let word = c.take_while(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '.' | '-'));
+            // The arrow may stand right behind the name.
+            match word.strip_suffix('-').filter(|_| c.starts_with(">>")) {
+                Some(w) => {
+                    c.set_pos(c.pos() - 1);
+                    w
+                }
+                None => word,
+            }
         };
         if full.is_empty() {
             return c.fail("the name of the frame is missing here", Some(HINT));
@@ -222,6 +217,10 @@ pub(super) fn parse(
                 }
                 waiting.push((d.frames.len(), name.to_string(), place));
             } else if let Some(found) = data(c)? {
+                if frame.data.is_some() {
+                    let m = "a frame has its data in one place".into();
+                    return fail(c, place, m, "write all of them into one pair of braces");
+                }
                 frame.data = Some(found.text);
                 frame.data_type = found.kind;
             } else {

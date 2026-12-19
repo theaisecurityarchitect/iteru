@@ -402,6 +402,14 @@ impl Parser<'_, '_, '_> {
             }
             return Ok(leaf(TrackType::Terminal, text));
         }
+        if self.how == Notation::Ebnf
+            && let Some(len) = character_class(self.c.line_from(at))
+        {
+            // The set of characters the W3C writes in its grammars.
+            let text = self.c.rest()[..len].to_string();
+            self.c.set_pos(at + len);
+            return Ok(leaf(TrackType::Terminal, text));
+        }
         if self.how == Notation::Peg && self.c.eat(".") {
             return Ok(leaf(TrackType::Special, "any character"));
         }
@@ -591,6 +599,75 @@ impl Parser<'_, '_, '_> {
         }
         self.cannot()
     }
+}
+
+/// How long the set of characters is that `text` starts with, such as
+/// `[a-zA-Z_]`, `[^"]` or `[#x20-#x7E]`. In EBNF the same brackets hold what
+/// may be left out, so a set has to show itself: by a `^`, or by being made
+/// of ranges, codes and signs only, with no blanks. `[a]` and `[ab]` are
+/// names that may be left out, and `["-"]` is a text.
+fn character_class(text: &str) -> Option<usize> {
+    let inner = text.strip_prefix('[')?;
+    let not = inner.starts_with('^');
+    let body = inner.strip_prefix('^').unwrap_or(inner);
+    let len = body.find(']')?;
+    let set = &body[..len];
+    let whole = text.len() - body.len() + len + 1;
+    if set.is_empty() {
+        return None;
+    }
+    if not {
+        return Some(whole);
+    }
+    /// A character or a code like #x20 at the start of a text.
+    fn one(s: &str) -> Option<(char, usize)> {
+        if let Some(hex) = s.strip_prefix("#x") {
+            let n = hex.chars().take_while(char::is_ascii_hexdigit).count();
+            if n > 0 {
+                return Some(('#', n + 2));
+            }
+        }
+        s.chars().next().map(|ch| (ch, ch.len_utf8()))
+    }
+    /// What may be the two ends of one range.
+    fn sort(ch: char) -> u8 {
+        match ch {
+            '0'..='9' => 0,
+            'a'..='z' => 1,
+            'A'..='Z' => 2,
+            '#' => 3,
+            c if c.is_alphabetic() => 4,
+            _ => 5,
+        }
+    }
+    let mut rest = set;
+    let mut shown = false;
+    while let Some((from, n)) = one(rest) {
+        let after = &rest[n..];
+        let range = after.strip_prefix('-').and_then(one);
+        if let Some((to, m)) = range.filter(|(to, _)| sort(*to) == sort(from) && sort(from) < 5) {
+            let next = after[1 + m..].chars().next();
+            // In [a-z] the range ends here; in [a-zone] it is a name.
+            if sort(to) != 3
+                && next.is_some_and(|c| c.is_lowercase() && sort(c) == sort(to))
+                && one(&after[1 + m..]).is_some_and(|(_, k)| !after[1 + m + k..].starts_with('-'))
+            {
+                return None;
+            }
+            shown = true;
+            rest = &after[1 + m..];
+            continue;
+        }
+        if from == '#' && n > 1 {
+            shown = true;
+        } else if from.is_alphanumeric() || matches!(from, ' ' | '"' | '\'' | '<' | '|' | ',') {
+            return None;
+        }
+        // An underscore alone is a name.
+        shown |= from != '_';
+        rest = after;
+    }
+    shown.then_some(whole)
 }
 
 pub(super) fn parse(

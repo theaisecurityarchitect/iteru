@@ -25,6 +25,8 @@ const SELF_W: f64 = 40.0;
 const NOTE_GAP: f64 = 15.0;
 /// Room between a frame and what it holds.
 const FRAME_PAD: f64 = 10.0;
+/// The radius of the circle on a lifeline that a message can lead to.
+const CENTER_R: f64 = 4.0;
 /// The shortest bar of someone active that ends by itself.
 const MIN_BAR: f64 = 16.0;
 
@@ -67,6 +69,18 @@ struct Walk<'a> {
 
 fn block(text: &str, style: &TextStyle, max: Option<f64>) -> TextBlock {
     TextBlock::layout(&RichText::parse(text, false), style, max)
+}
+
+/// What is special about the ends of a message.
+#[derive(Clone, Copy)]
+struct Ends {
+    head: MessageHead,
+    both: bool,
+    reversed: bool,
+    from_center: bool,
+    to_center: bool,
+    /// Whether a bar starts at the receiver right after the message.
+    met_by_bar: bool,
 }
 
 impl Walk<'_> {
@@ -138,6 +152,37 @@ impl Walk<'_> {
                     Stroke::new(stroke.paint, stroke.thickness + 0.5),
                 ));
             }
+            MessageHead::HalfTop | MessageHead::HalfBottom => {
+                let up = if head == MessageHead::HalfTop {
+                    -1.0
+                } else {
+                    1.0
+                };
+                // It shares the line as its lower or upper side.
+                let y = tip.y - up * stroke.thickness / 2.0;
+                let back = tip.x - dir * 11.0;
+                self.front.push(Item::Shape(Shape::new(
+                    polygon(vec![
+                        Point::new(tip.x, y),
+                        Point::new(back, y),
+                        Point::new(back, y + up * 7.0),
+                    ]),
+                    Some(stroke.paint),
+                    None,
+                )));
+            }
+            MessageHead::StickTop | MessageHead::StickBottom => {
+                let up = if head == MessageHead::StickTop {
+                    -1.0
+                } else {
+                    1.0
+                };
+                self.front.push(Item::Shape(Shape::line(
+                    tip,
+                    Point::new(tip.x - dir * 10.0, tip.y + up * 7.0),
+                    Stroke::new(stroke.paint, stroke.thickness),
+                )));
+            }
         }
     }
 
@@ -148,14 +193,14 @@ impl Walk<'_> {
         to: &str,
         text: &str,
         line: MessageLine,
-        head: MessageHead,
-        both: bool,
+        ends: Ends,
         activate: bool,
         deactivate: bool,
     ) {
         let (Some(&a), Some(&b)) = (self.index.get(from), self.index.get(to)) else {
             return;
         };
+        let Ends { head, both, .. } = ends;
         let theme = &self.cfg.theme;
         let mut ts = self.text;
         ts.color = theme.signal_text;
@@ -190,7 +235,16 @@ impl Walk<'_> {
                 None,
                 Some(stroke.clone()),
             )));
-            self.head(head, Point::new(x, bottom), -1.0, &stroke);
+            let tip = if ends.reversed { top } else { bottom };
+            self.head(head, Point::new(x, tip), -1.0, &stroke);
+            if both {
+                self.head(head, Point::new(x, top), -1.0, &stroke);
+            }
+            for (at, y) in [(ends.from_center, top), (ends.to_center, bottom)] {
+                if at {
+                    self.center(Point::new(self.centers[a], y), &stroke);
+                }
+            }
             tb.draw(
                 &mut self.front,
                 Point::new(x + 8.0, text_top),
@@ -206,11 +260,11 @@ impl Walk<'_> {
             // A participant that comes into being here gets its box at this
             // height, and the message ends at the box.
             // One that becomes active with it is met at the side of its bar.
-            if activate {
+            if activate || ends.met_by_bar {
                 self.active[b].push(line_y);
             }
             let mut x_to = self.edge_x(b, self.centers[a]);
-            if activate {
+            if activate || ends.met_by_bar {
                 self.active[b].pop();
             }
             let dir = if self.centers[b] > self.centers[a] {
@@ -225,21 +279,35 @@ impl Walk<'_> {
                 let half = self.widths[b] / 2.0;
                 self.touch(self.centers[b] - half, self.centers[b] + half);
             }
-            let x_from = self.edge_x(a, self.centers[b]);
-            let gap_to = if head == MessageHead::Arrow { 6.0 } else { 0.0 };
-            let gap_from = if both && head == MessageHead::Arrow {
-                6.0
-            } else {
-                0.0
+            let mut x_from = self.edge_x(a, self.centers[b]);
+            if ends.from_center {
+                x_from = self.centers[a] + dir * CENTER_R;
+            }
+            if ends.to_center {
+                x_to = self.centers[b] - dir * CENTER_R;
+            }
+            let gap = match head {
+                MessageHead::Arrow => 6.0,
+                MessageHead::HalfTop | MessageHead::HalfBottom => 2.0,
+                _ => 0.0,
             };
+            let gap_to = if ends.reversed { 0.0 } else { gap };
+            let gap_from = if both || ends.reversed { gap } else { 0.0 };
             self.front.push(Item::Shape(Shape::line(
                 Point::new(x_from + dir * gap_from, line_y),
                 Point::new(x_to - dir * gap_to, line_y),
                 stroke.clone(),
             )));
-            self.head(head, Point::new(x_to, line_y), dir, &stroke);
-            if both {
+            if !ends.reversed {
+                self.head(head, Point::new(x_to, line_y), dir, &stroke);
+            }
+            if both || ends.reversed {
                 self.head(head, Point::new(x_from, line_y), -dir, &stroke);
+            }
+            for (at, i) in [(ends.from_center, a), (ends.to_center, b)] {
+                if at {
+                    self.center(Point::new(self.centers[i], line_y), &stroke);
+                }
             }
             let mid = (x_from + x_to) / 2.0;
             tb.draw(&mut self.front, Point::new(mid, text_top), Anchor::Middle);
@@ -252,7 +320,9 @@ impl Walk<'_> {
                 let w = self.cfg.activation_width;
                 self.touch(self.centers[i] - w, self.centers[i] + w);
             }
-            self.number(number, Point::new(x_from, line_y));
+            // The circle at the start stays in sight beside the number.
+            let aside = if ends.from_center { dir * 13.0 } else { 0.0 };
+            self.number(number, Point::new(x_from + aside, line_y));
         }
         self.last_line = line_y;
         self.cursor = line_y + 10.0;
@@ -277,6 +347,19 @@ impl Walk<'_> {
         if deactivate {
             self.end_activation(a, line_y);
         }
+    }
+
+    /// The circle on a lifeline that a message starts or ends at.
+    fn center(&mut self, at: Point, stroke: &Stroke) {
+        self.front.push(Item::Shape(Shape::new(
+            Geom::Ellipse {
+                center: at,
+                rx: CENTER_R,
+                ry: CENTER_R,
+            },
+            Some(self.cfg.theme.background),
+            Some(Stroke::new(stroke.paint, 1.5)),
+        )));
     }
 
     fn number(&mut self, number: Option<i64>, at: Point) {
@@ -467,7 +550,7 @@ impl Walk<'_> {
     }
 
     fn events(&mut self, events: &[SeqEvent]) -> Result<()> {
-        for ev in events {
+        for (k, ev) in events.iter().enumerate() {
             self.deadline.check()?;
             match ev {
                 SeqEvent::Message {
@@ -477,6 +560,9 @@ impl Walk<'_> {
                     line,
                     head,
                     both_ways,
+                    reversed,
+                    from_center,
+                    to_center,
                     activate,
                     deactivate,
                 } => self.message(
@@ -484,8 +570,17 @@ impl Walk<'_> {
                     to,
                     text,
                     *line,
-                    *head,
-                    *both_ways,
+                    Ends {
+                        head: *head,
+                        both: *both_ways,
+                        reversed: *reversed,
+                        from_center: *from_center,
+                        to_center: *to_center,
+                        met_by_bar: matches!(
+                            events.get(k + 1),
+                            Some(SeqEvent::Activate { participant }) if participant == to
+                        ),
+                    },
                     *activate,
                     *deactivate,
                 ),
@@ -956,12 +1051,17 @@ pub(crate) fn draw(s: &Sequence, cfg: &Config, deadline: &Deadline) -> Result<Ve
         if cfg.mirror_actors && w.died[i].is_none() {
             tops.push(end);
         }
+        // A picture has no menus, but a menu of one entry is a link.
+        let link = p.link.as_ref().or(match &p.menu[..] {
+            [one] => Some(&one.link),
+            _ => None,
+        });
         for top in tops {
             let r = Rect::new(w.centers[i] - w.widths[i] / 2.0, top, w.widths[i], box_h);
             out.push(Item::Group(Group {
                 role: Role::Node,
                 id: Some(p.id.clone()),
-                link: safe_link(p.link.as_ref()),
+                link: safe_link(link),
                 items: participant_items(
                     p.kind,
                     &r,

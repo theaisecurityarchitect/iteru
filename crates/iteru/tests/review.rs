@@ -180,7 +180,7 @@ fn many_lines_with_an_error_at_the_end_are_read_quickly() {
     // Finding line and column from the start for every line was quadratic.
     let mut src = String::from("sequenceDiagram\n  participant A\n");
     for i in 0..15_000 {
-        src.push_str(&format!("  link A: Page {i} @ https://example.org/{i}\n"));
+        src.push_str(&format!("  properties A: {{\"page\": {i}}}\n"));
     }
     let start = Instant::now();
     let r = iteru::read(&src, &Limits::default());
@@ -2439,4 +2439,169 @@ fn a_subgraph_named_before_it_is_written_counts_once() {
     let src = "flowchart TB\ng --> h\nsubgraph g\na\nend\nsubgraph h\nb\nend\ng --> h";
     draw(src, &limits).unwrap();
     is_limit(draw(&format!("{src}\nc"), &limits), "nodes");
+}
+
+/// The data a diagram of YAML was read as.
+fn yaml_of(text: &str) -> serde_json::Value {
+    model(&format!("yaml-beta\n{text}"))["data"].clone()
+}
+
+#[test]
+fn long_lists_of_names_with_long_styles_are_read_quickly() {
+    let names: Vec<String> = (0..1900).map(|i| format!("n{i}")).collect();
+    let names = names.join(",");
+    let css = "fill:#f96,".repeat(60_000);
+    let classes = "c ".repeat(300_000);
+    let mut all = Vec::new();
+    for (head, tail) in [
+        ("usecase-beta", ""),
+        ("yaml-beta", "\na: 1"),
+        ("json-beta", "\n{\"a\": 1}"),
+        ("requirementDiagram", ""),
+        ("flowchart TB", ""),
+        ("stateDiagram-v2", ""),
+        ("classDiagram", ""),
+        ("erDiagram", ""),
+    ] {
+        all.push(format!("{head}\nclassDef {names} {css}{tail}"));
+        all.push(format!("{head}\nstyle {names} {css}{tail}"));
+        all.push(format!("{head}\nclass {names} {classes}{tail}"));
+        all.push(format!(
+            "{head}\nclass {names} {}{tail}",
+            "c".repeat(600_000)
+        ));
+    }
+    all.push(format!("classDiagram\ncssClass \"{names}\" {classes}"));
+    let people: Vec<String> = (0..60_000).map(|i| format!("a{}", i % 1000)).collect();
+    all.push(format!("zenuml\n{}", people.join(" ")));
+    all.push(format!("zenuml\n{}", "return (\n".repeat(90_000)));
+    all.push(format!("flowchart TB\n{}", "A@{ {}\n".repeat(90_000)));
+    all.push(format!("flowchart TB\nA@{{ {} }}", "' \" ".repeat(200_000)));
+    for src in all {
+        let start = Instant::now();
+        let _ = iteru::read(&src, &Limits::default());
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(5), "{took:?}: {}", &src[..40]);
+    }
+}
+
+#[test]
+fn yaml_is_read_as_yaml() {
+    use serde_json::json;
+    for (text, want) in [
+        (
+            "a: &b {x: 1}\nc: {<<: *b, y: 2}",
+            json!({"a": {"x": 1}, "c": {"y": 2, "x": 1}}),
+        ),
+        (
+            "a: {x: foo # no\n  , y: 2}",
+            json!({"a": {"x": "foo", "y": 2}}),
+        ),
+        ("--- [1, 2]", json!([1, 2])),
+        ("--- |\n a\n b\n", json!("a\nb\n")),
+        ("--- # remark\na: 1\n...\n", json!({"a": 1})),
+        ("&k a: 1\nb: *k", json!({"a": 1, "b": "a"})),
+        (
+            "a: &q\n  &r s: 1\nb: *q\nc: *r",
+            json!({"a": {"s": 1}, "b": {"s": 1}, "c": "s"}),
+        ),
+        ("a: |+\n  x\n", json!({"a": "x\n"})),
+        ("a: |+\n  x\n\nb: 1", json!({"a": "x\n\n", "b": 1})),
+        (
+            "a: |\n  %% stays\n  b\n%% gone\nc: [1,\n%% gone\n 2]",
+            json!({"a": "%% stays\nb\n", "c": [1, 2]}),
+        ),
+        ("a: x%%y\nb: u#v", json!({"a": "x%%y", "b": "u#v"})),
+    ] {
+        assert_eq!(yaml_of(text), want, "{text}");
+    }
+    for (text, said) in [
+        ("%%{init: {}}%%\na: 1", "settings"),
+        ("a: {? b: c}", "?"),
+        ("a: 1\n--- \nb: 2", "second document"),
+        ("---\n", "no data"),
+    ] {
+        let e = error_of(&format!("yaml-beta\n{text}"));
+        assert!(e.contains(said), "{text}: {e}");
+    }
+}
+
+#[test]
+fn zenuml_returns_whole_values_and_refuses_stray_words() {
+    for (value, want) in [
+        ("{a: 1}", "{a: 1}"),
+        ("\"a}b\" // remark", "\"a}b\""),
+        ("\"x // y\"", "\"x // y\""),
+        ("[1,\n  2]", "[1, 2]"),
+        ("don\"t", "don\"t"),
+        (":(", ":("),
+    ] {
+        let m = model(&format!("zenuml\nA.x() {{\n return {value}\n}}\nB.y()"));
+        let texts = m["events"].to_string();
+        let want = serde_json::to_string(want).unwrap();
+        assert!(
+            texts.contains(&format!("\"text\":{want}")),
+            "{value}: {texts}"
+        );
+        assert!(texts.contains("y()"), "{texts}");
+    }
+    assert!(error_of("zenuml\nawait A.x()").contains("await"));
+    assert!(error_of("zenuml\nwhile(x) { A.y() } trailing").contains("trailing"));
+    let m = model("zenuml\nA B C\nA.x()");
+    assert_eq!(m["participants"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn properties_in_braces_may_be_yaml_and_hold_braces() {
+    let label = |inner: &str| {
+        let m = model(&format!("flowchart TB\nA@{{{inner}}}"));
+        m["nodes"][0]["label"].as_str().unwrap().to_string()
+    };
+    assert_eq!(label(" shape: diamond, label: don't "), "don't");
+    assert_eq!(
+        label("\n shape: rect\n label: |\n  one\n  two\n"),
+        "one\ntwo\n".trim_end()
+    );
+    assert_eq!(label("\n shape: rect,\n label: \"a } b\"\n"), "a } b");
+    assert_eq!(label("\n label: 'it''s'\n"), "it's");
+}
+
+#[test]
+fn agents_carry_no_keys_that_reach_into_programs() {
+    let m = model(
+        "agentflow-beta\nA@{ shape: rect, label: \"x\", data: {__proto__: {a: 1}, b: {constructor: 1, c: 2}} }",
+    )
+    .to_string();
+    assert!(
+        !m.contains("__proto__") && !m.contains("constructor"),
+        "{m}"
+    );
+}
+
+#[test]
+fn frames_of_events_take_apostrophes_and_tight_arrows() {
+    let m = model("eventmodeling\ntf 01 ui Cart { note: don't stop }\ntf 02 cmd Add->>01");
+    assert_eq!(m["frames"][0]["data"], "note: don't stop");
+    assert_eq!(m["frames"][1]["name"], "Add");
+    assert_eq!(m["frames"][1]["from"][0], "01");
+    assert!(error_of("eventmodeling\ntf 01 ui A {x: 1}{y: 2}").contains("one place"));
+}
+
+#[test]
+fn sets_of_characters_are_told_from_optional_names() {
+    let m = model(
+        "railroad-ebnf\na = [a-zA-Z0-9_] [^\"] [#x20-#x7E] [+-] [name] [x-y-z] [\"-\"] [_] ;",
+    );
+    let items = m["rules"][0]["items"].as_array().unwrap();
+    let kinds: Vec<&str> = items.iter().map(|i| i["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds[..4], ["terminal"; 4]);
+    assert_eq!(kinds[4..], ["optional"; 4]);
+}
+
+#[test]
+fn an_escaped_comma_stays_in_its_value() {
+    let m = model("flowchart TB\nA\nstyle A stroke-dasharray: 5\\,3,fill:#ff0000");
+    let s = &m["nodes"][0]["style"];
+    assert_eq!(s["stroke"]["dash"], serde_json::json!([5.0, 3.0]), "{s}");
+    assert!(s["fill"].is_string(), "{s}");
 }

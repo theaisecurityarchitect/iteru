@@ -182,7 +182,13 @@ impl Style {
         let mut depth = 0u32;
         let mut start = 0;
         let mut parts = Vec::new();
+        let mut escaped = false;
         for (i, ch) in css.char_indices() {
+            if escaped || ch == '\\' {
+                // Mermaid writes \, for a comma inside a value.
+                escaped = !escaped;
+                continue;
+            }
             match ch {
                 '(' => depth += 1,
                 ')' => depth = depth.saturating_sub(1),
@@ -217,7 +223,7 @@ impl Style {
                 }
                 "stroke-dasharray" => {
                     let dash: Vec<f64> = value
-                        .split([' ', ','])
+                        .split([' ', ',', '\\'])
                         .filter_map(crate::theme::parse_px)
                         .filter(|v| *v >= 0.0 && *v <= 1000.0)
                         .take(16)
@@ -617,6 +623,21 @@ pub struct Participant {
     /// A link attached to it. It is data and is never opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// Further links, each with its text. A picture cannot open a menu, so
+    /// they are kept and not shown; a single one becomes the link of the
+    /// participant if it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menu: Vec<MenuEntry>,
+}
+
+/// An entry of the menu of a participant.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MenuEntry {
+    /// The text.
+    pub label: String,
+    /// Where it leads.
+    pub link: String,
 }
 
 /// A frame around participants that belong together.
@@ -658,6 +679,14 @@ string_enum! {
         Open = "open" | "async",
         /// A cross, as for messages that are lost.
         Cross = "cross",
+        /// The upper half of a filled arrowhead.
+        HalfTop = "half-top",
+        /// The lower half of a filled arrowhead.
+        HalfBottom = "half-bottom",
+        /// The upper half of an open arrowhead.
+        StickTop = "stick-top",
+        /// The lower half of an open arrowhead.
+        StickBottom = "stick-bottom",
     }
 }
 
@@ -731,6 +760,15 @@ pub enum SeqEvent {
         /// Whether there is the same end at the sender too.
         #[serde(default, skip_serializing_if = "is_false")]
         both_ways: bool,
+        /// Whether the end is drawn at the sender instead of the receiver.
+        #[serde(default, skip_serializing_if = "is_false")]
+        reversed: bool,
+        /// Whether the message starts at a small circle on the lifeline.
+        #[serde(default, skip_serializing_if = "is_false")]
+        from_center: bool,
+        /// Whether the message ends at a small circle on the lifeline.
+        #[serde(default, skip_serializing_if = "is_false")]
+        to_center: bool,
         /// Whether the receiver becomes active.
         #[serde(default, skip_serializing_if = "is_false")]
         activate: bool,

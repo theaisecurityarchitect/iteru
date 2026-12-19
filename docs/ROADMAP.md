@@ -41,7 +41,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Flowchart: the further shapes of `@{ shape: ... }`, 48 in all
 - [ ] Flowchart: icons and images
 - [x] Sequence diagram: participants of all eight kinds, messages, activation, loops, alternatives, parallel and critical parts, breaks, coloured regions, notes, boxes, numbering, creating and destroying
-- [ ] Sequence diagram: the newer arrows (half heads, central connections), menus on participants
+- [x] Sequence diagram: the newer arrows (half heads, central connections), menus on participants as data
 - [x] Entity relationship diagram: entities with attributes, keys and comments, relationships with all cardinalities, aliases, direction, classes and styles
 - [x] Class diagram: classes with attributes, methods, visibility, static and abstract members, type parameters and annotations; all relations with labels and cardinalities, lollipop interfaces; notes; namespaces, also nested; direction, styles and style classes
 - [ ] Class diagram: a layout that keeps diagrams with namespaces compact

@@ -113,12 +113,19 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 
 - Participant `kind`: `participant` (default), `actor`, `boundary`,
   `control`, `entity`, `database`, `collections`, `queue`.
+- A participant may have a `link` and a `menu` of further ones, each with
+  `label` and `link`. Pictures open no menus, so they are kept as data; a
+  menu of one entry is used as the `link`. From Mermaid text they come from
+  `link A: Text @ https://...` and `links A: {"Text": "https://..."}`.
 - `boxes` group participants that stand next to one another:
   `{"label": "Front", "fill": "lightblue", "participants": ["U", "W"]}`.
 - The events, in the order they happen:
   - `message`: `from`, `to`, `text`, `line` (`solid`, `dotted`), `head`
-    (`arrow`, `open`, `cross`, `none`), `both_ways`, `activate` (the
-    receiver), `deactivate` (the sender).
+    (`arrow`, `open`, `cross`, `none`, and the half heads `half-top`,
+    `half-bottom`, `stick-top` and `stick-bottom`), `both_ways`, `reversed`
+    (the head is at the sender), `from_center` and `to_center` (a small
+    circle on the lifeline there), `activate` (the receiver), `deactivate`
+    (the sender).
   - `note`: `position` (`left-of`, `right-of`, `over`), `participants` (one,
     or two for a note over both), `text`.
   - `activate`, `deactivate`, `create`, `destroy`: `participant`.
@@ -1170,7 +1177,7 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   "kind": "eventmodeling",
   "frames": [
     {"id": "01", "type": "ui", "name": "Cart"},
-    {"id": "02", "type": "command", "name": "Add item", "data": "id: 17\\ncount: 2"},
+    {"id": "02", "type": "command", "name": "Add item", "data": "id: 17\ncount: 2"},
     {"id": "03", "type": "event", "name": "Item added", "namespace": "Shop"},
     {"id": "04", "type": "readmodel", "name": "Items", "from": ["03"]}
   ]
@@ -1355,7 +1362,9 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - From Mermaid text, `json` or `yaml` starts the diagram. Lines with
   `direction`, `classDef`, `class`, `style` and `path@{ view: collapsed }`
   come before the data. YAML tags (`!!str`) and keys that start with `?` are
-  refused; anchors, aliases and `<<` are followed.
+  refused; anchors, aliases and `<<` are followed. `%%` starts a remark
+  between the lines of YAML and is text inside a value. Whole numbers that do
+  not fit into 64 bits are rounded in `json`; put them in quotes to keep them.
 
 ## Use case diagram
 

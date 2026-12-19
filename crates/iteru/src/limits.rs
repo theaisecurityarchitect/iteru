@@ -29,8 +29,9 @@ pub struct Limits {
     pub max_dimension: f64,
     /// The most pixels a PNG may have in total.
     pub max_pixels: u64,
-    /// How long one step may take. Reading and drawing a diagram is one
-    /// step and writing a PNG is another: each starts its own clock.
+    /// How long one step may take. Drawing a diagram is one step and writing
+    /// a PNG is another: each starts its own clock. Reading has no clock: the
+    /// length of the input and the numbers of things bound it.
     pub max_time: Duration,
 }
 

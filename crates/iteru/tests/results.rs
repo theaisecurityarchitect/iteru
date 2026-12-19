@@ -3135,3 +3135,41 @@ fn frames_run_in_their_own_direction() {
     let notes = boxes_of(&scene, Role::Note);
     assert_eq!(notes.len(), 2);
 }
+
+#[test]
+fn half_heads_and_circles_on_lifelines() {
+    let src = "sequenceDiagram\n link A: Board @ https://example.org/a\n links B: {\"One\": \"https://example.org/1\", \"Two\": \"https://example.org/2\"}\n A-|\\B: top\n A--|/B: bottom\n A/|-B: back\n A-\\\\B: stick\n A//--B: stick back\n A()->>+()B: round\n B-->>-()A: home\n C/->>A: slash";
+    let scene = sound(src, &["top", "bottom", "round", "C/"]);
+    let doc = iteru::read(src, &Limits::default()).unwrap().to_json();
+    for part in [
+        "\"half-top\"",
+        "\"half-bottom\"",
+        "\"stick-top\"",
+        "\"from_center\": true",
+        "\"to_center\": true",
+        "\"reversed\": true",
+        "\"label\": \"Two\"",
+    ] {
+        let found = doc
+            .replace("\":", "\": ")
+            .replace(":  ", ": ")
+            .contains(part);
+        assert!(found, "{part} {doc}");
+    }
+    // A menu of one entry is the link of the participant; one of two is not.
+    let mut nodes = Vec::new();
+    groups(&scene.items, Role::Node, &mut nodes);
+    let link = |id: &str| {
+        let n = nodes.iter().find(|g| g.id.as_deref() == Some(id)).unwrap();
+        n.link.clone()
+    };
+    assert_eq!(link("A").as_deref(), Some("https://example.org/a"));
+    assert_eq!(link("B"), None);
+    let wrong = iteru::read("sequenceDiagram\n link A: no link", &Limits::default());
+    assert!(
+        wrong
+            .unwrap_err()
+            .to_string()
+            .contains("cannot read this link")
+    );
+}

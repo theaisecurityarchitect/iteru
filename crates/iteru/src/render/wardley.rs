@@ -9,7 +9,7 @@ use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
 use crate::limits::Deadline;
 use crate::model::{Flow, ForceType, Sourcing, Wardley, WardleyType};
-use crate::scene::{Anchor, Geom, Group, Item, Role, Shape, Stroke};
+use crate::scene::{Anchor, Geom, Group, Item, PathBuilder, Role, Shape, Stroke};
 use crate::text::{RichText, TextBlock, TextStyle};
 use crate::theme::{Config, num};
 
@@ -646,12 +646,20 @@ pub(super) fn draw(
                 [0.0, 1.0, 2.0]
                     .iter()
                     .flat_map(|k| {
-                        let y = y + k * t.height;
+                        let y = y + k * (t.height + 3.0);
                         [0.0, 0.35, -0.35]
                             .map(|s| Rect::new(x - t.width * (0.5 - s), y, t.width, t.height))
                     })
                     .collect(),
             );
+            if r.y > y + 1.0 {
+                // Out of the first row, a thin line says whose name it is.
+                let mut path = PathBuilder::new();
+                path.move_to(x, y - PIPE / 2.0 - 3.0 + 5.5);
+                path.line_to(x, r.y);
+                let thin = Stroke::new(theme.line.with_alpha(0.5), 0.8);
+                over.push(Item::Shape(Shape::new(path.build(), None, Some(thin))));
+            }
             show(&t, r, true);
         }
     }

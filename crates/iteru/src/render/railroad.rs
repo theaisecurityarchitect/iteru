@@ -174,7 +174,9 @@ impl Pen<'_> {
             What::Box(kind, text) => {
                 let r = Rect::new(at.x, at.y - p.up, p.w, p.up + p.down);
                 let (round, fill) = match kind {
-                    TrackType::Terminal => (p.up, self.terminal),
+                    // The ends of one line are round; those of several lines are
+                    // no rounder, or they would cut into the text.
+                    TrackType::Terminal => (p.up.min(self.size), self.terminal),
                     TrackType::Nonterminal => (0.0, self.other),
                     _ => (3.0, self.theme.background),
                 };

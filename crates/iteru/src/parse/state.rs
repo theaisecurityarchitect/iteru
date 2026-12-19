@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Cursor, Marks, accessibility, excerpt, unquote};
+use super::{Cursor, Marks, accessibility, class_list, excerpt, unquote};
 use crate::error::{Error, Result};
 use crate::limits::Limits;
 use crate::model::{
@@ -556,6 +556,8 @@ impl<'a> Parser<'a, '_> {
             }
         }
         let rest = self.c.take_line().trim().trim_end_matches(';').trim();
+        let classes = class_list(if keyword == "class" { rest } else { "" })?;
+        let style = Style::from_css(if keyword == "class" { "" } else { rest });
         for name in names {
             match keyword {
                 "classDef" => {
@@ -568,17 +570,17 @@ impl<'a> Parser<'a, '_> {
                         .classes
                         .entry(name.to_string())
                         .or_default()
-                        .apply(&Style::from_css(rest));
+                        .apply(&style);
                 }
                 "class" => {
                     let i = self.state(name, StateKind::State)?;
-                    for class in rest.split([',', ' ']).filter(|c| !c.is_empty()).take(32) {
+                    for class in &classes {
                         self.add_class(i, class);
                     }
                 }
                 _ => {
                     let i = self.state(name, StateKind::State)?;
-                    self.d.states[i].style.apply(&Style::from_css(rest));
+                    self.d.states[i].style.apply(&style);
                 }
             }
         }

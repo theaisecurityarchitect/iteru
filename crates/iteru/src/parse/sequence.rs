@@ -9,23 +9,146 @@ use crate::error::{Error, Problem, Result, suggest};
 use crate::geom::Color;
 use crate::limits::Limits;
 use crate::model::{
-    BlockKind, Diagram, MessageHead, MessageLine, Meta, NotePosition, Participant, ParticipantBox,
-    ParticipantKind, Section, SeqEvent, Sequence,
+    BlockKind, Diagram, MenuEntry, MessageHead, MessageLine, Meta, NotePosition, Participant,
+    ParticipantBox, ParticipantKind, Section, SeqEvent, Sequence,
 };
+use crate::validate::MAX_MENU;
+
+/// What an arrow stands for: text, line, head, both ways, and whether the
+/// head is at the sender.
+type Arrow = (&'static str, MessageLine, MessageHead, bool, bool);
 
 /// The arrows of messages, longest first, so that the longest one that fits
-/// is taken: (text, line, head, both ways).
-const ARROWS: &[(&str, MessageLine, MessageHead, bool)] = &[
-    ("<<-->>", MessageLine::Dotted, MessageHead::Arrow, true),
-    ("<<->>", MessageLine::Solid, MessageHead::Arrow, true),
-    ("-->>", MessageLine::Dotted, MessageHead::Arrow, false),
-    ("->>", MessageLine::Solid, MessageHead::Arrow, false),
-    ("--x", MessageLine::Dotted, MessageHead::Cross, false),
-    ("--)", MessageLine::Dotted, MessageHead::Open, false),
-    ("-->", MessageLine::Dotted, MessageHead::None, false),
-    ("-x", MessageLine::Solid, MessageHead::Cross, false),
-    ("-)", MessageLine::Solid, MessageHead::Open, false),
-    ("->", MessageLine::Solid, MessageHead::None, false),
+/// is taken.
+const ARROWS: &[Arrow] = &[
+    (
+        "<<-->>",
+        MessageLine::Dotted,
+        MessageHead::Arrow,
+        true,
+        false,
+    ),
+    ("<<->>", MessageLine::Solid, MessageHead::Arrow, true, false),
+    (
+        "-->>",
+        MessageLine::Dotted,
+        MessageHead::Arrow,
+        false,
+        false,
+    ),
+    (
+        "--|\\",
+        MessageLine::Dotted,
+        MessageHead::HalfTop,
+        false,
+        false,
+    ),
+    (
+        "/|--",
+        MessageLine::Dotted,
+        MessageHead::HalfTop,
+        false,
+        true,
+    ),
+    (
+        "--|/",
+        MessageLine::Dotted,
+        MessageHead::HalfBottom,
+        false,
+        false,
+    ),
+    (
+        "\\|--",
+        MessageLine::Dotted,
+        MessageHead::HalfBottom,
+        false,
+        true,
+    ),
+    (
+        "--\\\\",
+        MessageLine::Dotted,
+        MessageHead::StickTop,
+        false,
+        false,
+    ),
+    (
+        "//--",
+        MessageLine::Dotted,
+        MessageHead::StickTop,
+        false,
+        true,
+    ),
+    (
+        "--//",
+        MessageLine::Dotted,
+        MessageHead::StickBottom,
+        false,
+        false,
+    ),
+    (
+        "\\\\--",
+        MessageLine::Dotted,
+        MessageHead::StickBottom,
+        false,
+        true,
+    ),
+    ("->>", MessageLine::Solid, MessageHead::Arrow, false, false),
+    (
+        "-|\\",
+        MessageLine::Solid,
+        MessageHead::HalfTop,
+        false,
+        false,
+    ),
+    ("/|-", MessageLine::Solid, MessageHead::HalfTop, false, true),
+    (
+        "-|/",
+        MessageLine::Solid,
+        MessageHead::HalfBottom,
+        false,
+        false,
+    ),
+    (
+        "\\|-",
+        MessageLine::Solid,
+        MessageHead::HalfBottom,
+        false,
+        true,
+    ),
+    (
+        "-\\\\",
+        MessageLine::Solid,
+        MessageHead::StickTop,
+        false,
+        false,
+    ),
+    (
+        "//-",
+        MessageLine::Solid,
+        MessageHead::StickTop,
+        false,
+        true,
+    ),
+    (
+        "-//",
+        MessageLine::Solid,
+        MessageHead::StickBottom,
+        false,
+        false,
+    ),
+    (
+        "\\\\-",
+        MessageLine::Solid,
+        MessageHead::StickBottom,
+        false,
+        true,
+    ),
+    ("--x", MessageLine::Dotted, MessageHead::Cross, false, false),
+    ("--)", MessageLine::Dotted, MessageHead::Open, false, false),
+    ("-->", MessageLine::Dotted, MessageHead::None, false, false),
+    ("-x", MessageLine::Solid, MessageHead::Cross, false, false),
+    ("-)", MessageLine::Solid, MessageHead::Open, false, false),
+    ("->", MessageLine::Solid, MessageHead::None, false, false),
 ];
 
 struct Open {
@@ -197,11 +320,14 @@ impl Parser<'_> {
             if bytes[i] == b':' {
                 break;
             }
-            if bytes[i] != b'-' && bytes[i] != b'<' {
+            if !matches!(bytes[i], b'-' | b'<' | b'/' | b'\\') {
                 continue;
             }
             for arrow in ARROWS {
-                if text[i..].starts_with(arrow.0) {
+                // A name may end in a slash: A/->>B is no reversed arrow.
+                if text[i..].starts_with(arrow.0)
+                    && !(arrow.4 && text[i + arrow.0.len()..].starts_with('>'))
+                {
                     found = Some((i, arrow));
                     break 'scan;
                 }
@@ -214,13 +340,27 @@ impl Parser<'_> {
             return Ok(false);
         }
         let from = text[..i].trim();
+        // Brackets at an end mean a circle on the lifeline there.
+        let (from, from_center) = match from.strip_suffix("()") {
+            Some(f) if !f.trim().is_empty() => (f.trim(), true),
+            _ => (from, false),
+        };
         let mut rest = &text[i + arrow.0.len()..];
+        let mut to_center = false;
+        if let Some(r) = rest.trim_start().strip_prefix("()") {
+            to_center = true;
+            rest = r;
+        }
         let (mut activate, mut deactivate) = (false, false);
         if let Some(r) = rest.strip_prefix('+') {
             activate = true;
             rest = r;
         } else if let Some(r) = rest.strip_prefix('-') {
             deactivate = true;
+            rest = r;
+        }
+        if !to_center && let Some(r) = rest.trim_start().strip_prefix("()") {
+            to_center = true;
             rest = r;
         }
         let (to, body) = match rest.split_once(':') {
@@ -252,10 +392,58 @@ impl Parser<'_> {
             line: arrow.1,
             head: arrow.2,
             both_ways: arrow.3,
+            reversed: arrow.4,
+            from_center,
+            to_center,
             activate,
             deactivate,
         })?;
         Ok(true)
+    }
+
+    /// Reads `link Alice: Text @ https://example.org` and
+    /// `links Alice: {"Text": "https://example.org"}`. `properties` and
+    /// `details` hold nothing for a picture.
+    fn menu(&mut self, word: &str, rest: &str, at: (usize, usize)) -> Result<()> {
+        if !word.starts_with("link") {
+            return Ok(());
+        }
+        let bad = || {
+            Error::input(Problem::at(at.0, at.1, "cannot read this link").hint(
+                "write it like link Alice: Text @ https://example.org or links Alice: {\"Text\": \"https://example.org\"}",
+            ))
+        };
+        let (who, what) = rest.split_once(':').ok_or_else(bad)?;
+        if who.trim().is_empty() {
+            return Err(bad());
+        }
+        let mut entries = Vec::new();
+        if word == "link" {
+            let (label, link) = what.split_once('@').ok_or_else(bad)?;
+            entries.push((label.trim().to_string(), link.trim().to_string()));
+        } else {
+            let Some(Value::Object(map)) = loose_value(what.trim()) else {
+                return Err(bad());
+            };
+            for (label, link) in map {
+                let link = link.as_str().ok_or_else(bad)?.to_string();
+                entries.push((label, link));
+            }
+        }
+        let id = self.participant(who)?;
+        let menu = &mut self.seq.participants[self.index[&id]].menu;
+        Limits::check(
+            "the number of links of a participant",
+            menu.len() + entries.len(),
+            MAX_MENU,
+        )?;
+        for (label, link) in entries {
+            if label.is_empty() || link.is_empty() {
+                return Err(bad());
+            }
+            menu.push(MenuEntry { label, link });
+        }
+        Ok(())
     }
 
     fn note(&mut self, rest: &str, at: (usize, usize)) -> Result<()> {
@@ -541,10 +729,12 @@ impl Parser<'_> {
                 meta.title = Some(rest.to_string());
                 return Ok(());
             }
-            // Menus of links on participants: data that is not drawn.
             "link" | "links" | "properties" | "details" => {
                 // Unless it is a message from a participant of that name.
-                return self.message(text, at).map(|_| ());
+                if !self.message(text, at)? {
+                    self.menu(word, rest, at)?;
+                }
+                return Ok(());
             }
             _ => {}
         }

@@ -140,15 +140,15 @@ impl Yaml<'_, '_, '_> {
         )
     }
 
+    /// Whether a remark may start here: only after a blank.
+    fn after_blank(&self) -> bool {
+        matches!(self.c.before(), None | Some(' ' | '\t' | '\n'))
+    }
+
     /// Skips blanks and a remark up to the end of the line.
     fn rest_of_line(&mut self) -> Result<()> {
         self.c.skip_space();
-        let before = self.column().checked_sub(1);
-        let blank = before.is_none_or(|i| {
-            let line = self.c.line_from(self.line).as_bytes();
-            matches!(line.get(i), Some(b' ' | b'\t'))
-        });
-        if self.c.peek() == Some('#') && blank {
+        if self.c.peek() == Some('#') && self.after_blank() {
             self.c.take_line();
         }
         if self.c.at_line_end() {
@@ -174,14 +174,22 @@ impl Yaml<'_, '_, '_> {
                 return Ok(false);
             }
             let rest = self.c.line_from(self.c.pos());
-            if rest.trim().is_empty() || rest.trim_start().starts_with('#') {
+            if rest.starts_with("%%{") {
+                return self.fail(
+                    "settings cannot stand among the data",
+                    "write them above the first line of the diagram",
+                );
+            }
+            // Mermaid's remarks are none of YAML, but people write them.
+            let start = rest.trim_start();
+            if start.is_empty() || start.starts_with('#') || start.starts_with("%%") {
                 self.c.take_line();
                 continue;
             }
             if rest.starts_with('\t') {
                 return self.fail("a line of YAML is not indented with tabs", "use spaces");
             }
-            if self.column() == 0 && matches!(rest.trim_end(), "---" | "...") {
+            if self.column() == 0 && marker(rest) {
                 return Ok(false);
             }
             return Ok(true);
@@ -218,6 +226,9 @@ impl Yaml<'_, '_, '_> {
                 fresh = true;
             }
             match self.c.peek() {
+                // An anchor before a key on the same line is the key's, not
+                // the object's.
+                Some('&') if self.is_key() => break,
                 Some('&') => {
                     self.c.bump();
                     let name = self.mark()?;
@@ -253,8 +264,6 @@ impl Yaml<'_, '_, '_> {
                 );
             }
             _ => {
-                // An anchor before a key on the same line is the key's, not
-                // the object's; that is rare enough to refuse.
                 if self.is_key() {
                     if !fresh {
                         return self.fail(
@@ -285,9 +294,7 @@ impl Yaml<'_, '_, '_> {
 
     /// The name after & or *.
     fn mark(&mut self) -> Result<String> {
-        let name = self
-            .c
-            .take_while(|c| !c.is_whitespace() && !matches!(c, ',' | '[' | ']' | '{' | '}'));
+        let name = self.c.take_while(in_mark);
         if name.is_empty() {
             return self.fail("a name is missing here", "write it like &name and *name");
         }
@@ -323,10 +330,14 @@ impl Yaml<'_, '_, '_> {
 
     /// Whether a key starts here. Moves nothing.
     fn is_key(&self) -> bool {
-        let line = self.c.line_from(self.c.pos());
+        let mut c = self.c.clone();
+        if c.eat("&") {
+            c.take_while(in_mark);
+            c.skip_space();
+        }
+        let line = c.line_from(c.pos());
         match line.chars().next() {
             Some(q @ ('"' | '\'')) => {
-                let mut c = self.c.clone();
                 c.bump();
                 // A key in quotes ends on its line.
                 loop {
@@ -387,8 +398,15 @@ impl Yaml<'_, '_, '_> {
         let mut merged: Vec<(usize, Data)> = Vec::new();
         self.made(1, 0)?;
         loop {
+            let mut anchor = None;
+            if self.c.peek() == Some('&') {
+                self.c.bump();
+                anchor = Some(self.mark()?);
+                self.c.skip_space();
+            }
             let at = self.c.pos();
-            let key = if matches!(self.c.peek(), Some('"' | '\'')) {
+            let quoted = matches!(self.c.peek(), Some('"' | '\''));
+            let key = if quoted {
                 let t = self.quoted()?;
                 self.c.skip_space();
                 t
@@ -411,8 +429,16 @@ impl Yaml<'_, '_, '_> {
                 return self.fail("a : is missing after this key", "write key: value");
             }
             self.made(0, key.len())?;
+            if anchor.is_some() {
+                let named = if quoted {
+                    Data::Text(key.clone())
+                } else {
+                    plain(&key)
+                };
+                self.keep(anchor, named)?;
+            }
             let v = self.value(column as isize, true, depth + 1)?;
-            if key == "<<" {
+            if key == "<<" && !quoted {
                 merged.push((at, v));
             } else {
                 self.add(&mut out, &mut known, key, v, at)?;
@@ -444,7 +470,17 @@ impl Yaml<'_, '_, '_> {
                 );
             }
         }
-        // `<<: *base` adds the keys of base that are not given here.
+        self.merge(&mut out, &mut known, merged)?;
+        Ok(Data::Object(out))
+    }
+
+    /// `<<: *base` adds the keys of base that are not given themselves.
+    fn merge(
+        &self,
+        out: &mut Vec<(String, Data)>,
+        known: &mut HashSet<String>,
+        merged: Vec<(usize, Data)>,
+    ) -> Result<()> {
         for (at, v) in merged {
             let parts = match v {
                 Data::List(a) => a,
@@ -466,7 +502,7 @@ impl Yaml<'_, '_, '_> {
                 }
             }
         }
-        Ok(Data::Object(out))
+        Ok(())
     }
 
     fn add(
@@ -527,7 +563,8 @@ impl Yaml<'_, '_, '_> {
                     let stops = self.c.at_end()
                         || self.column() as isize <= parent
                         || next.starts_with('#')
-                        || self.column() == 0 && matches!(next.trim_end(), "---" | "...");
+                        || next.starts_with("%%")
+                        || self.column() == 0 && marker(next);
                     if stops {
                         self.c.set_pos(back.0);
                         self.line = back.1;
@@ -666,14 +703,17 @@ impl Yaml<'_, '_, '_> {
     /// Skips blanks, line ends and remarks between the parts of a flow.
     fn flow_gap(&mut self) {
         loop {
-            let at = self.c.pos();
+            let start = self.c.before() == Some('\n');
             self.c.skip_space();
             match self.c.peek() {
                 Some('\n') => {
                     self.c.bump();
                     self.line = self.c.pos();
                 }
-                Some('#') if self.c.pos() > at || self.column() == 0 => {
+                Some('#') if self.after_blank() => {
+                    self.c.take_line();
+                }
+                Some('%') if start && self.c.starts_with("%%") => {
                     self.c.take_line();
                 }
                 _ => return,
@@ -700,6 +740,10 @@ impl Yaml<'_, '_, '_> {
                 self.keep(Some(name), v)
             }
             Some('!') => self.fail("tags are not read here", "write the value without !"),
+            Some('?') if self.c.rest()[1..].starts_with([' ', '\n']) => self.fail(
+                "keys that start with ? are not read here",
+                "write key: value",
+            ),
             _ => {
                 let mut text = String::new();
                 let mut lines = 0;
@@ -740,11 +784,13 @@ impl Yaml<'_, '_, '_> {
         self.made(1, 0)?;
         let mut entries: Vec<(String, Data)> = Vec::new();
         let mut known = HashSet::new();
+        let mut merged: Vec<(usize, Data)> = Vec::new();
         let mut list = Vec::new();
         loop {
             self.flow_gap();
             if self.c.peek() == Some(close) {
                 self.c.bump();
+                self.merge(&mut entries, &mut known, merged)?;
                 return Ok(if object {
                     Data::Object(entries)
                 } else {
@@ -787,6 +833,7 @@ impl Yaml<'_, '_, '_> {
                 pair = Some((key, v));
             }
             match (object, pair) {
+                (true, Some((k, v))) if k == "<<" && !quoted => merged.push((first, v)),
                 (true, Some((k, v))) => self.add(&mut entries, &mut known, k, v, first)?,
                 (true, None) => {
                     let Some(k) = v.plain().filter(|_| v.parts().is_none()) else {
@@ -835,8 +882,17 @@ impl Yaml<'_, '_, '_> {
             if self.c.bump().is_none() {
                 break;
             }
+            if self.c.at_end() {
+                // The end of the last line starts no line of its own.
+                break;
+            }
             self.line = self.c.pos();
             let line = self.c.line_from(self.c.pos());
+            if base == 0 && marker(line) {
+                self.c.set_pos(back.0);
+                self.line = back.1;
+                break;
+            }
             let lead = line.len() - line.trim_start_matches(' ').len();
             let empty = line.trim().is_empty();
             let wanted = match indent {
@@ -911,6 +967,19 @@ impl Yaml<'_, '_, '_> {
     }
 }
 
+/// Whether a line parts documents from one another.
+fn marker(line: &str) -> bool {
+    ["---", "..."]
+        .iter()
+        .filter_map(|m| line.strip_prefix(m))
+        .any(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+}
+
+/// Whether a character can be part of the name of an anchor.
+fn in_mark(c: char) -> bool {
+    !c.is_whitespace() && !matches!(c, ',' | '[' | ']' | '{' | '}')
+}
+
 /// What was written between two places, without blanks around it.
 fn excerpt_free(c: &Cursor<'_>, from: usize, to: usize) -> String {
     let mut c = c.clone();
@@ -929,16 +998,26 @@ pub(super) fn read(c: &mut Cursor<'_>, limits: &Limits) -> Result<Data> {
         values: 0,
         chars: 0,
     };
-    if !y.next_line()? && y.c.eat("---") {
-        y.rest_of_line()?;
-    } else {
+    // The value may start on the line of the dashes, but no object can.
+    let dashes = !y.next_line()? && y.c.eat("---");
+    if !dashes {
         y.c.set_pos(line);
         y.line = line;
     }
-    if !y.next_line()? {
-        return y.fail("there is no data here", "write YAML below the first line");
+    let start = (y.c.pos(), y.line);
+    y.c.skip_space();
+    if y.c.at_line_end() || y.c.peek() == Some('#') {
+        y.rest_of_line()?;
+        if !y.next_line()? {
+            return y.fail("there is no data here", "write YAML below the first line");
+        }
     }
-    let d = y.value(-1, false, 0)?;
+    y.c.set_pos(start.0);
+    y.line = start.1;
+    if !dashes {
+        y.next_line()?;
+    }
+    let d = y.value(-1, dashes, 0)?;
     if y.next_line()? {
         let rest = excerpt(y.c.line_from(y.c.pos()));
         return y.fail(

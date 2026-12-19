@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{Cursor, accessibility, excerpt, listed, unquote};
+use super::{Cursor, accessibility, class_list, excerpt, listed, unquote};
 use crate::error::{Error, Result};
 use crate::limits::Limits;
 use crate::model::{
@@ -294,6 +294,8 @@ impl<'a> Parser<'a, '_> {
                 }
                 let line = self.c.take_line().trim().trim_end_matches(';');
                 let (names, rest) = listed(line);
+                let classes = class_list(if keyword == "class" { rest } else { "" })?;
+                let style = Style::from_css(if keyword == "class" { "" } else { rest });
                 for name in names.into_iter().take(self.limits.max_nodes) {
                     match keyword {
                         "classDef" => {
@@ -306,11 +308,11 @@ impl<'a> Parser<'a, '_> {
                                 .classes
                                 .entry(name.to_string())
                                 .or_default()
-                                .apply(&Style::from_css(rest));
+                                .apply(&style);
                         }
                         "class" => {
                             let i = self.entity(name)?;
-                            for class in rest.split([',', ' ']).filter(|c| !c.is_empty()).take(32) {
+                            for &class in &classes {
                                 let e = &mut self.er.entities[i];
                                 if !e.classes.iter().any(|c| c == class) && e.classes.len() < 32 {
                                     e.classes.push(class.to_string());
@@ -319,7 +321,7 @@ impl<'a> Parser<'a, '_> {
                         }
                         _ => {
                             let i = self.entity(name)?;
-                            self.er.entities[i].style.apply(&Style::from_css(rest));
+                            self.er.entities[i].style.apply(&style);
                         }
                     }
                 }
