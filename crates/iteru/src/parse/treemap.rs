@@ -137,6 +137,21 @@ pub(super) fn parse(
         count += 1;
         Limits::check("the number of parts", count, limits.max_nodes)?;
         let path: Vec<usize> = open.iter().map(|(_, place)| *place).collect();
+        if let Some((last, before)) = path.split_last() {
+            let parent = &list_at(&mut t.nodes, before)[*last];
+            if parent.value.is_some() {
+                let message = format!(
+                    "this line stands further in than \"{}\", but a part with a value has no parts of its own",
+                    excerpt(&parent.label)
+                );
+                return fail(
+                    c,
+                    at,
+                    message,
+                    "leave out that value, or move this line to the left; a tab counts as one space",
+                );
+            }
+        }
         let list = list_at(&mut t.nodes, &path);
         let place = list.len();
         list.push(TreemapNode {

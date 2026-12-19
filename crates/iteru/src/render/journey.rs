@@ -306,17 +306,15 @@ pub(super) fn draw(
         let mut seen: Vec<&str> = Vec::new();
         for actor in s.actors {
             let name = actor.trim();
-            if seen.contains(&name) {
-                continue;
+            if !seen.contains(&name) {
+                seen.push(name);
             }
-            let at = Point::new(
-                s.x + DOT + 3.0 + seen.len() as f64 * (2.0 * DOT - 3.0),
-                step_y,
-            );
-            seen.push(name);
-            if at.x + DOT > s.x + s.w {
-                break;
-            }
+        }
+        // Where there are many, they move closer together.
+        let room = s.w - 2.0 * (DOT + 3.0);
+        let apart = (2.0 * DOT - 3.0).min(room / seen.len().saturating_sub(1).max(1) as f64);
+        for (k, name) in seen.into_iter().enumerate() {
+            let at = Point::new(s.x + DOT + 3.0 + k as f64 * apart, step_y);
             items.push(Item::Shape(Shape::new(
                 Geom::Ellipse {
                     center: at,

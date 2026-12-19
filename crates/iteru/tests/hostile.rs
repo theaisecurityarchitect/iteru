@@ -2026,7 +2026,12 @@ fn packets_and_kanban_boards_keep_to_the_limits() {
         check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
     }
     let src = r#"{"iteru":1,"kind":"kanban","config":{"kanban":{"ticketBaseUrl":"https://example.org/#TICKET#"}},"columns":[{"label":"a","tasks":[{"label":"b","ticket":"T 1\" onload=\"x"}]}]}"#;
-    assert!(!draw(src, &limits).unwrap().to_json().contains("\"link\""));
+    // The ticket is written so that it stays a part of the address.
+    let json = draw(src, &limits).unwrap().to_json();
+    assert!(
+        json.contains("\"link\":\"https://example.org/T%201%22%20onload%3D%22x\""),
+        "{json}"
+    );
 }
 
 #[test]
@@ -2077,7 +2082,8 @@ fn treemaps_and_sankey_diagrams_keep_to_the_limits() {
         r#"{"iteru":1,"kind":"sankey","links":[{"source":"a","target":"b","value":"1"}]}"#,
         "/links/0/value",
     );
-    refused("treemap\n\"a\": 1\n  \"b\": 2", "a group has no value");
+    refused("treemap\n\"a\": 1\n  \"b\": 2", "has no parts of its own");
+    refused("treemap\n\"a\": 1\n  \"b\": 2", "line 3");
     refused("treemap\n\"a\": -1", "from 0 to 1e15");
     refused("treemap\n\"a\": 1e16", "from 0 to 1e15");
     refused("treemap\n\"a\": x", "not a number");

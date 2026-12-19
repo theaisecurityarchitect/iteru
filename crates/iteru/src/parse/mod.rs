@@ -662,7 +662,13 @@ fn in_words(path: &str, doc: &Document) -> String {
                     name.strip_suffix('s').unwrap_or(&name).to_string()
                 }
                 .replace('_', " ");
-                let named = ["id", "name"]
+                // The parts of a tree are found by their text.
+                let keys: &[&str] = if matches!(one.as_str(), "part" | "branch") {
+                    &["label"]
+                } else {
+                    &["id", "name"]
+                };
+                let named = keys
                     .iter()
                     .find_map(|k| next.get(*k).and_then(Value::as_str));
                 let ends = (

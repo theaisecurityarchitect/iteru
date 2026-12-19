@@ -75,10 +75,13 @@ pub(super) fn parse(
         if c.at_end() {
             break;
         }
-        if accessibility(c, meta)? {
+        let at = c.pos();
+        // A thing may be named like a keyword: a line that is a flow is one.
+        let is_flow = fields(c.line_from(at).trim())
+            .is_ok_and(|p| matches!(p.as_slice(), [_, _, v] if v.parse::<f64>().is_ok()));
+        if !is_flow && accessibility(c, meta)? {
             continue;
         }
-        let at = c.pos();
         let line = c.take_line().trim();
         let parts = match fields(line) {
             Ok(parts) => parts,

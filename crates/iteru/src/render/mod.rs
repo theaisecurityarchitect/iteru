@@ -107,7 +107,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
     // Written so that a size that is not a number is refused too.
     if !(scene.width <= limits.max_dimension && scene.height <= limits.max_dimension) {
         return Err(Error::limit(
-            "the width and height of the picture (the diagram has too many parts or too long a text for one picture)",
+            "the width and height of the picture (the diagram is too large for one picture)",
             limits.max_dimension,
         ));
     }

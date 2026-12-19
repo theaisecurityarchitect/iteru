@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-use super::draw::plain_number;
+use super::draw::{plain_number, sum_of, tidy};
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
 use crate::limits::Deadline;
@@ -58,16 +58,6 @@ fn settle(column: &mut [usize], nodes: &mut [Node], gap: f64, height: f64) {
     }
 }
 
-/// A sum without the noise that adding fractions leaves at its end.
-fn rounded(v: f64) -> f64 {
-    if v == 0.0 || !v.is_finite() {
-        return 0.0;
-    }
-    let digits = 9 - v.abs().log10().ceil() as i32;
-    let unit = 10f64.powi(digits.clamp(-15, 15));
-    (v * unit).round() / unit
-}
-
 /// The place of the thing with a name in the list, added if it is new.
 fn place_of<'a>(
     name: &'a str,
@@ -103,8 +93,12 @@ pub(super) fn draw(
     let height = num(settings, "height", 500.0, 100.0, 4000.0);
     let node_w = num(settings, "nodeWidth", 12.0, 1.0, 200.0).min(width / 4.0);
     let show_values = flag(settings, "showValues", true);
-    let prefix = text("prefix").filter(|p| p.len() <= 16).unwrap_or("");
-    let suffix = text("suffix").filter(|p| p.len() <= 16).unwrap_or("");
+    let prefix = text("prefix")
+        .filter(|p| p.chars().count() <= 16)
+        .unwrap_or("");
+    let suffix = text("suffix")
+        .filter(|p| p.chars().count() <= 16)
+        .unwrap_or("");
     let alignment = text("nodeAlignment").unwrap_or("justify");
     let link_colour = text("linkColor").unwrap_or("gradient");
     let size = (theme.font_size * 0.8).min(height / 8.0).max(4.0);
@@ -185,7 +179,7 @@ pub(super) fn draw(
             _ if nodes[i].out.is_empty() => last,
             _ => depth[i],
         };
-        let sum = |list: &[usize]| list.iter().map(|&l| links[l].value).sum::<f64>();
+        let sum = |list: &[usize]| sum_of(list.iter().map(|&l| links[l].value));
         nodes[i].value = sum(&nodes[i].out).max(sum(&nodes[i].into));
     }
     let mut columns: Vec<Vec<usize>> = vec![Vec::new(); last + 1];
@@ -203,24 +197,46 @@ pub(super) fn draw(
         200.0,
     );
     let gap = wanted.min(height / 2.0 / tallest.max(2).saturating_sub(1) as f64);
-    let scale = columns
-        .iter()
-        .filter_map(|column| {
-            let sum: f64 = column.iter().map(|&i| nodes[i].value).sum();
-            let room = height - gap * column.len().saturating_sub(1) as f64;
-            (sum > 0.0).then(|| room / sum)
-        })
-        .fold(f64::INFINITY, f64::min);
+    // No bar is thinner than this, so that small amounts can be seen.
+    let thinnest = (height / 4.0 / tallest.max(1) as f64).min(1.0);
+    // Bars at that size take room from the others, which may push more of
+    // them down to it: again until nothing changes.
+    let mut scale = f64::INFINITY;
+    for _ in 0..50 {
+        deadline.check()?;
+        let mut next = f64::INFINITY;
+        for column in &columns {
+            let thin = |&&i: &&usize| nodes[i].value * scale < thinnest;
+            let few = if scale.is_finite() {
+                column.iter().filter(thin).count()
+            } else {
+                0
+            };
+            let sum: f64 = column
+                .iter()
+                .filter(|i| !scale.is_finite() || !thin(i))
+                .map(|&i| nodes[i].value)
+                .sum();
+            let room = height - gap * column.len().saturating_sub(1) as f64 - thinnest * few as f64;
+            if sum > 0.0 {
+                next = next.min(room / sum);
+            }
+        }
+        if !next.is_finite() || next >= scale {
+            break;
+        }
+        scale = next;
+    }
     let scale = if scale.is_finite() { scale } else { 0.0 };
     for column in &columns {
         let used: f64 = column
             .iter()
-            .map(|&i| (nodes[i].value * scale).max(1.0))
+            .map(|&i| (nodes[i].value * scale).max(thinnest))
             .sum::<f64>()
             + gap * column.len().saturating_sub(1) as f64;
         let mut y = ((height - used) / 2.0).max(0.0);
         for &i in column {
-            nodes[i].h = (nodes[i].value * scale).max(1.0);
+            nodes[i].h = (nodes[i].value * scale).max(thinnest);
             nodes[i].y = y;
             y += nodes[i].h + gap;
         }
@@ -363,7 +379,7 @@ pub(super) fn draw(
         }
         let node = &nodes[i];
         let x = x_of(node.column);
-        let value = format!("{prefix}{}{suffix}", plain_number(rounded(node.value)));
+        let value = format!("{prefix}{}{suffix}", plain_number(tidy(node.value)));
         // First the name with its amount, then the name alone.
         let mut wishes = Vec::new();
         if show_values {
@@ -371,7 +387,7 @@ pub(super) fn draw(
         }
         wishes.push(node.name.clone());
         for label in wishes {
-            let block = TextBlock::layout(&RichText::parse(&label, false), &style, Some(room));
+            let block = TextBlock::layout(&RichText::plain(&label), &style, Some(room));
             let top = node.y + (node.h - block.height) / 2.0;
             // In the left half the text stands to the right of its thing.
             let (at, anchor, left) = if x < width / 2.0 {

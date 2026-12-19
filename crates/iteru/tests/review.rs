@@ -2073,3 +2073,158 @@ fn messages_from_the_fifth_review_can_be_understood() {
         scene.height
     );
 }
+
+// --- The sixth review --------------------------------------------------------
+
+fn svg_of(src: &str) -> String {
+    let limits = Limits::default();
+    let doc = iteru::read(src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+    iteru::render(&doc, &limits).unwrap().to_svg()
+}
+
+fn error_of(src: &str) -> String {
+    iteru::read(src, &Limits::default())
+        .map(|_| ())
+        .expect_err(src)
+        .to_string()
+}
+
+#[test]
+fn amounts_keep_their_digits_and_lose_the_noise() {
+    let svg = svg_of("sankey\nA,B,123456789012\nA,C,1\n");
+    assert!(
+        svg.contains(">A 123456789013<") && svg.contains(">B 123456789012<"),
+        "{svg}"
+    );
+    let svg = svg_of("sankey\nA,B,0.1\nA,C,0.2\n");
+    assert!(svg.contains(">A 0.3<"), "{svg}");
+    let svg = svg_of("sankey\nA,B,1e15\nA,C,1e15\n");
+    assert!(
+        svg.contains(">A 2000000000000000<") && svg.contains(">B 1000000000000000<"),
+        "{svg}"
+    );
+    let parts = "treemap\n\"G\"\n  \"a\": 0.1\n  \"b\": 0.2\n  \"c\": 0.07\n";
+    assert!(svg_of(parts).contains(">0.37<"));
+    let svg = svg_of(&format!(
+        "---\nconfig:\n  treemap:\n    valueFormat: \"%\"\n---\n{parts}"
+    ));
+    assert!(svg.contains(">37%<") && svg.contains(">7%<"), "{svg}");
+}
+
+#[test]
+fn a_tile_deep_inside_many_groups_is_still_seen() {
+    for deep in [14, 31] {
+        let mut src = String::from("treemap\n");
+        for i in 0..deep {
+            src.push_str(&format!("{}\"G{i}\"\n", " ".repeat(i)));
+        }
+        src.push_str(&format!("{}\"leaf\": 5\n", " ".repeat(deep)));
+        let svg = svg_of(&src);
+        let leaf = svg
+            .split("data-id=\"leaf\"")
+            .nth(1)
+            .expect("the tile is drawn");
+        let number = |key: &str| -> f64 {
+            let at = leaf.find(&format!(" {key}=\"")).unwrap() + key.len() + 3;
+            leaf[at..].split('"').next().unwrap().parse().unwrap()
+        };
+        assert!(number("width") > 100.0 && number("height") > 5.0, "{deep}");
+    }
+}
+
+#[test]
+fn what_has_no_size_is_not_drawn_in_a_treemap() {
+    let svg = svg_of("treemap\n\"A\": 10\n\"Z\": 0\n\"Empty\"\n");
+    assert!(svg.contains("\"A\"") && !svg.contains("\"Z\"") && !svg.contains("Empty"));
+    assert!(!svg_of("treemap\n\"A\": 0\n\"B\": 0\n").contains("data-id"));
+}
+
+#[test]
+fn every_person_of_a_step_has_a_dot() {
+    let people: Vec<String> = (0..30).map(|i| format!("P{i}")).collect();
+    let svg = svg_of(&format!("journey\n  One: 5: {}\n", people.join(", ")));
+    let step = svg.split("data-id=\"One\"").nth(1).unwrap();
+    assert!(
+        step.matches("<ellipse").count() + step.matches("<circle").count() >= 30,
+        "{step}"
+    );
+}
+
+#[test]
+fn the_bars_of_a_sankey_keep_to_its_height() {
+    let mut src = String::from("sankey\n");
+    for i in 0..60 {
+        src.push_str(&format!("S,T{i},{}\n", if i == 0 { 100_000 } else { 1 }));
+    }
+    let limits = Limits::default();
+    let doc = iteru::read(&src, &limits).unwrap();
+    let scene = iteru::render(&doc, &limits).unwrap();
+    assert!(scene.height < 520.0, "{}", scene.height);
+}
+
+#[test]
+fn names_in_a_sankey_are_plain_text() {
+    let svg = svg_of(
+        "---\nconfig:\n  sankey:\n    prefix: \"<b>\"\n---\nsankey\n<script>x</script>,b,3\naccDescr: a,b,4\n",
+    );
+    assert!(
+        svg.contains("&lt;script&gt;x&lt;/script&gt; &lt;b&gt;3"),
+        "{svg}"
+    );
+    assert!(!svg.contains("font-weight"));
+    assert!(svg.contains(">accDescr: a &lt;b&gt;4<"), "{svg}");
+    // Without two more fields the line is what the keyword says.
+    let doc = iteru::read("sankey\naccDescr: Some flows\na,b,1\n", &Limits::default()).unwrap();
+    assert_eq!(doc.meta.acc_descr.as_deref(), Some("Some flows"));
+}
+
+#[test]
+fn a_circle_of_flows_names_its_way_and_its_line() {
+    let e = error_of("sankey\nx,A,1\nA,B,1\nB,C,1\nC,A,1\nC,z,1\n");
+    assert!(
+        e.contains("line 5") && e.contains("A -> B -> C -> A"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_part_with_a_value_and_parts_is_refused_where_the_part_stands() {
+    let e = error_of("treemap\n\"G\"\n\t\t\"a\": 1\n        \"b\": 2\n");
+    assert!(
+        e.contains("line 4") && e.contains("\"a\"") && e.contains("tab"),
+        "{e}"
+    );
+    let e = error_of(r#"{"iteru":1,"kind":"treemap","nodes":[{"label":" ","value":3}]}"#);
+    assert!(
+        e.contains("/nodes/0/label") && e.contains("needs a name"),
+        "{e}"
+    );
+    let e = error_of("treemap\n\"G\"\n  \"a\": -1\n");
+    assert!(e.contains("part \"G\", part \"a\""), "{e}");
+}
+
+#[test]
+fn a_ticket_cannot_change_where_a_link_leads() {
+    let link = |base: &str, ticket: &str| -> Option<String> {
+        let src = format!(
+            r##"{{"iteru":1,"kind":"kanban","config":{{"kanban":{{"ticketBaseUrl":"{base}"}}}},"columns":[{{"label":"a","tasks":[{{"label":"b","ticket":"{ticket}"}}]}}]}}"##
+        );
+        let limits = Limits::default();
+        let doc = iteru::read(&src, &limits).unwrap();
+        let json = iteru::render(&doc, &limits).unwrap().to_json();
+        json.split("\"link\":\"")
+            .nth(1)
+            .map(|r| r.split('"').next().unwrap().to_string())
+    };
+    assert_eq!(link("https://good.test#TICKET#", "@evil.test/"), None);
+    assert_eq!(link("https://good.test#TICKET#", ".evil.test"), None);
+    assert_eq!(link("#TICKET#", "https://evil.test/"), None);
+    assert_eq!(
+        link("https://good.test/t/#TICKET#", "../../a?x=1#b").as_deref(),
+        Some("https://good.test/t/..%2F..%2Fa%3Fx%3D1%23b")
+    );
+    assert_eq!(
+        link("https://good.test/t/#TICKET#", "MC-1").as_deref(),
+        Some("https://good.test/t/MC-1")
+    );
+}

@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value};
 
-use super::draw::{fill_for_text, fitted, ink_on};
+use super::draw::{fill_for_text, fitted, ink_on, sum_of, tidy};
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
 use crate::limits::Deadline;
@@ -88,7 +88,7 @@ fn grouped(digits: &str) -> String {
 /// thousands, `.2f` for two decimals, `%` for a share of a hundred.
 fn written(v: f64, format: &str) -> String {
     let percent = format.ends_with('%');
-    let v = if percent { v * 100.0 } else { v };
+    let v = tidy(if percent { v * 100.0 } else { v });
     let decimals = format
         .split_once('.')
         .and_then(|(_, tail)| {
@@ -131,7 +131,16 @@ fn total(node: &TreemapNode) -> f64 {
     if node.children.is_empty() {
         node.value.filter(|v| v.is_finite()).unwrap_or(0.0).max(0.0)
     } else {
-        node.children.iter().map(total).sum()
+        sum_of(node.children.iter().map(total))
+    }
+}
+
+/// How many groups lie in one another here, counting this one.
+fn levels(node: &TreemapNode) -> usize {
+    if node.children.is_empty() {
+        0
+    } else {
+        1 + node.children.iter().map(levels).max().unwrap_or(0)
     }
 }
 
@@ -233,12 +242,26 @@ impl Look<'_> {
                 Some(colour.mix(self.background, 0.75)),
                 line(colour),
             )));
-            let head_h = (self.label_size * 1.5).min(r.h);
+            // Headings and frames take at most this share of the room, so
+            // that what lies deep inside keeps some: where many groups lie
+            // in one another, they get smaller.
+            const SHARE: f64 = 0.65;
+            let deep = levels(node).max(1) as f64;
+            let frames = self.padding * 2.5 * deep;
+            let tall = self.label_size * 1.5 * deep + frames;
+            let shrink = (r.h * SHARE / tall).min(1.0);
+            let narrow = if frames > 0.0 {
+                (r.w * SHARE / frames).min(1.0)
+            } else {
+                1.0
+            };
+            let label_size = self.label_size * shrink;
+            let head_h = label_size * 1.5;
             let head = Rect::new(r.x, r.y, r.w, head_h);
             items.push(Item::Shape(Shape::rect(head, 0.0, Some(head_fill), None)));
             let room = r.w - 8.0;
-            if room > 8.0 && head_h >= self.label_size {
-                let style = TextStyle::new(self.label_size * 0.9, head_ink).bold();
+            if room > 8.0 && label_size >= 6.0 {
+                let style = TextStyle::new(label_size * 0.9, head_ink).bold();
                 let sum = self
                     .show_values
                     .then(|| TextBlock::simple(&written(total(node), self.format), &style))
@@ -258,12 +281,12 @@ impl Look<'_> {
                     }
                 }
             }
-            let pad = self.padding.min(r.w / 4.0).min(r.h / 4.0);
+            let (pad_x, pad_y) = (self.padding * narrow, self.padding * shrink);
             let inner = Rect::new(
-                r.x + pad,
-                r.y + head_h + pad,
-                (r.w - 2.0 * pad).max(0.0),
-                (r.h - head_h - 2.0 * pad).max(0.0),
+                r.x + pad_x,
+                r.y + head_h + pad_y,
+                (r.w - 2.0 * pad_x).max(0.0),
+                (r.h - head_h - 2.0 * pad_y).max(0.0),
             );
             self.parts(&node.children, inner, Some(colour), &mut items)?;
         }
@@ -289,7 +312,13 @@ impl Look<'_> {
         colour: Option<Color>,
         out: &mut Vec<Item>,
     ) -> Result<()> {
-        let mut order: Vec<(usize, f64)> = nodes.iter().map(total).enumerate().collect();
+        // What has no size is not drawn.
+        let mut order: Vec<(usize, f64)> = nodes
+            .iter()
+            .map(total)
+            .enumerate()
+            .filter(|(_, v)| *v > 0.0)
+            .collect();
         order.sort_by(|a, b| b.1.total_cmp(&a.1));
         let values: Vec<f64> = order.iter().map(|(_, v)| *v).collect();
         let tiles = squarify(&values, r);
@@ -306,6 +335,10 @@ impl Look<'_> {
             } else {
                 tile
             };
+            // Nor is what would be too small to see at any size.
+            if tile.w < 0.01 || tile.h < 0.01 {
+                continue;
+            }
             let own = colour.unwrap_or_else(|| (self.series)(i));
             self.part(&nodes[i], tile, own, out)?;
         }

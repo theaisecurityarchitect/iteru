@@ -1764,7 +1764,6 @@ fn treemap_shows_what_was_written() {
         "",
         r#""nodes":[]"#,
         r#""nodes":[{"label":"a"},{"label":"b","value":0}]"#,
-        r#""nodes":[{"label":"","value":1}]"#,
         r#""nodes":[{"label":"a","children":[{"label":"b","children":[{"label":"c","children":[]}]}]}]"#,
         r#""nodes":[{"label":"big","value":1e15},{"label":"small","value":1e-300},{"label":"Supercalifragilisticexpialidocious-and-more","value":1}]"#,
         r#""nodes":[{"label":"a","value":1,"classes":["none"]}],"config":{"treemap":{"width":100,"height":100,"padding":100,"labelFontSize":96}}"#,

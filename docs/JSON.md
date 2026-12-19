@@ -590,8 +590,9 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   the `actors` who take it, at most 32.
 - The steps stand side by side. Under each is a face, the higher the better
   the score: it smiles above 3, is sad below 3 and plain at 3.
-- Each of the people has a colour, a dot on every step they take, and an
-  entry in the legend on the left, in the order of their names.
+- Each of the people has a colour, a dot on every step they take (closer
+  together where there are many), and an entry in the legend on the left, in
+  the order of their names.
 - A section puts steps under one heading, its `label`, and gives them a
   colour.
 - The settings in the group `journey` are `sectionFills` and
@@ -617,7 +618,8 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 ```
 
 - A field has a `label` and a number of `bits`, at least one. The fields
-  follow one another from bit 0 on; a packet has at most 65536 bits.
+  follow one another from bit 0 on; a packet has at most 65536 bits, and
+  no more than fit a picture of 32000 pixels.
 - The bits are drawn in rows of 32. A field that runs over the end of a row
   goes on in the next, with its text in each part. Over each part stand the
   numbers of its first and last bit.
@@ -665,7 +667,9 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   the group.
 - The settings in the group `kanban` are `sectionWidth` (200) and
   `ticketBaseUrl`: an address in which `#TICKET#` stands for the ticket.
-  With it, a task with a ticket carries a link in the scene. Links are
+  With it, a task with a ticket carries a link in the scene. The ticket is
+  written with `%` signs where it holds more than letters, digits and
+  `-._~`, and it must stand behind the name of the machine. Links are
   data: only `http`, `https` and `mailto` links without odd characters are
   kept, and the SVG and PNG do not hold them.
 - From Mermaid text, `kanban` starts the board. A column stands on a line
@@ -700,18 +704,23 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - The area of a tile follows its value. A value is a number from 0 to 1e15.
   A tile with the value 0 and a group without anything of size are not
   drawn.
-- A group is drawn as a frame with its name and its sum in the heading; a
+- A group is drawn as a frame with its name and its sum in the heading.
+  Where many groups lie in one another, headings and frames get smaller. A
   tile shows its name and its value where they fit.
 - Every top part has its own colour, and what lies in it keeps that colour.
   `classes` of the diagram are styles by name; `classes` of a part names the
-  ones it takes.
+  ones it takes. A name without a style changes nothing.
 - The settings in the group `treemap` are `width` (960), `height` (500),
   `padding` (6), `borderWidth` (1), `showValues` (true), `labelFontSize`
-  (14) and `valueFontSize` (12).
+  (14), `valueFontSize` (12) and `valueFormat`: `$` in front, `,` between
+  thousands, `.2f` for so many decimals, `%` for a share of a hundred, as in
+  `$,.2f` or `.0%`.
 - From Mermaid text, `treemap` or `treemap-beta` starts the diagram. A group
   is `"Name"` on a line of its own, a tile under it and further in is
   `"Name": 10`, with a class `"Name": 10:::hot`. `classDef hot
-  fill:#d32f2f,color:#ffffff` gives a class its style.
+  fill:#d32f2f,color:#ffffff` gives a class its style. How far in a line
+  stands is counted in characters, a tab as one. A tile named `accTitle`,
+  `accDescr`, `title` or `classDef` needs quotes.
 
 ## Sankey diagram
 
@@ -737,8 +746,9 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - The flows must run one way. A flow from a thing to itself and flows that
   lead back in a circle are refused.
 - The settings in the group `sankey` are `width` (800), `height` (500),
-  `nodeWidth` (12), `nodePadding`, `showValues` (true), `prefix` and
-  `suffix` for the amounts, `nodeAlignment` (`justify`, `left`, `right` or
+  `nodeWidth` (12), `nodePadding` (22, or 10 without amounts; less where
+  many things stand in one column), `showValues` (true), `prefix` and
+  `suffix` for the amounts (up to 16 characters each), `nodeAlignment` (`justify`, `left`, `right` or
   `center`) and `linkColor` (`gradient`, `source`, `target` or a colour).
 - From Mermaid text, `sankey` or `sankey-beta` starts the diagram. Every
   line after it is one flow: `Source,Target,10`. A name with a comma stands

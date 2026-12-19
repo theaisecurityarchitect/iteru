@@ -25,6 +25,31 @@ fn priority_colour(p: Priority) -> Color {
     })
 }
 
+/// Whether the place for the ticket stands behind the name of the machine in
+/// an address: a ticket must not choose the machine a link leads to.
+fn ticket_behind_host(base: &str) -> bool {
+    let before = base.split("#TICKET#").next().unwrap_or_default();
+    match before.split_once("//") {
+        Some((_, rest)) => rest.contains(['/', '?', '#']),
+        None => before.len() < base.len() && before.contains(':') || before.len() == base.len(),
+    }
+}
+
+/// A text as a part of an address: all but letters, digits and `-._~` is
+/// written as `%` with its bytes, so that it cannot change where the address
+/// leads.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 pub(super) fn draw(
     k: &Kanban,
     cfg: &Config,
@@ -134,9 +159,10 @@ pub(super) fn draw(
                 assigned.draw(&mut items, Point::new(r.x + r.w - PAD, foot_y), Anchor::End);
             }
             let link = base_url
+                .filter(|base| ticket_behind_host(base))
                 .zip(task.ticket.as_ref())
                 .and_then(|(base, ticket)| {
-                    safe_link(Some(&base.replace("#TICKET#", ticket.trim())))
+                    safe_link(Some(&base.replace("#TICKET#", &escaped(ticket.trim()))))
                 });
             cards.push(Card {
                 y,

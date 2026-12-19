@@ -934,6 +934,9 @@ impl Checker<'_> {
             count += 1;
             Limits::check("the number of parts", count, self.limits.max_nodes)?;
             self.label(&format!("{path}/label"), &node.label)?;
+            if node.label.trim().is_empty() {
+                self.problem(format!("{path}/label"), "a part needs a name".into(), None);
+            }
             Limits::check("the number of classes of a part", node.classes.len(), 32)?;
             for (j, class) in node.classes.iter().enumerate() {
                 self.id(&format!("{path}/classes/{j}"), class);
@@ -1105,18 +1108,25 @@ impl Checker<'_> {
         Limits::check("the number of things", names.len(), self.limits.max_nodes)?;
         // The flows must not run in a circle: things are taken away one by
         // one once nothing flows into them any more.
-        let index = |name: &str| names.binary_search(&name).unwrap_or(0);
+        let place: HashMap<&str, usize> = names.iter().enumerate().map(|(i, n)| (*n, i)).collect();
         let mut incoming = vec![0usize; names.len()];
         let mut out: Vec<Vec<usize>> = vec![Vec::new(); names.len()];
-        for link in s.links.iter().filter(|l| l.source != l.target) {
-            let (a, b) = (index(&link.source), index(&link.target));
-            incoming[b] += 1;
-            out[a].push(b);
+        let mut ends: Vec<(usize, usize, usize)> = Vec::new();
+        for (i, link) in s.links.iter().enumerate() {
+            let (Some(&a), Some(&b)) = (
+                place.get(link.source.as_str()),
+                place.get(link.target.as_str()),
+            ) else {
+                continue;
+            };
+            if a != b {
+                incoming[b] += 1;
+                out[a].push(b);
+                ends.push((i, a, b));
+            }
         }
         let mut free: Vec<usize> = (0..names.len()).filter(|&i| incoming[i] == 0).collect();
-        let mut done = 0usize;
         while let Some(i) = free.pop() {
-            done += 1;
             for &b in &out[i] {
                 incoming[b] -= 1;
                 if incoming[b] == 0 {
@@ -1124,17 +1134,45 @@ impl Checker<'_> {
                 }
             }
         }
-        if done < names.len() {
-            let stuck = (0..names.len())
-                .find(|&i| incoming[i] > 0)
-                .map(|i| names[i])
-                .unwrap_or_default();
+        // Whatever is left has a flow into it from something else that is
+        // left: going back along those leads into a circle.
+        let mut back: HashMap<usize, (usize, usize)> = HashMap::new();
+        for &(i, a, b) in &ends {
+            if incoming[a] > 0 && incoming[b] > 0 {
+                back.entry(b).or_insert((a, i));
+            }
+        }
+        if let Some(mut at) = (0..names.len()).find(|i| back.contains_key(i)) {
+            for _ in 0..names.len() {
+                at = back.get(&at).map_or(at, |(a, _)| *a);
+            }
+            // Once around for the flow written last, which closes the
+            // circle, and once more for the way from its end.
+            let walk = |start: usize| {
+                let (mut at, mut last, mut round) = (start, (0, start), vec![names[start]]);
+                while let Some(&(a, i)) = back.get(&at) {
+                    last = last.max((i, at));
+                    round.push(names[a]);
+                    at = a;
+                    if at == start {
+                        break;
+                    }
+                }
+                (last, round)
+            };
+            let ((last, end), _) = walk(at);
+            let (_, mut round) = walk(end);
+            round.reverse();
+            let mut way: Vec<String> = round
+                .iter()
+                .map(|n| n.chars().take(40).collect::<String>())
+                .collect();
+            if way.len() > 6 {
+                way.splice(3..way.len() - 2, ["...".to_string()]);
+            }
             self.problem(
-                "/links".into(),
-                format!(
-                    "the flows run in a circle through \"{}\"",
-                    stuck.chars().take(40).collect::<String>()
-                ),
+                format!("/links/{last}"),
+                format!("the flows run in a circle: {}", way.join(" -> ")),
                 Some("a sankey diagram runs one way: take out the flow that leads back".into()),
             );
         }
