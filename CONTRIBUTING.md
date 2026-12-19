@@ -18,11 +18,11 @@ cargo +nightly fuzz run diagram -- -max_total_time=600 -max_len=8192
 
 The other targets are `formula`, `picture`, `font`, `icon` and `scene`. The
 code in `fuzz/` stands apart from the workspace; libFuzzer, which is C++, is
-needed for nothing else. Its crates are checked apart, without the licences,
-as libFuzzer has one (NCSA) that is not on the list:
+needed for nothing else. Its crates are checked apart, with the licence of
+libFuzzer (NCSA) allowed in `fuzz/deny.toml` and only there:
 
 ```sh
-cargo deny --manifest-path fuzz/Cargo.toml check advisories sources
+cargo deny --manifest-path fuzz/Cargo.toml check
 ```
 
 - No C or C++ dependencies. A new dependency needs a reason.
