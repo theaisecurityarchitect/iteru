@@ -13,7 +13,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Text measured with a real font and shaped (kerning, ligatures, marks); line breaks; Markdown in labels
 - [ ] Text in scripts the bundled font lacks: fallback fonts, fonts supplied by the caller, right-to-left text mixed with left-to-right
 - [x] Formulas in labels (`$$…$$`), drawn as outlines, with a bundled font that can be left out
-- [ ] Icons and pictures in labels and nodes
+- [x] Icons in labels and nodes: 181 of our own, those a diagram has with it, SVG files and packs in the format of Iconify handed over by the caller
+- [x] Pictures (PNG, JPEG) in nodes of flowcharts, from the diagram or the caller, in SVG, PNG and the scene
 - [x] Themes (`default`, `neutral`, `dark`, `forest`, `base`) and theme variables, `classDef`, `style`, `linkStyle`, front matter and `init` settings
 - [ ] The hand-drawn look
 - [x] Limits for input size, depth, counts, pictures and time, each with a test that reaches it; tests with hostile and mutated input
@@ -21,7 +22,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] The same input gives the same bytes
 - [x] Links and scripts in diagrams are data: nothing is loaded, no script reaches the SVG
 - [ ] Links as an option of the SVG output, for callers that want them (only `http`, `https`, `mailto`)
-- [x] Comparison with published example diagrams of every kind: all 522 examples of Mermaid's public manual (version 13) are drawn, and each picture was looked at; icons in them are still shown as text
+- [x] Comparison with published example diagrams of every kind: all 522 examples of Mermaid's public manual (version 13) are drawn, and each picture was looked at; brand icons in them are left out unless a pack is handed over
 - [x] Embedded diagrams: a whole diagram of any kind inside a node of a flowchart or a state, up to four deep
 
 ## 2. Layout
@@ -41,7 +42,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 ## 3. Kinds of diagram
 - [x] Flowchart: the fifteen bracket shapes, all kinds of edges and arrowheads, edge labels, chains and `&`, subgraphs, classes and styles
 - [x] Flowchart: the further shapes of `@{ shape: ... }`, 49 in all
-- [ ] Flowchart: icons and images
+- [x] Flowchart: icons and images
 - [x] Sequence diagram: participants of all eight kinds, messages, activation, loops, alternatives, parallel and critical parts, breaks, coloured regions, notes, boxes, numbering, creating and destroying
 - [x] Sequence diagram: the newer arrows (half heads, central connections), menus on participants as data
 - [x] Entity relationship diagram: entities with attributes, keys and comments, relationships with all cardinalities, aliases, direction, classes and styles; subgraphs, also nested, with relationships to them
@@ -58,7 +59,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] XY chart: bars and lines over names or numbers, several series side by side, texts at the points of lines, a legend, both directions, values on the bars, axis settings and colours
 - [x] Quadrant chart: the four quarters with their texts, texts at both ends of both axes, points with a radius, colours and classes, sizes and colours from the settings
 - [x] Radar chart: axes, curves by position and by name, a scale with rings, round or with corners, a legend, sizes and colours from the settings
-- [x] Mind map: the root in the middle with branches to both sides, six outlines, Markdown texts, classes; icons are kept but not drawn
+- [x] Mind map: the root in the middle with branches to both sides, six outlines, Markdown texts, classes, icons
 - [x] Timeline: periods with their events, sections, both directions, one colour for each section or period
 - [x] User journey: steps with scores as faces, the people of each step with a legend, sections
 - [x] Git graph: commits, branches with their order, merges, picked commits, tags and the three kinds of commit; left to right, down and up; steps that cannot be done are refused
@@ -69,7 +70,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [ ] Block diagram: edges that run around the blocks in their way
 - [x] Packet diagram: fields by their bits or by their length, rows of bits with their numbers, texts fitted to their field, sizes and colours from the settings
 - [x] Architecture diagram: services with five pictures of our own, junctions, groups in groups, edges by their sides and at frames, texts on edges, alignments
-- [ ] Architecture diagram: pictures handed over by the caller
+- [x] Architecture diagram: pictures handed over by the caller
 - [x] Kanban board: columns with tasks, ticket, person and priority of a task, links to tickets as data
 - [x] Treemap: tiles with areas by their values, groups in groups with their sums, classes, sizes from the settings
 - [x] ZenUML, read as a sequence diagram: calls in calls, answers, creation, messages that do not wait, choices, loops, parallel parts, try and catch, groups, remarks

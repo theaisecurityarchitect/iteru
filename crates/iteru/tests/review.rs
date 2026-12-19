@@ -2906,3 +2906,192 @@ fn formulas_stand_up_with_the_title_of_an_axis() {
     let b = group.bounds().expect("it has a box");
     assert!(b.h > b.w, "{b:?}");
 }
+
+/// A PNG of two pixels, red and blue.
+fn two_pixels() -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, 2, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[255, 0, 0, 0, 0, 255]).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+#[test]
+fn icons_stand_in_texts_and_nodes() {
+    let plain = scene_of("flowchart LR\n  A[go]");
+    let scene = scene_of("flowchart LR\n  A[fa:fa-car go]");
+    assert_eq!(lines_of(&scene.items), ["go"]);
+    assert!(outlines(&scene.items) > outlines(&plain.items));
+    assert!(scene.width > plain.width + 10.0);
+    // One that is not there is left out, with its space.
+    let scene = scene_of("flowchart LR\n  A[fab:fa-twitter go]");
+    assert_eq!(scene.width, plain.width);
+    assert_eq!(lines_of(&scene.items), ["go"]);
+    // A word that only looks like the start of one is text.
+    let scene = scene_of("flowchart LR\n  A[alfa:fa-car]");
+    assert_eq!(lines_of(&scene.items), ["alfa:fa-car"]);
+    let scene = scene_of(
+        "flowchart LR\n  A@{ icon: \"fa:user\", form: circle, label: \"Me\", pos: t, h: 60 }",
+    );
+    assert_eq!(lines_of(&scene.items), ["Me"]);
+    assert!(scene.height > 100.0);
+    for wrong in ["form: oval", "pos: left", "h: 0"] {
+        let e = error_of(&format!("flowchart LR\n  A@{{ icon: \"user\", {wrong} }}"));
+        assert!(e.contains("line 2"), "{e}");
+    }
+}
+
+#[test]
+fn a_diagram_has_icons_of_its_own() {
+    let doc = |icon: &str| {
+        format!(
+            "{{\"iteru\":1,\"kind\":\"flowchart\",\"icons\":{{\"mark\":{icon}}},\"nodes\":[{{\"id\":\"a\",\"icon\":\"mark\"}},{{\"id\":\"b\",\"label\":\"fa:fa-mark\"}}]}}"
+        )
+    };
+    let svg = svg_of(&doc("{\"path\":\"M0 0H24V24Z\",\"fill\":\"#0a0b0c\"}"));
+    assert_eq!(svg.matches("fill=\"#0a0b0c\"").count(), 2);
+    // What is written comes back the same.
+    let text = doc(
+        "{\"view\":[9.0,8.0],\"shapes\":[{\"path\":\"M0 0H9\",\"stroke\":{\"thickness\":1.0}}]}",
+    );
+    let value: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(model(&text)["icons"], value["icons"]);
+    for (icon, at, why) in [
+        ("{}", "/icons/mark", "needs a path"),
+        ("{\"path\":\"L1 1\"}", "/icons/mark/path", "command M"),
+        (
+            "{\"path\":\"M0 0H1\",\"view\":[0,1]}",
+            "/icons/mark/view",
+            "0.1",
+        ),
+        (
+            "{\"path\":\"M0 0H1\",\"shapes\":[{\"path\":\"M0 0\"}]}",
+            "/icons/mark",
+            "either",
+        ),
+        (
+            "{\"shapes\":[{\"path\":\"x\"}]}",
+            "/icons/mark/shapes/0/path",
+            "expected",
+        ),
+        (
+            "{\"pth\":\"M0 0\"}",
+            "/icons/mark/pth",
+            "did you mean \"path\"?",
+        ),
+    ] {
+        let e = error_of(&doc(icon));
+        assert!(e.contains(at) && e.contains(why), "{e}");
+    }
+}
+
+#[test]
+fn packs_give_what_a_diagram_asks_for() {
+    let pack = iteru::icons::IconPack::from_json(
+        "{\"prefix\":\"p\",\"icons\":{\"user\":{\"body\":\"<path fill='#010203' d='M0 0h9v9z'/>\"},\"bad\":{\"body\":\"<image href='x'/>\"}},\"aliases\":{\"me\":{\"parent\":\"user\"},\"a\":{\"parent\":\"b\"},\"b\":{\"parent\":\"a\"}}}",
+    )
+    .unwrap();
+    let limits = Limits::default();
+    let drawn = |name: &str| {
+        let doc = iteru::read(
+            &format!("architecture-beta\n  service a({name})[A]"),
+            &limits,
+        )
+        .unwrap();
+        iteru::render_with(&doc, std::slice::from_ref(&pack), &limits)
+    };
+    // The pack goes before the icons Iteru brings along.
+    for name in ["p:user", "p:me"] {
+        let d = drawn(name).unwrap();
+        assert!(d.scene.to_svg().contains("#010203"), "{name}");
+        assert!(d.missing.is_empty());
+    }
+    assert!(!drawn("q:user").unwrap().scene.to_svg().contains("#010203"));
+    assert_eq!(drawn("p:nothing").unwrap().missing, ["p:nothing"]);
+    assert_eq!(drawn("p:a").unwrap().missing, ["p:a"]);
+    let e = drawn("p:bad").unwrap_err().to_string();
+    assert!(e.contains("<image>"), "{e}");
+}
+
+#[test]
+fn drawings_with_more_than_outlines_are_refused() {
+    let svg = |inner: &str| {
+        iteru::icons::from_svg(
+            "x",
+            &format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\">{inner}</svg>"),
+        )
+    };
+    assert!(svg("<g fill=\"red\"><rect width=\"9\" height=\"9\"/></g><!-- <x> -->").is_ok());
+    for (inner, why) in [
+        ("<script>alert(1)</script>", "<script>"),
+        ("<text>a</text>", "<text>"),
+        ("<path fill=\"url(#a)\" d=\"M0 0h1\"/>", "no plain colour"),
+        ("<path clip-path=\"url(#a)\" d=\"M0 0h1\"/>", "clip-path"),
+        ("<path d=\"M0 0h1\"", "cannot be read"),
+        ("", "no outlines"),
+    ] {
+        let e = svg(inner).unwrap_err().to_string();
+        assert!(e.contains(why), "{inner}: {e}");
+    }
+    assert!(svg(&"<g>".repeat(5000)).is_err());
+    assert!(svg(&"<path d='M0 0h1'/>".repeat(5000)).is_err());
+    assert!(iteru::icons::from_svg("x", "no drawing").is_err());
+    assert!(iteru::icons::from_svg("x", "<!DOCTYPE svg [<!ENTITY a \"b\">]><svg/>").is_err());
+}
+
+#[test]
+fn pictures_are_drawn_from_what_is_handed_over() {
+    let limits = Limits::default();
+    let picture = iteru::picture::Picture::new(&two_pixels()).unwrap();
+    let src = "flowchart LR\n  A@{ img: \"https://example.org/p.png\", w: 40, h: 20 }";
+    let mut doc = iteru::read(src, &limits).unwrap();
+    // An address is a name and is never opened.
+    let drawn = iteru::render_with(&doc, &[], &limits).unwrap();
+    assert_eq!(drawn.missing, ["https://example.org/p.png"]);
+    assert!(!drawn.scene.to_svg().contains("http://e") && !drawn.scene.to_svg().contains("<image"));
+    doc.meta
+        .pictures
+        .insert("https://example.org/p.png".into(), picture.clone());
+    let drawn = iteru::render_with(&doc, &[], &limits).unwrap();
+    assert!(drawn.missing.is_empty());
+    let svg = drawn.scene.to_svg();
+    check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+    assert_eq!(svg.matches("<image").count(), 1);
+    // The left half is red and the right half is blue.
+    let png = read_png(&drawn.scene.to_png(1.0, &limits).unwrap());
+    let (w, h) = (png.width, png.height);
+    assert_eq!(png.pixel(w / 2 - 12, h / 2), [255, 0, 0, 255]);
+    assert_eq!(png.pixel(w / 2 + 12, h / 2), [0, 0, 255, 255]);
+    // Document and scene go through JSON and back.
+    let back = iteru::read(&doc.to_json(), &limits).unwrap();
+    assert_eq!(back, doc);
+    let scene: iteru::Scene = serde_json::from_str(&drawn.scene.to_json()).unwrap();
+    assert_eq!(scene.to_svg(), svg);
+    // The file itself may stand in the diagram.
+    let src = format!("flowchart LR\n  A@{{ img: \"{}\" }}", picture.to_uri());
+    assert!(svg_of(&src).contains("<image"));
+    let e = error_of("flowchart LR\n  A@{ img: \"data:image/svg+xml;base64,PHN2Zy8+\" }");
+    assert!(e.contains("PNG or a JPEG"), "{e}");
+}
+
+#[test]
+fn pictures_have_a_limit() {
+    let mut limits = Limits::default();
+    let mut doc = iteru::read(
+        "flowchart LR\n  A@{ img: \"p\" }\n  B@{ img: \"p\" }",
+        &limits,
+    )
+    .unwrap();
+    let file = two_pixels();
+    doc.meta
+        .pictures
+        .insert("p".into(), iteru::picture::Picture::new(&file).unwrap());
+    limits.max_picture_bytes = 2 * file.len() - 1;
+    let e = iteru::render(&doc, &limits).unwrap_err().to_string();
+    assert!(e.contains("pictures"), "{e}");
+    limits.max_picture_bytes += 1;
+    iteru::render(&doc, &limits).unwrap();
+}

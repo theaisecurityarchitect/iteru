@@ -9,6 +9,7 @@ use crate::error::{Error, Result};
 use crate::font::{Fonts, PathSink, SLANT};
 use crate::geom::{Color, Point};
 use crate::limits::{Deadline, Limits};
+use crate::picture::Picture;
 use crate::scene::{Geom, Item, Scene, Seg, Shape, TextLine};
 
 /// A quarter circle as one cubic curve: how far the control points are out.
@@ -35,6 +36,8 @@ struct Canvas {
     height: usize,
     data: Vec<u8>,
     scale: f64,
+    /// The most pixels of a picture in the scene.
+    max_pixels: u64,
 }
 
 /// Maps a point of the scene to pixels.
@@ -407,6 +410,95 @@ impl Canvas {
         Ok(())
     }
 
+    /// Draws a picture into the box of an outline. One that is damaged leaves
+    /// a grey box.
+    fn picture(&mut self, s: &Shape, p: &Picture) {
+        let Some(r) = s.geom.bounds() else { return };
+        let k = self.scale;
+        let (left, top) = (r.x * k, r.y * k);
+        let (wide, high) = (r.w * k, r.h * k);
+        if !(wide >= 0.5 && high >= 0.5 && left.is_finite() && top.is_finite()) {
+            return;
+        }
+        let Some(pixels) = p.pixels(self.max_pixels) else {
+            self.shape_filled(&s.geom, Color::hex(0xcccccc));
+            return;
+        };
+        let (pw, ph) = (p.width() as usize, p.height() as usize);
+        // Which pixels of the file one pixel of the result covers, with the
+        // share of each: at least two, so that a picture made larger is soft.
+        let spans =
+            |from: f64, size: f64, count: usize, end: usize| -> Vec<(usize, Vec<(usize, f32)>)> {
+                let first = from.floor().max(0.0) as usize;
+                let last = ((from + size).ceil().max(0.0) as usize).min(end);
+                let step = count as f64 / size;
+                let reach = step.max(1.0);
+                (first..last)
+                    .map(|i| {
+                        let mid = ((i as f64 + 0.5 - from) * step).clamp(0.0, count as f64);
+                        let (lo, hi) = (mid - reach / 2.0, mid + reach / 2.0);
+                        let shares = (lo.floor() as i64..hi.ceil() as i64)
+                            .map(|j| {
+                                let cover = (hi.min(j as f64 + 1.0) - lo.max(j as f64)).max(0.0);
+                                let j = j.clamp(0, count as i64 - 1) as usize;
+                                (j, (cover / reach) as f32)
+                            })
+                            .collect();
+                        (i, shares)
+                    })
+                    .collect()
+            };
+        let columns = spans(left, wide, pw, self.width);
+        for (y, rows) in spans(top, high, ph, self.height) {
+            // The rows together first, then the columns.
+            let mut line = vec![[0.0f32; 4]; pw];
+            for (row, share) in rows {
+                let source = &pixels[row * pw * 4..(row + 1) * pw * 4];
+                for (sum, px) in line.iter_mut().zip(source.as_chunks::<4>().0) {
+                    let a = f32::from(px[3]) * share;
+                    for c in 0..3 {
+                        sum[c] += f32::from(px[c]) * a;
+                    }
+                    sum[3] += a;
+                }
+            }
+            for (x, shares) in &columns {
+                let mut sum = [0.0f32; 4];
+                for (column, share) in shares {
+                    for c in 0..4 {
+                        sum[c] += line[*column][c] * share;
+                    }
+                }
+                let a = sum[3];
+                if a < 0.5 {
+                    continue;
+                }
+                let part = |v: f32| (v / a).round().clamp(0.0, 255.0) as u8;
+                let color = Color {
+                    r: part(sum[0]),
+                    g: part(sum[1]),
+                    b: part(sum[2]),
+                    a: a.round().clamp(0.0, 255.0) as u8,
+                };
+                let i = (y * self.width + x) * 4;
+                blend(&mut self.data[i..i + 4], color, 255);
+            }
+        }
+    }
+
+    fn shape_filled(&mut self, geom: &Geom, color: Color) {
+        let map = Map {
+            scale: self.scale,
+            turn: None,
+        };
+        self.paint(
+            &mut commands_of(geom, &map),
+            Style::Fill(Fill::NonZero),
+            1.0,
+            color,
+        );
+    }
+
     fn text(&mut self, t: &TextLine) {
         if !(t.size.is_finite() && t.size > 0.0 && t.x.is_finite() && t.y.is_finite()) {
             return;
@@ -483,7 +575,12 @@ impl Canvas {
             deadline.check()?;
             match item {
                 Item::Group(g) => self.items(&g.items, depth + 1, deadline)?,
-                Item::Shape(s) => self.shape(s, deadline)?,
+                Item::Shape(s) => {
+                    self.shape(s, deadline)?;
+                    if let Some(p) = &s.picture {
+                        self.picture(s, p);
+                    }
+                }
                 Item::Text(t) => self.text(t),
             }
         }
@@ -587,6 +684,7 @@ pub fn to_png(scene: &Scene, scale: f64, limits: &Limits) -> Result<Vec<u8>> {
         height,
         data: vec![0; width * height * 4],
         scale,
+        max_pixels: limits.max_pixels,
     };
     if let Some(bg) = scene.background
         && bg.a > 0

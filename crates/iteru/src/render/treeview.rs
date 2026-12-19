@@ -50,6 +50,27 @@ fn icon(folder: bool, at: Point, size: f64, ink: Color, out: &mut Vec<Item>) {
     }
 }
 
+/// The icon the settings give an entry by its name or its ending.
+fn icon_for(label: &str, folder: bool, settings: Option<&Map<String, Value>>) -> Option<String> {
+    let settings = settings?;
+    if folder {
+        return None;
+    }
+    let by = |key: &str, name: &str| settings.get(key)?.get(name)?.as_str();
+    let name = by("filenameIcons", label).or_else(|| {
+        // The longest ending first: `.test.ts` before `.ts`.
+        label
+            .match_indices('.')
+            .find_map(|(i, _)| by("extensionIcons", &label[i..]))
+    })?;
+    Some(match settings.get("defaultIconPack") {
+        Some(Value::String(pack)) if name != "none" && !name.contains(':') => {
+            format!("{pack}:{name}")
+        }
+        _ => name.to_string(),
+    })
+}
+
 /// A text whose runs of spaces are all shown.
 fn spaced(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -123,14 +144,26 @@ pub(super) fn draw(
         let mut x = depth as f64 * step;
         let left = x;
         let mut items = Vec::new();
-        let shown = match n.icon.as_deref() {
+        let name = n.icon.clone().or_else(|| {
+            let found = icons.then(|| icon_for(&n.label, folder, settings))?;
+            found.filter(|name| name == "none" || crate::icons::find(name).is_some())
+        });
+        let drawing = name
+            .as_deref()
+            .filter(|name| !matches!(*name, "folder" | "file" | "none"))
+            .and_then(crate::icons::find);
+        let shown = match name.as_deref() {
             Some("folder") => Some(true),
             Some("file") => Some(false),
             None if icons => Some(folder),
             _ => None,
         };
         x += pad_x;
-        if let Some(folder) = shown {
+        if let Some(drawing) = drawing {
+            let r = Rect::new(x, mid - size * 0.55, size * 1.1, size * 1.1);
+            drawing.draw(r, icon_ink, &mut items);
+            x += size * 1.1 + pad_x;
+        } else if let Some(folder) = shown {
             icon(
                 folder,
                 Point::new(x, mid - size / 2.0),

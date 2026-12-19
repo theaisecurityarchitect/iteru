@@ -37,5 +37,6 @@ Decisions that hold until there is a good reason to change them.
    reader.
 9. **Dependencies are few and in Rust:** JSON (`serde`, `serde_json`,
    `serde_path_to_error`, `schemars`), text shaping and font reading
-   (`harfrust`, and `read-fonts` that it is built on), filling and stroking paths for PNG (`zeno`) and PNG encoding
-   (`png`). No C code. `cargo deny` checks licences and advisories.
+   (`harfrust`, and `read-fonts` that it is built on), filling and stroking
+   paths for PNG (`zeno`), PNG files (`png`) and reading JPEG files
+   (`zune-jpeg`). No C code. `cargo deny` checks licences and advisories.

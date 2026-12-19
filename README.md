@@ -32,6 +32,7 @@ The other kinds follow; what works is ticked in the
 iteru render order.mmd -o order.svg
 iteru render order.mmd -o order.png --scale 2
 iteru render order.json --format scene        # the shapes, as JSON
+iteru render order.mmd --icons logos.json --picture photo=team.jpg -o order.svg
 iteru check order.mmd                         # what is wrong, and where
 iteru convert order.mmd                       # the diagram as JSON
 iteru schema                                  # the JSON Schema of diagrams
@@ -75,6 +76,8 @@ line 3, column 10: the text that starts with [ is not closed (end it with ])
 - Formulas between `$$` and `$$` are drawn as outlines with New Computer Modern
   Math (GUST Font License, 1.3 MB). `default-features = false` leaves the font
   out; see [the design](docs/DESIGN.md).
+- 181 icons are built in (`fa:fa-truck` in a label, or on a node). Others, and
+  pictures, are handed over by the caller; nothing is loaded from an address.
 - Links in a diagram are kept as data and are not written into the SVG.
 - [Limits](crates/iteru/src/limits.rs) bound the size of the input, the
   number of parts, the nesting, the points the layout places, the size of

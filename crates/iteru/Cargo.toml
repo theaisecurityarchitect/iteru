@@ -29,6 +29,8 @@ read-fonts = "0.47"
 zeno = "0.3"
 # PNG encoding.
 png = "0.18"
+# JPEG decoding, for pictures in nodes when the output is PNG.
+zune-jpeg = "0.5"
 
 [features]
 default = ["bundled-math-font"]

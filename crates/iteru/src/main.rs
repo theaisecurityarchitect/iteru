@@ -3,13 +3,16 @@
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-use iteru::{Error, Limits};
+use iteru::icons::IconPack;
+use iteru::picture::Picture;
+use iteru::{Document, Error, Limits};
 
 const USAGE: &str = "\
 Iteru draws Mermaid diagrams without a browser.
 
 Usage:
   iteru render <input> [-o <output>] [--format svg|png|scene] [--scale <n>] [--transparent]
+               [--icons <file>]... [--picture <name>=<file>]...
   iteru check <input>
   iteru convert <input> [-o <output>]
   iteru schema [diagram|scene]
@@ -17,6 +20,11 @@ Usage:
 <input> is a file in the Mermaid notation or in JSON, or - for standard input.
 Without -o the result goes to standard output. The format follows the ending
 of the output file (.svg, .png, .json) unless --format says otherwise.
+
+--icons takes an SVG file, whose name without the ending is the name of the
+icon, or a pack of icons in the JSON format of Iconify. --picture gives a PNG
+or JPEG file the name a node uses for it. Both can be given more than once.
+Nothing is ever loaded from an address.
 
   render   draws the diagram
   check    reads the diagram and reports what is wrong with it
@@ -48,12 +56,71 @@ fn write_output(path: Option<&str>, data: &[u8]) -> Result<(), String> {
     }
 }
 
+/// Files of icons and pictures may be larger than a diagram.
+const MAX_FILE: u64 = 32 << 20;
+
+fn read_file(path: &str) -> Result<Vec<u8>, String> {
+    let mut data = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut data))
+        .map_err(|e| format!("cannot read {path}: {e}"))?;
+    if data.len() as u64 > MAX_FILE {
+        return Err(format!("{path} has more than {MAX_FILE} bytes"));
+    }
+    Ok(data)
+}
+
+/// Gives the diagram the icons and pictures named on the command line.
+/// Returns the packs, from which only what is needed is taken later.
+fn hand_over(doc: &mut Document, a: &Args) -> Result<Vec<IconPack>, String> {
+    let mut packs = Vec::new();
+    for path in &a.icons {
+        let text =
+            String::from_utf8(read_file(path)?).map_err(|_| format!("{path} is not UTF-8 text"))?;
+        let within = |e: Error| format!("{path}: {e}");
+        if text
+            .trim_start_matches('\u{feff}')
+            .trim_start()
+            .starts_with('{')
+        {
+            packs.push(IconPack::from_json(&text).map_err(within)?);
+        } else {
+            let name = std::path::Path::new(path)
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| format!("{path} gives no name for the icon"))?;
+            let icon = iteru::icons::from_svg(name, &text).map_err(within)?;
+            doc.meta.icons.insert(name.to_string(), icon);
+        }
+    }
+    for given in &a.pictures {
+        let (name, path) = given
+            .split_once('=')
+            .filter(|(name, _)| !name.is_empty())
+            .ok_or("--picture is written as <name>=<file>")?;
+        let picture = Picture::new(&read_file(path)?).map_err(|e| format!("{path}: {e}"))?;
+        doc.meta.pictures.insert(name.to_string(), picture);
+    }
+    Ok(packs)
+}
+
+/// Says which icons and pictures were not found. The diagram is drawn without
+/// them, so this is no error.
+fn note(missing: &[String]) {
+    for name in missing {
+        let name: String = name.chars().take(100).collect();
+        eprintln!("note: there is no icon or picture named \"{name}\"");
+    }
+}
+
 struct Args {
     input: Option<String>,
     output: Option<String>,
     format: Option<String>,
     scale: f64,
     transparent: bool,
+    icons: Vec<String>,
+    pictures: Vec<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -63,6 +130,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         format: None,
         scale: 2.0,
         transparent: false,
+        icons: Vec::new(),
+        pictures: Vec::new(),
     };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -81,6 +150,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                     .filter(|s| s.is_finite() && *s > 0.0 && *s <= 16.0)
                     .ok_or("--scale needs a number above 0 and up to 16")?;
             }
+            "--icons" => a.icons.push(value("--icons")?),
+            "--picture" => a.pictures.push(value("--picture")?),
             "--transparent" => a.transparent = true,
             s if s.starts_with('-') && s != "-" => return Err(format!("unknown option {s}")),
             s => {
@@ -125,12 +196,14 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 return Err(usage("the input is missing".into()));
             };
             let text = read_input(input, &limits).map_err(|m| (1, m))?;
-            let doc = iteru::read(&text, &limits).map_err(fail)?;
+            let mut doc = iteru::read(&text, &limits).map_err(fail)?;
+            let packs = hand_over(&mut doc, &a).map_err(|m| (1, m))?;
             match command.as_str() {
                 "check" => {
                     // Drawing finds what reading alone cannot, such as a
                     // picture that would be too large.
-                    iteru::render(&doc, &limits).map_err(fail)?;
+                    let drawn = iteru::render_with(&doc, &packs, &limits).map_err(fail)?;
+                    note(&drawn.missing);
                     eprintln!("ok: {}", doc.diagram.kind());
                     Ok(())
                 }
@@ -152,7 +225,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                             _ => "svg".into(),
                         }
                     });
-                    let mut scene = iteru::render(&doc, &limits).map_err(fail)?;
+                    let drawn = iteru::render_with(&doc, &packs, &limits).map_err(fail)?;
+                    note(&drawn.missing);
+                    let mut scene = drawn.scene;
                     if a.transparent {
                         scene.background = None;
                     }

@@ -17,11 +17,6 @@ impl Point {
         Self { x, y }
     }
 
-    /// The point moved by the coordinates of another.
-    pub fn plus(self, o: Self) -> Self {
-        Self::new(self.x + o.x, self.y + o.y)
-    }
-
     /// The distance to another point.
     pub fn dist(self, o: Self) -> f64 {
         (self.x - o.x).hypot(self.y - o.y)
@@ -30,6 +25,20 @@ impl Point {
     /// The point a share `t` of the way to `o`.
     pub fn lerp(self, o: Self, t: f64) -> Self {
         Self::new(self.x + (o.x - self.x) * t, self.y + (o.y - self.y) * t)
+    }
+}
+
+impl std::ops::Add for Point {
+    type Output = Self;
+    fn add(self, o: Self) -> Self {
+        Self::new(self.x + o.x, self.y + o.y)
+    }
+}
+
+impl std::ops::Sub for Point {
+    type Output = Self;
+    fn sub(self, o: Self) -> Self {
+        Self::new(self.x - o.x, self.y - o.y)
     }
 }
 

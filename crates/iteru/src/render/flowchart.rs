@@ -7,6 +7,7 @@ use super::draw::{
     polygon, rect_points, safe_link, shorten_end, steps, still_on,
 };
 use super::embed::Inset;
+use super::figure::Figure;
 use super::shapes::{shows_text, text_at};
 use crate::error::Result;
 use crate::geom::{Point, Rect};
@@ -456,6 +457,7 @@ fn draw_as(
     let mut looks = Vec::with_capacity(n);
     let mut blocks = Vec::with_capacity(n);
     let mut insets: Vec<Option<Inset>> = Vec::with_capacity(n);
+    let mut figures: Vec<Option<Figure>> = Vec::with_capacity(n);
     let mut g = Graph {
         dir: dir_of(f.direction),
         node_sep: cfg.node_spacing,
@@ -484,27 +486,39 @@ fn draw_as(
                 ..layered::Node::default()
             });
             insets.push(Some(inset));
+            figures.push(None);
             looks.push(look);
             blocks.push(TextBlock::default());
             continue;
         }
         insets.push(None);
-        let raw = node.label.as_deref().unwrap_or(&node.id);
+        let figure = Figure::of(node);
+        // An icon says enough; only a label that is given stands by it.
+        let own = if figure.is_some() {
+            ""
+        } else {
+            node.id.as_str()
+        };
+        let raw = node.label.as_deref().unwrap_or(own);
         let rich = RichText::parse(raw, node.markdown);
         let mut ts = TextStyle::new(look.size, look.text).growing();
         ts.bold = look.bold;
         ts.italic = look.italic;
-        let block = if shows_text(node.shape) {
+        let block = if figure.is_some() || shows_text(node.shape) {
             TextBlock::layout(&rich, &ts, Some(cfg.wrapping_width))
         } else {
             TextBlock::default()
         };
-        let (w, h) = node_size(
-            node.shape,
-            block.width,
-            block.height.max(ts.size * ts.line_height),
-            cfg.node_padding,
-        );
+        let (w, h) = match &figure {
+            Some(f) => f.size(&block),
+            None => node_size(
+                node.shape,
+                block.width,
+                block.height.max(ts.size * ts.line_height),
+                cfg.node_padding,
+            ),
+        };
+        figures.push(figure);
         g.nodes.push(layered::Node {
             w,
             h,
@@ -664,6 +678,8 @@ fn draw_as(
         let hull = if let Some(inset) = &mut insets[i] {
             inset.draw(&r, &looks[i], cfg, &mut items);
             rect_points(&r)
+        } else if let Some(figure) = &figures[i] {
+            figure.draw(&r, &looks[i], &blocks[i], &mut items)
         } else {
             let hull = draw_node(node.shape, &r, &looks[i], &mut items);
             let c = text_at(node.shape, &r, blocks[i].height);

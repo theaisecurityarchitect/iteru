@@ -13,6 +13,8 @@ use serde_json::{Map, Value};
 use crate::data::Data;
 use crate::error::suggest;
 use crate::geom::Color;
+use crate::icons::Icon;
+use crate::picture::Picture;
 
 /// The version of the JSON format this build reads and writes.
 pub const FORMAT_VERSION: u32 = 1;
@@ -275,6 +277,14 @@ pub struct Meta {
     /// "linear"}}`. Names Iteru does not know are ignored.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub config: Map<String, Value>,
+    /// Icons of the diagram's own by their names. Labels and nodes use them
+    /// like the ones Iteru brings along.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub icons: BTreeMap<String, Icon>,
+    /// Pictures of the diagram by their names, each a whole PNG or JPEG file.
+    /// Nodes of flowcharts show them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pictures: BTreeMap<String, Picture>,
 }
 
 // ---------------------------------------------------------------------------
@@ -426,6 +436,62 @@ pub struct Node {
     /// its heading; without one it has none. The shape does not count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagram: Option<Box<Embedded>>,
+    /// The name of an icon that is shown with the label under it. The shape
+    /// does not count then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// What stands around the icon.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub icon_form: IconForm,
+    /// The height of the icon, 48 unless given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_size: Option<f64>,
+    /// The name of a picture among `pictures`, shown like an icon. It may
+    /// also be the whole file as `data:image/png;base64,…`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    /// The width of the picture. With one of width and height the other
+    /// follows; without both it has its own size, up to 300.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_width: Option<f64>,
+    /// The height of the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_height: Option<f64>,
+    /// With both a width and a height: whether the picture keeps its shape
+    /// and is made to fit, and is not stretched.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub keep_ratio: bool,
+    /// Where the label of a node with an icon or a picture stands.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub label_position: LabelPosition,
+}
+
+string_enum! {
+    /// What stands around the icon of a node.
+    #[derive(Default)]
+    pub enum IconForm {
+        /// Nothing.
+        #[default]
+        None = "none",
+        /// A square.
+        Square = "square",
+        /// A square with rounded corners.
+        Rounded = "rounded",
+        /// A circle.
+        Circle = "circle",
+    }
+}
+
+string_enum! {
+    /// Where the label of a node with an icon or a picture stands.
+    #[derive(Default)]
+    pub enum LabelPosition {
+        /// Under it.
+        #[default]
+        Bottom = "bottom" | "b",
+        /// Over it.
+        Top = "top" | "t",
+    }
 }
 
 string_enum! {
@@ -3117,6 +3183,7 @@ impl AgentFlow {
                         .get("description")
                         .and_then(Value::as_str)
                         .map(str::to_string),
+                    ..Node::default()
                 })
                 .collect(),
             edges: self.edges.clone(),

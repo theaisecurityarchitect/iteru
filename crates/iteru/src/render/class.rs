@@ -98,6 +98,7 @@ fn measure(c: &Class, look: &Look, hide_empty: bool) -> Card {
                 underline: m.is_static,
                 strike: false,
                 formula: false,
+                icon: false,
             }]],
         };
         TextBlock::layout(&rich, &ts, Some(MEMBER_WIDTH))

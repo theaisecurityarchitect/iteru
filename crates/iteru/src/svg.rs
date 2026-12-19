@@ -107,6 +107,21 @@ fn points(out: &mut String, pts: &[crate::geom::Point]) {
     out.push('"');
 }
 
+/// A picture, stretched to its box, with the whole file in it.
+fn picture(out: &mut String, s: &Shape, p: &crate::picture::Picture) {
+    let Some(r) = s.geom.bounds() else {
+        return;
+    };
+    out.push_str("<image");
+    attr(out, "x", r.x);
+    attr(out, "y", r.y);
+    attr(out, "width", r.w);
+    attr(out, "height", r.h);
+    out.push_str(" preserveAspectRatio=\"none\" href=\"");
+    out.push_str(&p.to_uri());
+    out.push_str("\"/>");
+}
+
 fn shape(out: &mut String, s: &Shape) {
     match &s.geom {
         Geom::Rect {
@@ -294,7 +309,16 @@ fn items(out: &mut String, list: &[Item], depth: usize) {
     for item in list {
         match item {
             Item::Group(g) => group(out, g, depth),
-            Item::Shape(s) => shape(out, s),
+            Item::Shape(s) => {
+                let Some(p) = &s.picture else {
+                    shape(out, s);
+                    continue;
+                };
+                if s.fill.is_some() || s.stroke.is_some() {
+                    shape(out, s);
+                }
+                picture(out, s, p);
+            }
             Item::Text(t) => {
                 if !t.runs.is_empty() {
                     text(out, t);

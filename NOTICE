@@ -25,6 +25,11 @@ OpenType specification of the `MATH` table and, where that leaves a choice,
 Typst (https://github.com/typst/typst, crate `typst-layout`, module `math`),
 Copyright the Typst Project Developers, licensed under the Apache License 2.0.
 
+The icons (crates/iteru/src/icons/set.rs) and the reader of SVG paths are taken
+over from Kheru, the sister project for slides, for which they were drawn. The
+names of icons of other collections (names.rs) are only names; no drawing of
+them is in Iteru.
+
 The bundled fonts have their own licence:
 
 - crates/iteru/fonts/LiberationSans-Regular.ttf and LiberationSans-Bold.ttf:

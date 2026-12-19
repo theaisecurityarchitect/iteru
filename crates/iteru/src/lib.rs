@@ -25,11 +25,13 @@ pub mod formula;
 pub mod gantt;
 pub mod geom;
 pub mod gitgraph;
+pub mod icons;
 pub mod json;
 pub mod layout;
 pub mod limits;
 pub mod model;
 pub mod parse;
+pub mod picture;
 pub mod png;
 pub mod render;
 pub mod scene;
@@ -69,6 +71,46 @@ pub fn read(text: &str, limits: &Limits) -> Result<Document> {
 /// Lays a diagram out and draws it.
 pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
     render::render(doc, limits)
+}
+
+/// A diagram that is drawn, and what it asked for by name.
+#[derive(Debug, Clone)]
+pub struct Drawn {
+    /// The drawing.
+    pub scene: Scene,
+    /// The names of icons and pictures that were not found. An icon in a text
+    /// is left out then, and a node shows the name in a frame.
+    pub missing: Vec<String>,
+}
+
+/// Lays a diagram out and draws it like [`render`], with icons from packs,
+/// which go before the ones Iteru brings along. The icons and pictures the
+/// diagram has with it, in its [`model::Meta`], go before both.
+pub fn render_with(doc: &Document, packs: &[icons::IconPack], limits: &Limits) -> Result<Drawn> {
+    let mut scene = render(doc, limits)?;
+    let mut asked = icons::asked();
+    // Which icons are needed is known once the diagram is drawn.
+    let mut more = doc.clone();
+    for name in asked.keys() {
+        if icons::has(&doc.meta.icons, name) {
+            continue;
+        }
+        if let Some(icon) = packs.iter().find_map(|p| p.icon(name)) {
+            more.meta.icons.insert(name.clone(), icon?);
+        }
+    }
+    if more.meta.icons.len() > doc.meta.icons.len() {
+        scene = render(&more, limits)?;
+        asked = icons::asked();
+    }
+    Ok(Drawn {
+        scene,
+        missing: asked
+            .into_iter()
+            .filter(|(_, found)| !found)
+            .map(|(name, _)| name)
+            .collect(),
+    })
 }
 
 /// The JSON Schema of the diagram format.

@@ -10,6 +10,7 @@ use super::draw::{Look, fitted, free_place};
 use super::flowchart::edge_items;
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
+use crate::icons;
 use crate::layout::orthogonal::{Router, Way};
 use crate::limits::Deadline;
 use crate::model::{ArchAxis, ArchSide, Architecture, Edge};
@@ -29,7 +30,7 @@ fn way(s: ArchSide) -> Way {
 /// The colour of the pictures.
 const BLUE: u32 = 0x087ebf;
 
-/// Draws one of the known pictures in white, or the name of an unknown one.
+/// Draws one of the known pictures or an icon in white, or the name of an unknown one.
 pub(super) fn picture(name: Option<&str>, r: &Rect, out: &mut Vec<Item>) {
     let ink = Color::WHITE;
     out.push(Item::Shape(Shape::rect(
@@ -78,6 +79,18 @@ pub(super) fn picture(name: Option<&str>, r: &Rect, out: &mut Vec<Item>) {
         draw(&mut p);
         out.push(Item::Shape(Shape::new(p.build(), None, Some(pen()))));
     };
+    let own = name.and_then(icons::find_own);
+    if let Some(icon) = own.as_ref().filter(|i| i.coloured() && !i.needs_ink()) {
+        // A picture with colours of its own needs no ground.
+        out.pop();
+        icon.draw(*r, ink, out);
+        return;
+    }
+    let within = Rect::centered(r.center(), r.w * 0.65, r.h * 0.65);
+    if let Some(icon) = own {
+        icon.draw(within, ink, out);
+        return;
+    }
     match name {
         None | Some("blank") => {}
         Some("cloud") => {
@@ -149,6 +162,10 @@ pub(super) fn picture(name: Option<&str>, r: &Rect, out: &mut Vec<Item>) {
         }
         Some(other) => {
             // `pack:name`: the name alone, with its words on lines.
+            if let Some(icon) = icons::find(other) {
+                icon.draw(within, ink, out);
+                return;
+            }
             let short = other.rsplit(':').next().unwrap_or(other).replace('-', " ");
             let text = fitted(&short, 14.0 * k, ink, r.w - 8.0 * k, r.h - 8.0 * k);
             text.draw_centered(out, r.center());

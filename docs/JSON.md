@@ -38,6 +38,7 @@ The rules are the same everywhere:
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
 | `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block`, `architecture`, `treeView`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley`, `railroad`, `json` and `usecase`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `icons`, `pictures` | Drawings and picture files of the diagram's own, by name. See [Icons and pictures](#icons-and-pictures). |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -66,6 +67,120 @@ or among words, as in Mermaid:
   of class diagrams, git graphs, Sankey diagrams, tree views, railroad
   diagrams, event models and data.
 - All formulas of a diagram have at most 20000 characters (bytes of UTF-8).
+
+### Icons and pictures
+
+`fa:fa-truck` in a label puts an icon there, as high as the text and in its
+colour. A node of a flowchart can also show an icon or a picture instead of an
+outline, with its label under or over it:
+
+```json
+{
+  "iteru": 1,
+  "kind": "flowchart",
+  "icons": {
+    "flag2": { "path": "M5 21V4h13l-3 4 3 5H5", "stroke": { "thickness": 2 } }
+  },
+  "nodes": [
+    { "id": "a", "label": "fa:fa-truck On its way" },
+    { "id": "b", "icon": "database", "icon_form": "circle", "label": "Orders" },
+    { "id": "c", "icon": "flag2", "icon_size": 64, "label_position": "top", "label": "Goal" }
+  ],
+  "edges": [{ "from": "a", "to": "b" }, { "from": "b", "to": "c" }]
+}
+```
+
+- Iteru brings 181 icons along, the same as Kheru, drawn for the two; no
+  licence of others applies to them. Their names are at the end of this part.
+  Common names of other collections, such as `fa:fa-envelope` or
+  `mdi:account-outline`, lead to them too; what stands before the `:` does not
+  matter then. No drawing of another collection is in Iteru.
+- `icons` holds icons of the diagram's own: `path` in the notation of SVG paths
+  and `view`, the width and height of the area it is drawn in (24 by 24). With
+  neither `fill` nor `stroke` it is filled with the colour of the text; a
+  `stroke` without `paint` has that colour. Several outlines go into `shapes`,
+  each with `path`, `fill` and `stroke`. These icons go before all others.
+- `icon_form` is `none`, `square`, `rounded` or `circle`, `icon_size` the height
+  (48). `label_position` is `bottom` or `top`. Without a `label` there is none.
+- `picture` names one of `pictures`, whose values are whole PNG or JPEG files as
+  `data:image/png;base64,…`; the file may also stand in `picture` itself. With
+  one of `picture_width` and `picture_height` the other follows. With both the
+  picture is stretched, or fitted if `keep_ratio` is true. Without both it has
+  its own size, up to 300.
+- **Nothing is ever loaded.** An address such as `https://…/photo.png` is only a
+  name. The program that uses Iteru, or `--icons` and `--picture` on the command
+  line, hand over what belongs to it: SVG files, packs in the JSON format of
+  Iconify, PNG and JPEG files. Of an SVG only plain outlines are read; gradients,
+  texts and clipping are refused with the reason.
+- An icon that does not exist is left out of a label. A node shows its name in a
+  dashed frame. The command line names what was missing.
+- In the notation: `A@{ icon: "fa:user", form: circle, label: "Me", pos: t, h: 60 }`
+  and `B@{ img: "photo", label: "Us", w: 120, h: 80, constraint: "on" }`.
+- Icons also stand in mind maps, architecture diagrams, tree views and on actors
+  of use case diagrams. Labels show them where they show
+  [formulas](#formulas).
+
+The icons, with their other names in brackets:
+`check` (done, yes), `check_circle` (success, approved), `close` (x, cross,
+no), `close_circle` (error, rejected), `plus` (add), `minus` (remove), `info`
+(information), `warning` (alert, risk), `question` (help, faq), `star`
+(favorite, rating), `heart` (love, loyalty), `flag` (milestone), `bookmark`,
+`bell` (notification), `search` (find, analysis), `settings` (gear,
+configuration), `sliders` (controls, options), `lock` (security, private),
+`unlock` (open_access), `key` (access), `shield` (protection), `shield_check`
+(compliance, insurance), `eye` (view, visibility), `link` (chain), `home`
+(house), `menu`, `dots` (more), `block` (forbidden, stop), `arrow_right`
+(next), `arrow_left` (back), `arrow_up`, `arrow_down`, `arrow_up_right`,
+`trend_up` (growth, increase), `trend_down` (decline, decrease), `refresh`
+(update, cycle), `swap` (exchange, transfer), `split` (branch, alternatives),
+`merge` (integration), `download` (import), `upload` (export), `external`
+(open), `expand` (scale_up), `chart` (bar_chart, statistics, report),
+`line_chart` (performance), `pie_chart` (share_of), `target` (goal, focus),
+`gauge` (speed, kpi), `money` (cash, revenue), `euro`, `dollar`, `coins`
+(savings, budget), `credit_card` (payment), `wallet`, `receipt` (invoice),
+`calculator` (calculation), `percent` (discount), `scale` (balance, law,
+justice), `briefcase` (business, job), `building` (company, office), `factory`
+(production, industry), `store` (shop, retail), `bank` (government,
+institution), `cart` (purchase, sales), `bag` (shopping), `tag` (price,
+label), `gift` (reward), `package` (product, delivery), `truck` (logistics,
+shipping), `contract` (agreement, signature), `award` (certificate, quality),
+`trophy` (winner, achievement), `rocket` (launch, start), `idea` (lightbulb,
+bulb, innovation), `puzzle` (solution, module), `presentation` (training,
+pitch), `strategy` (plan, route), `process` (workflow), `organization`
+(hierarchy, structure), `tools` (wrench, maintenance, service), `hammer`
+(construction, build), `calendar` (date, schedule), `calendar_check`
+(appointment), `clock` (time), `stopwatch` (timer, deadline), `hourglass`
+(waiting), `history` (past), `pin` (location, place), `map`, `globe` (world,
+international, web), `compass` (direction, vision), `plane` (travel, flight),
+`car` (mobility), `train` (rail), `ship` (sea), `bicycle`, `user` (person,
+customer), `users` (people, team, community), `user_plus` (hiring,
+recruiting), `user_check` (onboarding), `smile` (satisfaction, happy), `frown`
+(unhappy, complaint), `thumbs_up` (like, feedback), `handshake` (partnership,
+cooperation), `education` (graduation, learning), `mail` (email, letter),
+`phone` (call, contact), `message` (chat, comment), `messages` (discussion,
+dialogue), `megaphone` (marketing, campaign, announcement), `send`, `share`,
+`microphone` (speech, interview), `headphones` (support), `video` (film,
+recording), `camera` (photo), `image` (picture), `volume` (sound), `music`,
+`play`, `pause`, `laptop` (computer), `monitor` (screen, desktop),
+`smartphone` (mobile, app), `server` (hosting, infrastructure), `database`
+(data, storage), `cloud`, `chip` (cpu, processor), `code` (programming,
+development), `terminal` (console), `bug` (defect), `network` (connection,
+api), `plug` (energy_use, connector), `battery`, `wifi` (wireless), `printer`
+(print), `robot` (automation, ai), `sparkle` (magic, new), `file`, `document`
+(file_text, text), `folder` (project), `clipboard`, `checklist`
+(clipboard_check, audit), `tasks` (todo, requirements), `list`, `book`
+(manual, knowledge), `newspaper` (news, press), `pencil` (edit, writing),
+`paperclip` (attachment), `scissors` (cut), `trash` (delete, waste), `save`,
+`layers` (stack, levels), `grid` (dashboard, overview), `table`, `filter`
+(funnel, selection), `archive` (box), `palette` (design, colors), `ruler`
+(measure, size), `sun` (solar, day), `moon` (night), `leaf` (sustainability,
+environment, green), `tree` (forest), `drop` (water), `flame` (fire, heat),
+`bolt` (energy, power, electricity), `wind`, `mountain` (challenge),
+`snowflake` (cold, winter), `umbrella` (cover), `recycle` (circular),
+`activity` (pulse, health), `medical` (first_aid, hospital), `pill` (medicine,
+pharma), `flask` (research, experiment, chemistry), `thermometer`
+(temperature), `coffee` (break, cup), `restaurant` (food, meal), `anchor`
+(stability), `crown` (leadership, premium), `infinity` (continuous)
 
 ### On a grid
 
@@ -884,7 +999,7 @@ placed in rows and columns instead of by the direction of its lines:
 - `classes` of the diagram are styles by name; `classes` of a node names the
   ones it takes.
 - A node may have an `id`, which names its group in the scene, and an
-  `icon`. The icon is kept but not drawn: Iteru has no icon fonts.
+  `icon`, which stands in front of the text.
 - The settings in the group `mindmap` are `padding` (10) and `maxNodeWidth`
   (200), the width at which a text breaks.
 - From Mermaid text, `mindmap` starts the diagram. The first line is the
@@ -1111,8 +1226,9 @@ placed in rows and columns instead of by the direction of its lines:
 ```
 
 - A service has an `id` and may have a `label` and an `icon`: `cloud`,
-  `database`, `disk`, `internet` or `server`. Iteru loads no other pictures;
-  any other name, such as `logos:aws-lambda`, is written in the box.
+  `database`, `disk`, `internet` or `server`. Any other
+  [icon](#icons-and-pictures) goes by its name; the name of one that does not
+  exist, such as `logos:aws-lambda` without its pack, is written in the box.
 - A junction has only an `id`: a point where edges meet.
 - A group is a frame around its `members`: services, junctions and other
   groups. It may have a `label` and an `icon`.
@@ -1156,7 +1272,9 @@ placed in rows and columns instead of by the direction of its lines:
 - `label` is shown as it is; one that ends in `/` is a folder and bold.
   `description` stands beside it in italics.
 - `icon` is `file`, `folder` or `none`. With the setting `showIcons` lines
-  without an `icon` get the one that fits them. Other names are kept but not drawn: Iteru loads no pictures.
+  without an `icon` get the one that fits them. Any other [icon](#icons-and-pictures) goes by its name.
+  `filenameIcons`, `extensionIcons` and `defaultIconPack` say which icon goes
+  with which file.
 - The class `highlight` marks a line; other classes do nothing.
 - The settings in the group `treeView` are `rowIndent`, `paddingX`,
   `paddingY`, `lineThickness` and `showIcons`.

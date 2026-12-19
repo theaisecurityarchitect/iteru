@@ -404,7 +404,7 @@ impl Piece {
     /// point.
     fn take(&mut self, other: Vec<(Point, Ink)>, at: Point) {
         self.items
-            .extend(other.into_iter().map(|(p, item)| (p.plus(at), item)));
+            .extend(other.into_iter().map(|(p, item)| (p + at, item)));
     }
 }
 
@@ -1237,7 +1237,7 @@ impl Setter {
             ascent = ascent.max(up + index.ascent);
             x = offset.max(0.0);
             let at = Point::new(before - offset.min(0.0), -up);
-            items.extend(index.items.into_iter().map(|(p, item)| (p.plus(at), item)));
+            items.extend(index.items.into_iter().map(|(p, item)| (p + at, item)));
         }
         let body_x = x + root.width;
         let mut piece = Piece::new(
@@ -1672,7 +1672,7 @@ impl Setter {
                     ColumnAlign::Right => rest,
                 };
                 let at = Point::new(starts[i] + dx, y);
-                items.extend(piece.items.into_iter().map(|(p, item)| (p.plus(at), item)));
+                items.extend(piece.items.into_iter().map(|(p, item)| (p + at, item)));
             }
             y += d;
         }

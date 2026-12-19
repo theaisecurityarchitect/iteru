@@ -1,14 +1,14 @@
 //! Checks a diagram before it is drawn: names that are used exist, numbers
 //! are sane, and nothing is larger than the limits allow.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::error::{Error, Problem, Result, suggest};
 use crate::layout::grid::Grid;
 use crate::limits::Limits;
 use crate::model::{
     ArrowHead, ClassDiagram, Diagram, Direction, Document, Embedded, Er, Flowchart, Journey,
-    Kanban, MindNode, Mindmap, NotePosition, Packet, Pie, Quadrant, Radar, Sankey, SeqEvent,
+    Kanban, MindNode, Mindmap, Node, NotePosition, Packet, Pie, Quadrant, Radar, Sankey, SeqEvent,
     Sequence, StateDiagram, StateKind, Style, Timeline, Treemap, TreemapNode, XyChart,
 };
 
@@ -99,6 +99,58 @@ impl Checker<'_> {
             return Err(Error::limit(&what, self.limits.max_label_chars));
         }
         self.text_chars += n;
+        Ok(())
+    }
+
+    /// Checks the icon or picture of a node.
+    fn figure(&mut self, path: &str, n: &Node) -> Result<()> {
+        self.opt_link(&format!("{path}/icon"), n.icon.as_ref())?;
+        if n.icon.is_some() && n.picture.is_some() {
+            self.problem(
+                format!("{path}/icon"),
+                "a node shows an icon or a picture, not both".into(),
+                Some("take one of them away".into()),
+            );
+        }
+        for (field, v) in [
+            ("icon_size", n.icon_size),
+            ("picture_width", n.picture_width),
+            ("picture_height", n.picture_height),
+        ] {
+            if v.is_some_and(|v| !(1.0..=4000.0).contains(&v)) {
+                self.problem(
+                    format!("{path}/{field}"),
+                    "a size is a number from 1 to 4000".into(),
+                    None,
+                );
+            }
+        }
+        let Some(name) = &n.picture else {
+            return Ok(());
+        };
+        let path = format!("{path}/picture");
+        // A whole file is as long as it is.
+        if !name.trim_start().starts_with("data:") {
+            return self.length(&path, name);
+        }
+        if let Err(Error::Input(list)) = crate::picture::Picture::from_uri(name) {
+            for p in list {
+                self.problem(path.clone(), p.message, p.hint);
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks the icons a diagram has with it.
+    fn icons(&mut self, icons: &BTreeMap<String, crate::icons::Icon>) -> Result<()> {
+        Limits::check("the number of icons", icons.len(), self.limits.max_nodes)?;
+        for (name, icon) in icons {
+            let path = format!("/icons/{}", name.replace('~', "~0").replace('/', "~1"));
+            self.id(&path, name);
+            if let Err((at, why)) = icon.ready() {
+                self.problem(format!("{path}{at}"), why, None);
+            }
+        }
         Ok(())
     }
 
@@ -206,6 +258,7 @@ impl Checker<'_> {
             self.style(&format!("/nodes/{i}/style"), &n.style);
             Limits::check("the number of classes of a node", n.classes.len(), 32)?;
             self.embedded(&format!("/nodes/{i}/diagram"), n.diagram.as_deref())?;
+            self.figure(&format!("/nodes/{i}"), n)?;
         }
         for (i, s) in f.subgraphs.iter().enumerate() {
             self.id(&format!("/subgraphs/{i}/id"), &s.id);
@@ -2912,6 +2965,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
     {
         c.length("", text)?;
     }
+    c.icons(&doc.meta.icons)?;
     match &doc.diagram {
         Diagram::Flowchart(f) => c.flowchart(f)?,
         Diagram::Sequence(s) => c.sequence(s)?,

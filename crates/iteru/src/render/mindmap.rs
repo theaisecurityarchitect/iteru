@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 use super::draw::{Look, fill_for_text, ink_on, line_path, polygon};
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
+use crate::icons::{self, Ready};
 use crate::layout::layered::{self, Graph};
 use crate::limits::Deadline;
 use crate::model::{MindNode, MindShape, Mindmap};
@@ -17,6 +18,9 @@ const ACROSS: f64 = 44.0;
 const BETWEEN: f64 = 12.0;
 
 /// A node with its place.
+/// Room between an icon and the text behind it.
+const ICON_GAP: f64 = 6.0;
+
 struct Placed<'a> {
     node: &'a MindNode,
     parent: Option<usize>,
@@ -25,6 +29,8 @@ struct Placed<'a> {
     children: Vec<usize>,
     look: Look,
     block: TextBlock,
+    /// The icon in front of the text, its width and its height.
+    icon: Option<(Ready, f64, f64)>,
     /// The size of the outline.
     w: f64,
     h: f64,
@@ -123,9 +129,17 @@ pub(super) fn draw(
             &style,
             Some(widest),
         );
+        let icon = node.icon.as_deref().and_then(icons::find).map(|icon| {
+            let high = look.size * 1.5;
+            let wide = (high * icon.ratio()).min(8.0 * high);
+            (icon, wide, high)
+        });
+        let (side, high) = icon
+            .as_ref()
+            .map_or((0.0, 0.0), |(_, w, h)| (w + ICON_GAP, *h));
         let (bw, bh) = (
-            block.width + padding * 2.0,
-            (block.height + padding * 1.2).max(look.size),
+            block.width + side + padding * 2.0,
+            (block.height.max(high) + padding * 1.2).max(look.size),
         );
         let (w, h) = match node.shape {
             MindShape::Circle => {
@@ -145,6 +159,7 @@ pub(super) fn draw(
             children: Vec::new(),
             look,
             block,
+            icon,
             w,
             h,
             span: h,
@@ -343,7 +358,15 @@ pub(super) fn draw(
                 Stroke::new(under, 2.0),
             )));
         }
-        n.block.draw_centered(&mut items, c);
+        let mut at = c;
+        if let Some((icon, w, h)) = &n.icon {
+            // Icon and text together stand in the middle.
+            let left = c.x - (w + ICON_GAP + n.block.width) / 2.0;
+            let r = Rect::new(left, c.y - h / 2.0, *w, *h);
+            icon.draw(r, n.look.text, &mut items);
+            at.x = left + w + ICON_GAP + n.block.width / 2.0;
+        }
+        n.block.draw_centered(&mut items, at);
         out.push(Item::Group(Group {
             role: Role::Node,
             id: Some(name_of(n.node)),

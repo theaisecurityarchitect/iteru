@@ -7,7 +7,8 @@
 
 use crate::font::{ASCENT, DESCENT, Fonts};
 use crate::formula;
-use crate::geom::{Color, Point};
+use crate::geom::{Color, Point, Rect};
+use crate::icons;
 use crate::scene::{Anchor, Group, Item, TextLine, TextRun};
 
 /// A piece of a label with one look.
@@ -25,6 +26,8 @@ pub struct Span {
     pub strike: bool,
     /// The text is the source of a formula.
     pub formula: bool,
+    /// The text is the name of an icon.
+    pub icon: bool,
 }
 
 /// A label after its markup has been read: lines made of spans.
@@ -72,6 +75,7 @@ impl Builder {
             && last.underline == underline
             && last.strike == strike
             && !last.formula
+            && !last.icon
         {
             last.text.push_str(s);
             return;
@@ -83,6 +87,16 @@ impl Builder {
             underline,
             strike,
             formula: false,
+            icon: false,
+        });
+    }
+
+    fn icon(&mut self, name: &str) {
+        let line = self.lines.last_mut().expect("there is always a line");
+        line.push(Span {
+            text: name.to_string(),
+            icon: true,
+            ..Span::default()
         });
     }
 
@@ -170,6 +184,19 @@ fn entity(s: &str, numeric_hash: bool) -> Option<(char, usize)> {
         ENTITIES.iter().find(|(n, _)| *n == body)?.1
     };
     Some((ch, end + 1))
+}
+
+/// The name of an icon at the start of `s`, as in `fa:fa-car`.
+fn icon_at(s: &str) -> Option<&str> {
+    let rest = s.strip_prefix("fa")?;
+    let rest = rest
+        .strip_prefix(['b', 'k', 'l', 'r', 's', 'd'])
+        .unwrap_or(rest);
+    let rest = rest.strip_prefix(":fa-")?;
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .unwrap_or(rest.len());
+    (end > 0).then(|| &s[..s.len() - rest.len() + end])
 }
 
 /// The source of a formula at the start of `s`, and how many bytes of `s`
@@ -329,6 +356,13 @@ impl RichText {
                     }
                     b.push_char('<');
                 }
+                'f' if !prev.is_some_and(char::is_alphanumeric) && icon_at(rest).is_some() => {
+                    let name = icon_at(rest).unwrap_or_default();
+                    b.icon(name);
+                    rest = &rest[name.len()..];
+                    prev = Some('f');
+                    continue;
+                }
                 '$' => {
                     // What cannot be read as a formula stays as it is.
                     if let Some((source, used)) = formula_at(rest)
@@ -444,7 +478,12 @@ impl RichText {
     pub fn to_plain(&self) -> String {
         self.lines
             .iter()
-            .map(|l| l.iter().map(|s| s.text.as_str()).collect::<String>())
+            .map(|l| {
+                l.iter()
+                    .filter(|s| !s.icon)
+                    .map(|s| s.text.as_str())
+                    .collect::<String>()
+            })
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -639,6 +678,29 @@ struct Word {
     space_before: bool,
 }
 
+/// Sets an icon as a word of a line, a little higher than a capital letter.
+fn icon_word(span: usize, name: &str, style: &TextStyle, space_before: bool) -> Option<Word> {
+    let icon = icons::find(name)?;
+    let size = style.size;
+    let (high, below) = (1.1 * size, 0.2 * size);
+    let width = (high * icon.ratio()).min(8.0 * size);
+    let mut items = Vec::new();
+    let r = Rect::new(0.0, below - high, width, high);
+    icon.draw(r, style.color, &mut items);
+    Some(Word {
+        span,
+        text: String::new(),
+        width,
+        space_before,
+        set: Some(Box::new(formula::Set {
+            items,
+            width,
+            ascent: 0.88 * size,
+            descent: below,
+        })),
+    })
+}
+
 /// Sets a formula as a word of a line. One that is wider than the line is set
 /// smaller, because it cannot be broken.
 fn formula_word(
@@ -734,6 +796,14 @@ impl TextBlock {
             let mut pending_space = false;
             for (i, span) in src.iter().enumerate() {
                 let mut cur = String::new();
+                if span.icon {
+                    // One that is not there is left out.
+                    if let Some(word) = icon_word(i, &span.text, style, pending_space) {
+                        words.push(word);
+                        pending_space = false;
+                    }
+                    continue;
+                }
                 if span.formula {
                     words.push(formula_word(i, &span.text, style, max_width, pending_space));
                     pending_space = false;

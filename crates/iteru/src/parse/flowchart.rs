@@ -11,8 +11,8 @@ use crate::error::{Error, Problem, Result, suggest};
 use crate::layout::grid;
 use crate::limits::Limits;
 use crate::model::{
-    AgentNodeType, ArrowHead, Diagram, Direction, Edge, EdgeLine, Flowchart, Meta, Node, NodeShape,
-    Style, Subgraph,
+    AgentNodeType, ArrowHead, Diagram, Direction, Edge, EdgeLine, Flowchart, IconForm,
+    LabelPosition, Meta, Node, NodeShape, Style, Subgraph,
 };
 
 /// The frame of things that are in no subgraph.
@@ -69,6 +69,55 @@ pub(super) struct Parser<'a, 'c> {
     pending_link: Vec<(usize, Option<usize>, Style)>,
     /// Clicks: (node, link, tooltip).
     pending_click: Vec<(String, Option<String>, Option<String>)>,
+}
+
+/// Takes the icon or the picture of a node from its properties.
+fn figure(
+    node: &mut Node,
+    map: &Map<String, Value>,
+) -> std::result::Result<(), (String, &'static str)> {
+    let text = |key: &str| map.get(key).and_then(Value::as_str).map(str::trim);
+    let length = |key: &str| match map.get(key) {
+        None => Ok(None),
+        Some(v) => v
+            .as_f64()
+            .or_else(|| crate::theme::parse_px(v.as_str()?))
+            .filter(|v| (1.0..=4000.0).contains(v))
+            .map(Some)
+            .ok_or_else(|| {
+                (
+                    format!("{key} is a number from 1 to 4000"),
+                    "write for example h: 60",
+                )
+            }),
+    };
+    if let Some(name) = text("icon").filter(|n| !n.is_empty()) {
+        node.icon = Some(name.to_string());
+        node.icon_size = length("h")?;
+        if let Some(form) = text("form") {
+            node.icon_form = IconForm::parse(form).ok_or_else(|| {
+                (
+                    format!("\"{}\" is no form of an icon", excerpt(form)),
+                    "one of: square, rounded, circle",
+                )
+            })?;
+        }
+    }
+    if let Some(name) = text("img").filter(|n| !n.is_empty()) {
+        node.picture = Some(name.to_string());
+        node.picture_width = length("w")?;
+        node.picture_height = length("h")?;
+        node.keep_ratio = text("constraint") == Some("on");
+    }
+    if let Some(place) = text("pos") {
+        node.label_position = LabelPosition::parse(place).ok_or_else(|| {
+            (
+                format!("\"{}\" is no place for a label", excerpt(place)),
+                "one of: t, b",
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// Reads what stands in `@{ }`: a flow on one line, or lines of YAML. Lines
@@ -409,6 +458,13 @@ impl<'a, 'c> Parser<'a, 'c> {
         if let Some(s) = shape {
             node.shape = s;
         }
+        if self.agent.is_none() {
+            let read = figure(self.node_mut(id)?, &map);
+            if let Err((message, hint)) = read {
+                return Err(Error::input(self.c.problem_at(at, message).hint(hint)));
+            }
+        }
+        let node = self.node_mut(id)?;
         if let Some(l) = map.get("label") {
             let text = match l {
                 Value::String(s) => s.clone(),

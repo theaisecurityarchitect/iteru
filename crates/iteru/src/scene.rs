@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::font::{ASCENT, DESCENT};
 use crate::geom::{Color, Point, Rect};
+use crate::picture::Picture;
 
 impl Serialize for Color {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -175,6 +176,10 @@ pub struct Shape {
     /// The line around, if drawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<Stroke>,
+    /// A picture that fills the box of the outline, stretched to it. Only
+    /// boxes have one. It lies on the fill and the line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Picture>,
 }
 
 /// A line style.
@@ -414,7 +419,12 @@ impl TextLine {
 impl Shape {
     /// A shape with a fill and a line.
     pub fn new(geom: Geom, fill: Option<Color>, stroke: Option<Stroke>) -> Self {
-        Self { geom, fill, stroke }
+        Self {
+            geom,
+            fill,
+            stroke,
+            picture: None,
+        }
     }
 
     /// A box.

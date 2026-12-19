@@ -1,7 +1,8 @@
 //! Diagrams as JSON: reading, writing and the JSON Schema.
 //!
 //! A diagram is one object: `"iteru"` with the format version, `"kind"`,
-//! optional `"title"`, `"acc_title"`, `"acc_descr"` and `"config"`, and the
+//! optional `"title"`, `"acc_title"`, `"acc_descr"`, `"config"`, `"icons"` and `"pictures"`,
+//! and the
 //! fields of its kind.
 
 use schemars::JsonSchema;
@@ -19,7 +20,16 @@ use crate::model::{
 };
 use crate::validate;
 
-const ENVELOPE: &[&str] = &["iteru", "kind", "title", "acc_title", "acc_descr", "config"];
+const ENVELOPE: &[&str] = &[
+    "iteru",
+    "kind",
+    "title",
+    "acc_title",
+    "acc_descr",
+    "config",
+    "icons",
+    "pictures",
+];
 
 /// Shortens a text from the input for an error message.
 fn shown(s: &str, max: usize) -> String {

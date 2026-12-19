@@ -19,6 +19,7 @@ pub mod draw;
 mod embed;
 mod er;
 mod eventmodeling;
+mod figure;
 mod flowchart;
 mod gantt;
 mod gitgraph;
@@ -72,6 +73,11 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         scene.count(),
         limits.max_scene_items,
     )?;
+    Limits::check(
+        "the size of all pictures in bytes",
+        picture_bytes(&scene.items),
+        limits.max_picture_bytes,
+    )?;
     // Written so that a size that is not a number is refused too.
     if !(scene.width <= limits.max_dimension && scene.height <= limits.max_dimension) {
         return Err(Error::limit(
@@ -82,6 +88,17 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
     Ok(scene)
 }
 
+fn picture_bytes(items: &[Item]) -> usize {
+    items
+        .iter()
+        .map(|i| match i {
+            Item::Group(g) => picture_bytes(&g.items),
+            Item::Shape(s) => s.picture.as_ref().map_or(0, |p| p.data().len()),
+            Item::Text(_) => 0,
+        })
+        .sum()
+}
+
 /// Draws a diagram with its title as items anywhere on the plane.
 fn items_of(
     doc: &Document,
@@ -89,6 +106,7 @@ fn items_of(
     limits: &Limits,
     deadline: &Deadline,
 ) -> Result<Vec<Item>> {
+    let _icons = crate::icons::Open::new(&doc.meta);
     let mut items = match &doc.diagram {
         Diagram::Flowchart(f) => flowchart::draw(f, cfg, limits, deadline)?,
         Diagram::Sequence(s) => sequence::draw(s, cfg, deadline)?,
