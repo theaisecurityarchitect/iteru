@@ -534,8 +534,9 @@ pub struct Subgraph {
     /// Whether the title is Markdown.
     #[serde(default, skip_serializing_if = "is_false")]
     pub markdown: bool,
-    /// The direction asked for inside. It is kept; the layout uses the
-    /// direction of the diagram everywhere.
+    /// The direction inside. It is followed if no edge leads from something
+    /// in the subgraph to something outside; edges of the subgraph itself are
+    /// no hindrance. Without one the direction around it goes on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
     /// The names of the nodes and subgraphs in it.
@@ -1172,8 +1173,9 @@ pub struct State {
     /// Names of the states inside this one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<String>,
-    /// The direction asked for inside this state. It is kept; the layout
-    /// uses the direction of the diagram everywhere.
+    /// The direction inside this state. It is followed if no transition leads
+    /// from a state in it to one outside; transitions of the state itself are
+    /// no hindrance. Without one the direction around it goes on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
     /// Names of classes whose style the state takes.

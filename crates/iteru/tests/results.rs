@@ -3102,3 +3102,36 @@ fn use_cases_show_what_was_written() {
     let scene = sound(src, &["«Boss»", "A note", "X", "Y"]);
     assert_eq!(boxes_of(&scene, Role::Node).len(), 6);
 }
+
+#[test]
+fn frames_run_in_their_own_direction() {
+    let scene = sound(
+        "flowchart TB\n s --> g\n subgraph g [Pipe]\n direction LR\n a -->|on| b\n subgraph h\n direction BT\n p --> q\n end\n b --> h\n end\n g --> e",
+        &["Pipe", "on"],
+    );
+    let node = |n| box_of(&scene, Role::Node, n);
+    let (g, h) = (
+        box_of(&scene, Role::Cluster, "g"),
+        box_of(&scene, Role::Cluster, "h"),
+    );
+    assert!(node("a").x + node("a").w < node("b").x);
+    assert!(node("b").x + node("b").w < h.x);
+    assert!(node("q").y + node("q").h < node("p").y);
+    assert!(node("s").y < g.y && g.y + g.h < node("e").y);
+    assert!(h.x > g.x && h.x + h.w < g.x + g.w && h.y > g.y && h.y + h.h < g.y + g.h);
+
+    // The same with an edge that leaves the frame: the diagram decides.
+    let scene = scene_of("flowchart TB\n subgraph g\n direction LR\n a --> b\n end\n b --> e");
+    let node = |n| box_of(&scene, Role::Node, n);
+    assert!(node("a").y + node("a").h < node("b").y);
+
+    let scene = sound(
+        "stateDiagram-v2\n state A {\n direction LR\n x --> y\n x --> x : more\n note right of x : Told\n }\n A --> B\n note left of A : Frame",
+        &["more", "Told", "Frame"],
+    );
+    let node = |n| box_of(&scene, Role::Node, n);
+    assert!(node("x").x + node("x").w < node("y").x);
+    assert!(node("B").y > node("y").y + node("y").h);
+    let notes = boxes_of(&scene, Role::Note);
+    assert_eq!(notes.len(), 2);
+}

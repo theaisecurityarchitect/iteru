@@ -15,7 +15,7 @@
 //!    which each cluster has one left and one right border.
 //! 6. Ranks are stacked with room for cluster frames and their titles.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::ns;
 use crate::error::Result;
@@ -61,6 +61,8 @@ pub struct Node {
     /// Width and height of the part in the middle that edges attach to,
     /// when the node keeps room around it. Without one it is the whole node.
     pub core: Option<(f64, f64)>,
+    /// The direction a cluster asks for inside. See [`flows`].
+    pub dir: Option<Dir>,
 }
 
 /// An edge to lay out.
@@ -832,22 +834,10 @@ fn too_many_points(g: &Graph) -> crate::error::Error {
     )
 }
 
-/// Lays out a graph. Parents that are not clusters, or that form a ring, are
-/// ignored; edge ends that do not exist make the edge a point at the origin.
-pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
+/// The parent of every node. Parents that are not clusters, or that form a
+/// ring, are left out.
+fn parents(g: &Graph) -> Vec<Option<usize>> {
     let n = g.nodes.len();
-    let horiz = g.dir.horizontal();
-    let mut out = Placed {
-        nodes: vec![Rect::default(); n],
-        edges: vec![Route::default(); g.edges.len()],
-        width: 0.0,
-        height: 0.0,
-    };
-    if n == 0 {
-        return Ok(out);
-    }
-
-    // --- The tree of clusters -------------------------------------------
     let mut parent: Vec<Option<usize>> = g
         .nodes
         .iter()
@@ -870,6 +860,237 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
             p = parent[q];
         }
     }
+    parent
+}
+
+/// Which way things run in a graph whose clusters ask for directions.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Flows {
+    /// For every node and cluster, the direction of what it stands among.
+    pub around: Vec<Dir>,
+    /// The clusters that are laid out on their own, in their direction.
+    pub alone: Vec<bool>,
+    /// For every node and cluster, the clusters around it that are laid out
+    /// on their own: the innermost and the outermost.
+    home: Vec<Option<(usize, usize)>>,
+}
+
+/// Finds the direction of every part of a graph. A cluster gets the direction
+/// it asks for if no edge leads from something in it to something outside;
+/// an edge to the cluster itself is no hindrance. A cluster with such an edge
+/// is laid out on its own in any direction, for the edge is to meet the frame
+/// and not one of the nodes in it. Sizes do not matter.
+pub fn flows(g: &Graph) -> Flows {
+    let n = g.nodes.len();
+    let mut out = Flows {
+        around: vec![g.dir; n],
+        alone: vec![false; n],
+        home: vec![None; n],
+    };
+    // The clusters that edges end at.
+    let mut met = vec![false; n];
+    for e in g.edges.iter().filter(|e| e.from < n && e.to < n) {
+        for i in [e.from, e.to] {
+            met[i] = g.nodes[i].cluster;
+        }
+    }
+    if (g.nodes.iter().zip(&met)).all(|(nd, met)| !met && (!nd.cluster || nd.dir.is_none())) {
+        return out;
+    }
+    let parent = parents(g);
+    let above = |i: usize| std::iter::successors(parent[i], |p| parent[*p]);
+    let mut alone: Vec<bool> = (g.nodes.iter().zip(&parent))
+        .map(|(nd, up)| nd.cluster && !(g.lanes && up.is_none()))
+        .collect();
+    let mut full = vec![false; n];
+    for up in parent.iter().flatten() {
+        full[*up] = true;
+    }
+    for (a, full) in alone.iter_mut().zip(full) {
+        *a &= full;
+    }
+    for e in &g.edges {
+        if e.from >= n || e.to >= n {
+            continue;
+        }
+        let (a, b): (Vec<usize>, Vec<usize>) = (above(e.from).collect(), above(e.to).collect());
+        for (here, there) in [(&a, &b), (&b, &a)] {
+            for c in here.iter().filter(|c| !there.contains(c)) {
+                alone[*c] = false;
+            }
+        }
+    }
+    let mut order: Vec<(usize, usize)> = (0..n).map(|i| (above(i).count(), i)).collect();
+    order.sort_unstable();
+    for (_, i) in order {
+        if let Some(up) = parent[i] {
+            if alone[up] {
+                out.around[i] = g.nodes[up].dir.unwrap_or(out.around[up]);
+                out.home[i] = Some((up, out.home[up].map_or(up, |h| h.1)));
+            } else {
+                out.around[i] = out.around[up];
+                out.home[i] = out.home[up];
+            }
+        }
+        // One that runs the way of its surroundings is nothing special.
+        alone[i] &= met[i] || g.nodes[i].dir.is_some_and(|d| d != out.around[i]);
+    }
+    out.alone = alone;
+    out
+}
+
+impl Flows {
+    /// What stands for `i` in the layout that the cluster `frame` is part
+    /// of: `i`, or the outermost cluster in `frame` that is laid out on its
+    /// own and has `i` in it.
+    pub fn stands_for(&self, i: usize, frame: usize) -> usize {
+        let mut at = i;
+        while let Some((up, _)) = self.home[at] {
+            if up == frame || self.home[frame].is_some_and(|h| h.0 == up) {
+                break;
+            }
+            at = up;
+        }
+        at
+    }
+}
+
+/// Lays out a graph. Parents that are not clusters, or that form a ring, are
+/// ignored; edge ends that do not exist make the edge a point at the origin.
+/// Clusters with a direction of their own are laid out first, each as a graph
+/// of its own, and then stand in the graph around them as one node.
+pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
+    let mut left = g.max_points;
+    nested(g, &mut left, deadline)
+}
+
+fn nested(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
+    let flow = flows(g);
+    if !flow.alone.contains(&true) {
+        return flat(g, left, deadline);
+    }
+    deadline.check()?;
+    let n = g.nodes.len();
+    let parent = parents(g);
+    // Every node and edge belongs to the outermost cluster on its own around
+    // it, or to the graph that is left: a list of nodes and one of edges.
+    let mut parts: BTreeMap<Option<usize>, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
+    let part = |i: usize| flow.home[i].map(|h| h.1);
+    for i in 0..n {
+        parts.entry(part(i)).or_default().0.push(i);
+    }
+    for (ei, e) in g.edges.iter().enumerate() {
+        if e.from < n && e.to < n {
+            parts.entry(part(e.from)).or_default().1.push(ei);
+        }
+    }
+    let mut out = Placed {
+        nodes: vec![Rect::default(); n],
+        edges: vec![Route::default(); g.edges.len()],
+        width: 0.0,
+        height: 0.0,
+    };
+    let mut place = vec![NONE; n];
+    let mut inner: BTreeMap<usize, Placed> = BTreeMap::new();
+    // The graph that is left comes last: it needs the sizes of the others.
+    let outer = parts.remove(&None).unwrap_or_default();
+    let all = (parts.iter().map(|(c, p)| (*c, p))).chain([(None, &outer)]);
+    for (c, (nodes, edges)) in all {
+        for (k, &i) in nodes.iter().enumerate() {
+            place[i] = k;
+        }
+        let sub = Graph {
+            nodes: (nodes.iter())
+                .map(|&i| {
+                    let mut nd = g.nodes[i].clone();
+                    nd.parent = parent[i].filter(|p| Some(*p) != c).map(|p| place[p]);
+                    if let Some(done) = inner.get(&i) {
+                        nd.cluster = false;
+                        nd.dir = None;
+                        nd.core = None;
+                        nd.w = done.width.max(nd.title_w) + 2.0 * g.cluster_pad;
+                        nd.h = done.height + nd.title_h + 2.0 * g.cluster_pad;
+                    }
+                    nd
+                })
+                .collect(),
+            edges: (edges.iter())
+                .map(|&ei| {
+                    let e = &g.edges[ei];
+                    Edge {
+                        from: place[e.from],
+                        to: place[e.to],
+                        ..e.clone()
+                    }
+                })
+                .collect(),
+            dir: match c {
+                Some(c) => g.nodes[c].dir.unwrap_or(flow.around[c]),
+                None => g.dir,
+            },
+            lanes: g.lanes && c.is_none(),
+            ..*g
+        };
+        let mut done = nested(&sub, left, deadline)?;
+        if let Some(c) = c {
+            // The parts of it are moved into place when its own is known.
+            for (k, &i) in nodes.iter().enumerate() {
+                out.nodes[i] = done.nodes[k];
+            }
+            for (k, &ei) in edges.iter().enumerate() {
+                out.edges[ei] = std::mem::take(&mut done.edges[k]);
+            }
+            inner.insert(c, done);
+            continue;
+        }
+        for (k, &i) in nodes.iter().enumerate() {
+            out.nodes[i] = done.nodes[k];
+        }
+        for (k, &ei) in edges.iter().enumerate() {
+            out.edges[ei] = std::mem::take(&mut done.edges[k]);
+        }
+        (out.width, out.height) = (done.width, done.height);
+    }
+    for (c, done) in &inner {
+        let r = out.nodes[*c];
+        let by = Point::new(
+            r.center().x - done.width / 2.0,
+            r.y + g.cluster_pad + g.nodes[*c].title_h,
+        );
+        let Some((nodes, edges)) = parts.get(&Some(*c)) else {
+            continue;
+        };
+        for &i in nodes {
+            out.nodes[i].x += by.x;
+            out.nodes[i].y += by.y;
+        }
+        for &ei in edges {
+            let route = &mut out.edges[ei];
+            for p in route.points.iter_mut().chain(&mut route.label) {
+                p.x += by.x;
+                p.y += by.y;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Lays out a graph in one direction.
+fn flat(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
+    let n = g.nodes.len();
+    let horiz = g.dir.horizontal();
+    let mut out = Placed {
+        nodes: vec![Rect::default(); n],
+        edges: vec![Route::default(); g.edges.len()],
+        width: 0.0,
+        height: 0.0,
+    };
+    if n == 0 {
+        return Ok(out);
+    }
+
+    // --- The tree of clusters -------------------------------------------
+    let parent = parents(g);
     let ancestors = |i: usize| -> Vec<usize> {
         let mut v = Vec::new();
         let mut p = parent[i];
@@ -1134,7 +1355,7 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
                 (Kind::Dummy, 0.0, 0.0)
             };
             let d = vs.len();
-            if vs.len() >= g.max_points {
+            if vs.len() >= *left {
                 return Err(too_many_points(g));
             }
             vs.push(V {
@@ -1217,7 +1438,7 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
         let (lo, hi) = span[&c];
         for r in lo..=hi {
             for kind in [Kind::BorderL(c), Kind::BorderR(c)] {
-                if vs.len() >= g.max_points {
+                if vs.len() >= *left {
                     return Err(too_many_points(g));
                 }
                 vs.push(V {
@@ -1262,6 +1483,7 @@ pub fn layout(g: &Graph, deadline: &Deadline) -> Result<Placed> {
         *layer = keyed.into_iter().map(|(_, v)| v).collect();
     }
 
+    *left = left.saturating_sub(vs.len());
     let mut st = State {
         g,
         vs,
@@ -1808,6 +2030,49 @@ mod tests {
             p.nodes[3].right() < p.nodes[2].right() && p.nodes[3].bottom() < p.nodes[2].bottom()
         );
         assert!(p.nodes[4].w > 0.0 && p.nodes[4].y > p.nodes[1].y);
+    }
+
+    #[test]
+    fn clusters_run_in_their_own_direction() {
+        // 0 and 1 in cluster 2, which is in cluster 3; 4 leads to 3.
+        let mut nodes = vec![node(40.0, 20.0); 5];
+        for (i, dir) in [(2, Some(Dir::Lr)), (3, None)] {
+            nodes[i] = Node {
+                cluster: true,
+                title_w: 300.0,
+                title_h: 10.0,
+                dir,
+                ..Node::default()
+            };
+        }
+        nodes[0].parent = Some(2);
+        nodes[1].parent = Some(2);
+        nodes[2].parent = Some(3);
+        let mut g = graph(nodes, vec![edge(0, 1), edge(4, 3)], Dir::Tb);
+        g.cluster_pad = 20.0;
+        let flow = flows(&g);
+        assert_eq!(flow.alone, [false, false, true, true, false]);
+        assert_eq!(flow.around[0], Dir::Lr);
+        assert_eq!(flow.around[2], Dir::Tb);
+        assert_eq!(flow.stands_for(0, 3), 2);
+        assert_eq!(flow.stands_for(0, 2), 0);
+        let p = run(&g);
+        assert!(p.nodes[1].x > p.nodes[0].right());
+        assert!((p.nodes[1].y - p.nodes[0].y).abs() < 0.01);
+        assert!((p.nodes[4].center().x - p.nodes[3].center().x).abs() < 0.01);
+        for (i, up) in [(0, 2), (1, 2), (2, 3)] {
+            let (a, b) = (p.nodes[i], p.nodes[up]);
+            assert!(a.x >= b.x + 20.0 && a.right() <= b.right() - 20.0);
+            assert!(a.y >= b.y + 30.0 && a.bottom() <= b.bottom() - 20.0);
+        }
+        assert!(p.nodes[2].w >= 340.0);
+        assert_eq!(p.edges[0].points[0], p.nodes[0].center());
+
+        // An edge out of it takes its direction away.
+        g.edges.push(edge(4, 1));
+        assert_eq!(flows(&g).alone, [false; 5]);
+        let p = run(&g);
+        assert!(p.nodes[1].y > p.nodes[0].bottom());
     }
 
     #[test]

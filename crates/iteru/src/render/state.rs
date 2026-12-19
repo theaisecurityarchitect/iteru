@@ -69,14 +69,13 @@ pub(crate) fn draw(
     deadline: &Deadline,
 ) -> Result<Vec<Item>> {
     let theme = &cfg.theme;
-    let dir = d.direction.unwrap_or(Direction::Tb);
-    let horiz = matches!(dir, Direction::Lr | Direction::Rl);
+    let dir = dir_of(d.direction.unwrap_or(Direction::Tb));
     let mut g = Graph {
-        dir: dir_of(dir),
+        dir,
         node_sep: 50.0,
         rank_sep: 50.0,
         edge_sep: 20.0,
-        cluster_pad: if horiz { 30.0 } else { 18.0 },
+        cluster_pad: if dir.horizontal() { 30.0 } else { 18.0 },
         max_points: limits.max_layout_points,
         ..Graph::default()
     };
@@ -87,6 +86,50 @@ pub(crate) fn draw(
         .enumerate()
         .map(|(i, s)| (s.id.as_str(), i))
         .collect();
+
+    // Which way things run around every state. Notes on frames stand among
+    // the neighbours of the frame, so they never lead out of anything.
+    let mut tree = Graph {
+        nodes: (d.states.iter())
+            .map(|s| layered::Node {
+                cluster: is_frame(s),
+                dir: s.direction.map(dir_of),
+                ..layered::Node::default()
+            })
+            .collect(),
+        edges: (d.transitions.iter())
+            .map(|t| layered::Edge {
+                from: index.get(t.from.as_str()).copied().unwrap_or(usize::MAX),
+                to: index.get(t.to.as_str()).copied().unwrap_or(usize::MAX),
+                ..layered::Edge::default()
+            })
+            .collect(),
+        ..g.clone()
+    };
+    for (i, s) in d.states.iter().enumerate() {
+        for m in &s.members {
+            if let Some(&child) = index.get(m.as_str())
+                && child != i
+                && tree.nodes[child].parent.is_none()
+                && tree.nodes[i].cluster
+            {
+                tree.nodes[child].parent = Some(i);
+            }
+        }
+    }
+    for note in &d.notes {
+        if let Some(&i) = index.get(note.target.as_str())
+            && tree.nodes[i].cluster
+        {
+            tree.edges.push(layered::Edge {
+                from: i,
+                to: i,
+                ..layered::Edge::default()
+            });
+        }
+    }
+    let flow = layered::flows(&tree);
+    let sideways = |i: usize| flow.around[i].horizontal();
 
     // Notes are measured first: a note beside a plain state takes room in
     // the same place of the layout as the state.
@@ -132,7 +175,7 @@ pub(crate) fn draw(
         {
             let across = if b.is_empty() {
                 0.0
-            } else if horiz {
+            } else if sideways(i) {
                 b.height + 4.0
             } else {
                 b.width + 8.0
@@ -176,6 +219,7 @@ pub(crate) fn draw(
         ts.italic = look.italic;
         let text = s.label.as_deref().unwrap_or(&s.id);
         let frame = is_frame(s);
+        let horiz = sideways(i);
         let block = match s.kind {
             StateKind::State => TextBlock::layout(
                 &RichText::parse(text, false),
@@ -188,6 +232,7 @@ pub(crate) fn draw(
             let titled = s.kind == StateKind::State;
             g.nodes.push(layered::Node {
                 cluster: true,
+                dir: s.direction.map(dir_of),
                 title_w: if titled { block.width } else { 0.0 },
                 title_h: if titled { block.height + 6.0 } else { 0.0 },
                 ..layered::Node::default()
@@ -249,19 +294,12 @@ pub(crate) fn draw(
         looks.push(look);
         blocks.push(block);
     }
-    for (i, s) in d.states.iter().enumerate() {
-        for m in &s.members {
-            if let Some(&child) = index.get(m.as_str())
-                && child != i
-                && g.nodes[child].parent.is_none()
-                && g.nodes[i].cluster
-            {
-                g.nodes[child].parent = Some(i);
-            }
-        }
+    for (node, t) in g.nodes.iter_mut().zip(&tree.nodes) {
+        node.parent = t.parent;
     }
-    for &(ni, _) in &loose {
+    for &(ni, si) in &loose {
         g.nodes.push(layered::Node {
+            parent: g.nodes[si].parent,
             w: notes[ni].w,
             h: notes[ni].h,
             ..layered::Node::default()
@@ -321,7 +359,11 @@ pub(crate) fn draw(
             continue;
         };
         for (frame, other, entering) in [(b, a, true), (a, b, false)] {
-            if !g.nodes[frame].cluster || within(other, frame) || other == frame {
+            if !g.nodes[frame].cluster
+                || flow.alone[frame]
+                || within(other, frame)
+                || other == frame
+            {
                 continue;
             }
             if let std::collections::hash_map::Entry::Vacant(slot) = ends.entry(frame) {
@@ -331,9 +373,10 @@ pub(crate) fn draw(
                 for t in &d.transitions {
                     if let (Some(&x), Some(&y)) =
                         (index.get(t.from.as_str()), index.get(t.to.as_str()))
-                        && x != y
                         && within(x, frame)
                         && within(y, frame)
+                        && let (x, y) = (flow.stands_for(x, frame), flow.stands_for(y, frame))
+                        && x != y
                     {
                         left[x] = true;
                         entered[y] = true;
@@ -341,7 +384,8 @@ pub(crate) fn draw(
                 }
                 let leaves = |flags: &[bool]| -> Vec<usize> {
                     (0..n)
-                        .filter(|&i| !g.nodes[i].cluster && within(i, frame) && !flags[i])
+                        .filter(|&i| (!g.nodes[i].cluster || flow.alone[i]) && within(i, frame))
+                        .filter(|&i| flow.stands_for(i, frame) == i && !flags[i])
                         .collect()
                 };
                 slot.insert((leaves(&entered), leaves(&left)));
@@ -357,7 +401,7 @@ pub(crate) fn draw(
                     (leaf, other)
                 };
                 // A start or an end as the other side of the arrow is a leaf.
-                if g.nodes[other].cluster {
+                if g.nodes[other].cluster && !flow.alone[other] {
                     continue;
                 }
                 helpers.push(layered::Edge {
@@ -545,6 +589,7 @@ pub(crate) fn draw(
             && let Some(&i) = index.get(t.from.as_str())
         {
             let c = placed.nodes[i].center();
+            let horiz = sideways(i);
             for p in &placed.edges[ti].points {
                 let away = if horiz { p.x - c.x } else { p.y - c.y };
                 loop_reach[i] = loop_reach[i].max(away.abs());
@@ -582,6 +627,7 @@ pub(crate) fn draw(
             continue;
         }
         let r = rect_of(i);
+        let horiz = sideways(i);
         let c = r.center();
         let look = &looks[i];
         let mut items = Vec::new();

@@ -508,6 +508,7 @@ fn draw_as(
             cluster: true,
             title_w: block.width,
             title_h: block.height,
+            dir: s.direction.map(dir_of),
             ..layered::Node::default()
         });
         sub_looks.push(look);
@@ -574,6 +575,7 @@ fn draw_as(
         edge_blocks.push(block);
     }
 
+    let flow = layered::flows(&g);
     let placed = layered::layout(&g, deadline)?;
 
     // --- Draw: subgraphs, edges, edge labels, nodes --------------------------
@@ -672,7 +674,7 @@ fn draw_as(
             continue;
         }
         if a != b {
-            pts = steps(pts, cfg.curve, g.dir.horizontal());
+            pts = steps(pts, cfg.curve, flow.around[a].horizontal());
         }
         let items = edge_items(e, pts, &stroke, thick, cfg.curve);
         out.push(Item::Group(Group {

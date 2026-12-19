@@ -26,7 +26,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 
 ## 2. Layout
 - [x] Layered layout with few crossings, in all four directions, with nested subgraphs, cycles and self-loops
-- [ ] Subgraphs with their own direction (read, not yet used by the layout)
+- [x] Subgraphs with their own direction; a subgraph that edges end at is laid out as one piece
 - [x] Titles of subgraphs, namespaces, states and boundaries that keep clear of the edges, or cover them where there is no room
 - [x] Edges that leave a rank straight, each at a place of its own on the side of its node, so that they do not run through neighbours or the frames beside them
 - [x] Several edges from a node to itself, each with a loop and a label of its own
@@ -46,7 +46,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Class diagram: classes with attributes, methods, visibility, static and abstract members, type parameters and annotations; all relations with labels and cardinalities, lollipop interfaces; notes; namespaces, also nested; direction, styles and style classes
 - [ ] Class diagram: a layout that keeps diagrams with namespaces compact
 - [x] State diagram: states with texts, start and end, choices, forks and joins, states inside states, regions that run side by side, transitions with labels and to the state itself, notes, direction, styles and classes
-- [ ] State diagram: a direction of its own inside a state; notes to the left and right in diagrams that run sideways; a state with notes or loops on one side that does not keep the same room on the other
+- [x] State diagram: a direction of its own inside a state
+- [ ] State diagram: notes to the left and right in diagrams that run sideways; a state with notes or loops on one side that does not keep the same room on the other
 - [ ] Class diagram: texts at the ends of many relations that meet on one side of a class keep clear of one another
 - [x] Gantt chart: sections, tasks with a start, an end, a length, "after" and "until", done, active, critical, milestones and lines down the chart; days that do not count; date and axis formats, distance between marks, the start of the week, an axis on top, the compact form, links, and the Gantt theme variables
 - [ ] Gantt chart: a line down the chart can run through the text of a task beside its bar

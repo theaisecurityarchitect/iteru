@@ -80,7 +80,9 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   ends in an arrow unless told otherwise. `length` asks for more ranks between
   the ends. An edge also takes `id`, `markdown` and `style`.
 - A subgraph has `id`, `label`, `members` (nodes and other subgraphs),
-  `classes` and `style`. Its `direction` is read but not yet used.
+  `classes` and `style`. Its `direction` is the way things run inside. It is
+  followed as long as no edge leads from something in the subgraph to
+  something outside. Edges of the subgraph itself are no hindrance.
 - `classes` are named styles; `edge_style` is the style of all edges.
 
 ## Sequence diagram
@@ -243,8 +245,8 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   `position`: `right-of` or `left-of`. In a diagram that runs from left to right the note stands
   above or below its state instead.
 - `direction`, `classes`, and `classes` and `style` on states work as in a
-  flowchart. `direction` on a state is kept, but the layout uses the
-  direction of the diagram everywhere.
+  flowchart. `direction` on a state with states inside works as on a
+  subgraph there.
 - From Mermaid text, `[*]` becomes a state named `[start]` or `[end]`, and
   inside the state `X` one named `X[start]` or `X[end]`. The parts that `--`
   divides `X` into become the regions `X[region 1]`, `X[region 2]` and so on.
