@@ -91,5 +91,5 @@ one output file. The library opens nothing.
 
 `fuzz/` holds targets for [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):
 `diagram`, `formula`, `picture`, `font`, `icon` and `scene`. See
-[CONTRIBUTING](../CONTRIBUTING.md). GitHub
-runs them once a week. Whatever they find gets a test.
+[CONTRIBUTING](../CONTRIBUTING.md). GitHub runs them once a week. Whatever they
+find gets a test.
