@@ -26,6 +26,7 @@ const TREEMAP: &str = include_str!("fixtures/treemap.mmd");
 const SANKEY: &str = include_str!("fixtures/sankey.mmd");
 const MINDMAP: &str = include_str!("fixtures/mindmap.mmd");
 const REQUIREMENT: &str = include_str!("fixtures/requirement.mmd");
+const C4: &str = include_str!("fixtures/c4.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
 const ALL: &[(&str, &str)] = &[
@@ -49,6 +50,7 @@ const ALL: &[(&str, &str)] = &[
     ("mindmap", MINDMAP),
     ("gitgraph", GITGRAPH),
     ("requirement", REQUIREMENT),
+    ("c4", C4),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -2127,6 +2129,106 @@ fn requirement_diagram_shows_what_was_written() {
         r#""direction":"RL","elements":[{"id":"a","classes":["none"],"style":{"fill":"none","stroke":{"thickness":100}}},{"id":"b"}],"relations":[{"from":"a","to":"b","type":"contains"},{"from":"b","to":"a","type":"derives"}]"#,
     ] {
         let src = format!(r#"{{"iteru":1,"kind":"requirement",{body}}}"#).replace(",}", "}");
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+    }
+}
+
+#[test]
+fn c4_diagram_shows_what_was_written() {
+    let scene = scene_of(C4);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "System Context diagram for Internet Banking System",
+        "BankBoundary3",
+        "[Enterprise]",
+        "[boundary]",
+        "<<person>>",
+        "<<external person>>",
+        "<<external system db>>",
+        "<<external system queue>>",
+        "Banking System F Queue",
+        "The internal Microsoft Exchange",
+        "Sends e-mails to",
+        "[SMTP]",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    let boxes = boxes_of(&scene, Role::Node);
+    let frames = boxes_of(&scene, Role::Cluster);
+    let mut lines = Vec::new();
+    groups(&scene.items, Role::Edge, &mut lines);
+    assert_eq!((boxes.len(), frames.len(), lines.len()), (12, 4, 4));
+    let at = |name: &str| boxes.iter().find(|(n, _)| n == name).unwrap().1;
+    let frame = |name: &str| frames.iter().find(|(n, _)| n == name).unwrap().1;
+    // Each thing lies in its boundaries and in no other.
+    for (name, inside) in [
+        ("customerA", &["b0"][..]),
+        ("SystemE", &["b0", "b1"]),
+        ("SystemA", &["b0", "b1", "b2"]),
+        ("SystemF", &["b0", "b1", "b3"]),
+    ] {
+        let p = at(name);
+        for f in ["b0", "b1", "b2", "b3"] {
+            let q = frame(f);
+            if inside.contains(&f) {
+                assert!(
+                    p.x > q.x && p.x + p.w < q.x + q.w && p.y > q.y && p.y + p.h < q.y + q.h,
+                    "{name} is not in {f}"
+                );
+            } else {
+                let apart =
+                    p.x + p.w <= q.x || q.x + q.w <= p.x || p.y + p.h <= q.y || q.y + q.h <= p.y;
+                assert!(apart, "{name} is in {f}");
+            }
+        }
+    }
+    for (i, a) in boxes.iter().enumerate() {
+        for b in &boxes[i + 1..] {
+            let (p, q) = (a.1, b.1);
+            let apart =
+                p.x + p.w <= q.x || q.x + q.w <= p.x || p.y + p.h <= q.y || q.y + q.h <= p.y;
+            assert!(apart, "{} and {} overlap", a.0, b.0);
+        }
+    }
+    // Two heads where a relation leads both ways: the line and the heads.
+    assert_eq!(lines[0].items.len(), 3);
+    assert_eq!(lines[2].items.len(), 2);
+
+    // The same picture comes from the JSON form.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(C4, &limits).unwrap();
+    let json = doc.to_json();
+    assert!(json.contains("\"both_ways\": true") && json.contains("\"external\": true"));
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+    read_png(&scene.to_png(1.0, &limits).unwrap());
+
+    // In a dynamic diagram the relations are numbered, and one that leads
+    // back puts its end above its start.
+    let scene = scene_of(
+        "C4Dynamic\nSystem(a, \"A\")\nSystem(b, \"B\")\nSystem(c, \"C\")\nRel(a, b, \"asks\")\nRel_U(c, a, \"tells\")\n",
+    );
+    let xml = read_xml(&scene.to_svg()).unwrap();
+    assert!(xml.text.contains("1: asks") && xml.text.contains("2: tells"));
+    let boxes = boxes_of(&scene, Role::Node);
+    let at = |name: &str| boxes.iter().find(|(n, _)| n == name).unwrap().1;
+    assert!(at("c").y > at("a").y + at("a").h);
+
+    // The edges: nothing, bare things, empty frames, all directions.
+    for body in [
+        "",
+        r#""elements":[{"id":"a","type":"person"}],"boundaries":[{"id":"b"}]"#,
+        r#""level":"dynamic","elements":[{"id":"a","type":"system"}],"relations":[{"from":"a","to":"a"}]"#,
+        r#""level":"deployment","direction":"LR","elements":[{"id":"a","type":"component","shape":"queue","style":{"fill":"none","stroke":{"thickness":100}}}],"boundaries":[{"id":"n","deployment":true,"members":["a"]},{"id":"m","link":"javascript:alert(1)"}],"relations":[{"from":"n","to":"m","both_ways":true,"towards":"back"}]"#,
+    ] {
+        let src = format!(r#"{{"iteru":1,"kind":"c4",{body}}}"#).replace(",}", "}");
         let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
         let scene = iteru::render(&doc, &limits).unwrap();
         let svg = scene.to_svg();

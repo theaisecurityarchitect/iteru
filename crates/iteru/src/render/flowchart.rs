@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use super::draw::{
-    Look, arrow_head, clip_end, clip_start, cross_head, ellipse_points, line_path, polygon,
-    rect_points, safe_link, shorten_end,
+    Look, arrow_head, clip_end, clip_start, cross_head, ellipse_points, frame_title, line_path,
+    polygon, rect_points, safe_link, shorten_end,
 };
 use crate::error::Result;
 use crate::geom::{Point, Rect};
@@ -25,7 +25,7 @@ pub(crate) fn dir_of(d: Direction) -> Dir {
 }
 
 /// The size of a node of a shape around a text of a size.
-fn node_size(shape: NodeShape, tw: f64, th: f64, pad: f64) -> (f64, f64) {
+pub(super) fn node_size(shape: NodeShape, tw: f64, th: f64, pad: f64) -> (f64, f64) {
     let w = tw + 2.0 * pad;
     let h = th + 2.0 * pad;
     match shape {
@@ -61,14 +61,19 @@ fn node_size(shape: NodeShape, tw: f64, th: f64, pad: f64) -> (f64, f64) {
     }
 }
 
-fn cylinder_ry(w: f64) -> f64 {
+pub(super) fn cylinder_ry(w: f64) -> f64 {
     let rx = w / 2.0;
     rx / (2.5 + w / 50.0)
 }
 
 /// Draws the outline of a node into `out` and returns a closed shape with
 /// straight sides that edges are cut at.
-fn draw_node(shape: NodeShape, r: &Rect, look: &Look, out: &mut Vec<Item>) -> Vec<Point> {
+pub(super) fn draw_node(
+    shape: NodeShape,
+    r: &Rect,
+    look: &Look,
+    out: &mut Vec<Item>,
+) -> Vec<Point> {
     let c = r.center();
     let (x, y, w, h) = (r.x, r.y, r.w, r.h);
     match shape {
@@ -493,6 +498,7 @@ pub(crate) fn draw(
         }
         d
     };
+    let mut label_items: Vec<Item> = Vec::new();
     let mut order: Vec<usize> = (0..f.subgraphs.len()).collect();
     order.sort_by_key(|i| depth_of(n + *i));
     for i in order {
@@ -504,9 +510,18 @@ pub(crate) fn draw(
             look.fill,
             look.stroke.clone(),
         ))];
-        sub_blocks[i].draw_centered(
+        let (w, h) = (sub_blocks[i].width, sub_blocks[i].height);
+        let ground = look.fill.unwrap_or(theme.background);
+        frame_title(
+            &placed,
+            &g,
+            n + i,
+            (w, h),
+            r.y + 6.0,
+            ground,
             &mut items,
-            Point::new(r.center().x, r.y + 6.0 + sub_blocks[i].height / 2.0),
+            &mut label_items,
+            |x, out| sub_blocks[i].draw_centered(out, Point::new(x, r.y + 6.0 + h / 2.0)),
         );
         out.push(Item::Group(Group {
             role: Role::Cluster,
@@ -543,7 +558,6 @@ pub(crate) fn draw(
         hulls.push(rect_points(&placed.nodes[n + i]));
     }
 
-    let mut label_items: Vec<Item> = Vec::new();
     for (ei, e) in f.edges.iter().enumerate() {
         let route = &placed.edges[ei];
         if e.line == EdgeLine::Invisible || route.points.len() < 2 {

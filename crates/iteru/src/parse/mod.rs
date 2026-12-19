@@ -11,6 +11,7 @@ use crate::limits::Limits;
 use crate::model::{Document, Meta};
 use crate::validate;
 
+mod c4;
 mod class;
 mod er;
 mod flowchart;
@@ -733,11 +734,11 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("journey", Some("journey")),
     ("gitGraph", Some("gitgraph")),
     ("requirementDiagram", Some("requirement")),
-    ("C4Context", None),
-    ("C4Container", None),
-    ("C4Component", None),
-    ("C4Dynamic", None),
-    ("C4Deployment", None),
+    ("C4Context", Some("c4")),
+    ("C4Container", Some("c4")),
+    ("C4Component", Some("c4")),
+    ("C4Dynamic", Some("c4")),
+    ("C4Deployment", Some("c4")),
     ("sankey", Some("sankey")),
     ("sankey-beta", Some("sankey")),
     ("block", None),
@@ -801,6 +802,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("journey"))) => journey::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("packet"))) => packet::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("kanban"))) => kanban::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("c4"))) => c4::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("requirement"))) => {
             requirement::parse(&mut c, &mut meta, limits, &mut marks)?
         }
@@ -812,7 +814,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph and requirementDiagram",
+                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
                     ),
             ));
         }

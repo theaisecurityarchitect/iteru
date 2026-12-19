@@ -27,7 +27,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 ## 2. Layout
 - [x] Layered layout with few crossings, in all four directions, with nested subgraphs, cycles and self-loops
 - [ ] Subgraphs with their own direction (read, not yet used by the layout)
-- [ ] Edges that keep clear of the titles of subgraphs
+- [x] Titles of subgraphs, namespaces, states and boundaries that keep clear of the edges, or cover them where there is no room
 - [x] Edges that leave a rank straight, each at a place of its own on the side of its node, so that they do not run through neighbours or the frames beside them
 - [x] Several edges from a node to itself, each with a loop and a label of its own
 - [x] Curved edges (`basis`) and labels on edges with room of their own
@@ -59,7 +59,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] User journey: steps with scores as faces, the people of each step with a legend, sections
 - [x] Git graph: commits, branches with their order, merges, picked commits, tags and the three kinds of commit; left to right, down and up; steps that cannot be done are refused
 - [x] Requirement diagram: the six types of requirement, elements, the seven relations, directions, classes and styles
-- [ ] C4 diagrams
+- [x] C4 diagrams: the five levels, people, systems, containers and components as boxes, databases and queues, nested boundaries, deployment nodes, relations with technology, numbered relations in dynamic diagrams, styles
 - [x] Sankey diagram: flows as bands as wide as their amounts, things in columns by the order of the flows, four ways to align them, names with amounts that keep clear of each other
 - [ ] Block diagram
 - [x] Packet diagram: fields by their bits or by their length, rows of bits with their numbers, texts fitted to their field, sizes and colours from the settings

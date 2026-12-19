@@ -2,8 +2,9 @@
 //! through points, arrowheads and where a line meets an outline.
 
 use crate::geom::{Color, Point, Rect};
+use crate::layout::layered::{Graph, Placed};
 use crate::model::Style;
-use crate::scene::{Geom, Item, PathBuilder, Seg, Shape, Stroke};
+use crate::scene::{Geom, Group, Item, PathBuilder, Seg, Shape, Stroke};
 use crate::theme::Curve;
 
 /// How a box looks once theme, classes and its own style are put together.
@@ -157,6 +158,41 @@ fn crossing(poly: &[Point], a: Point, b: Point) -> Option<Point> {
         }
     }
     best.map(|(_, p)| p)
+}
+
+/// Draws the title of frame `i` of a graph, `size` wide and high, with its
+/// top at `y`. It goes into `items` where no line runs through it. If there
+/// is no such place, it goes into `over`, which is drawn above the lines, on
+/// a ground of its own.
+#[allow(clippy::too_many_arguments)]
+pub fn frame_title(
+    placed: &Placed,
+    g: &Graph,
+    i: usize,
+    size: (f64, f64),
+    y: f64,
+    ground: Color,
+    items: &mut Vec<Item>,
+    over: &mut Vec<Item>,
+    paint: impl FnOnce(f64, &mut Vec<Item>),
+) {
+    let (w, h) = size;
+    if let Some(x) = placed.title_x(g, i, w, y, y + h) {
+        paint(x, items);
+        return;
+    }
+    let x = placed.nodes[i].center().x;
+    let mut own = vec![Item::Shape(Shape::rect(
+        Rect::new(x - w / 2.0 - 3.0, y, w + 6.0, h),
+        0.0,
+        Some(ground.with_alpha(0.85)),
+        None,
+    ))];
+    paint(x, &mut own);
+    over.push(Item::Group(Group {
+        items: own,
+        ..Group::default()
+    }));
 }
 
 /// Cuts the start of a line off where it leaves a shape. The line starts

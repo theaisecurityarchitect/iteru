@@ -10,7 +10,7 @@ The rules are the same everywhere:
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
   `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
   `kanban`, `treemap`, `sankey`, `mindmap`,
-  `gitgraph` or `requirement`.
+  `gitgraph`, `requirement` or `c4`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -36,7 +36,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap` and `gitGraph`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph` and `c4`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -886,6 +886,68 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   `id`, `text`, `risk` and `verifymethod`, or `type` and `docref` for an
   `element`. A relation is `a - satisfies -> b` or `b <- satisfies - a`.
   `direction`, `classDef`, `class`, `style` and `name:::class` work too.
+
+## C4 diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "c4",
+  "level": "container",
+  "title": "Shop",
+  "elements": [
+    {"id": "buyer", "type": "person", "label": "Buyer"},
+    {
+      "id": "web",
+      "type": "container",
+      "label": "Web shop",
+      "technology": "Rust",
+      "description": "Shows the goods and takes orders."
+    },
+    {"id": "db", "type": "container", "shape": "db", "label": "Orders"},
+    {"id": "bank", "type": "system", "external": true, "label": "Bank"}
+  ],
+  "boundaries": [
+    {"id": "shop", "label": "Shop", "type": "System", "members": ["web", "db"]}
+  ],
+  "relations": [
+    {"from": "buyer", "to": "web", "label": "Orders", "technology": "HTTPS"},
+    {"from": "web", "to": "db", "label": "Stores"},
+    {"from": "web", "to": "bank", "label": "Collects the money"}
+  ]
+}
+```
+
+- `level` is `context`, `container`, `component`, `dynamic` or
+  `deployment`. It changes only one thing: the relations of a `dynamic`
+  diagram are numbered in their order. Any element may stand at any level.
+- An element has an `id` and a `type`: `person`, `system`, `container` or
+  `component`. Its `shape` is `box`, `db` (a cylinder) or `queue` (a lying
+  cylinder). `external` says that it is not part of what the diagram is
+  about and makes it grey. `label`, `technology` and `description` are its
+  texts, `link` is kept as data, `style` is as in a flowchart.
+- A boundary is a dashed frame around its `members`, which are elements or
+  other boundaries. Its `type` is any text and stands in brackets. With
+  `"deployment": true` it is a node that things run on, with a solid frame.
+- A relation runs `from` one thing `to` another, boundaries included, and may
+  have a `label` and a `technology`. `both_ways` gives it two heads.
+  `"towards": "back"` places its end before its start. Its `description` is
+  kept but not drawn. In its `style`, `color` is for the text and `stroke`
+  for the line.
+- `direction` is `TB` unless it says otherwise.
+- The settings in the group `c4` are `width` (216, where texts are broken),
+  `c4ShapeMargin` (50, between things side by side), `c4BoundaryMargin` (60,
+  between rows) and the colours such as `person_bg_color`,
+  `external_system_bg_color` and `container_border_color`.
+- From Mermaid text, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`
+  or `C4Deployment` starts the diagram. The calls are the known ones:
+  `Person`, `System`, `Container` and `Component` with `Db`, `Queue` and
+  `_Ext` behind them, the boundaries and `Deployment_Node` with `{ ... }`,
+  `Rel`, `BiRel`, `Rel_Back`, `UpdateElementStyle`, `UpdateBoundaryStyle`
+  and `UpdateRelStyle`. The layout finds its own places: `Rel_U` and
+  `Rel_Back` put the end above the start, but `Rel_L`, `Rel_R`, `Rel_D`,
+  the offsets of `UpdateRelStyle` and `UpdateLayoutConfig` change nothing.
+  Sprites and tags are left out.
 
 ## The scene
 

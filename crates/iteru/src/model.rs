@@ -1884,6 +1884,179 @@ pub struct Requirements {
 }
 
 // ---------------------------------------------------------------------------
+// C4 diagram
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// How near a C4 diagram looks.
+    #[derive(Default)]
+    pub enum C4Level {
+        /// Systems and the people who use them.
+        #[default]
+        Context = "context" | "C4Context",
+        /// The containers a system is made of.
+        Container = "container" | "C4Container",
+        /// The components a container is made of.
+        Component = "component" | "C4Component",
+        /// Steps in their order: the relations are numbered.
+        Dynamic = "dynamic" | "C4Dynamic",
+        /// What runs where.
+        Deployment = "deployment" | "C4Deployment",
+    }
+}
+
+string_enum! {
+    /// What an element of a C4 diagram is.
+    pub enum C4Type {
+        /// A person.
+        Person = "person",
+        /// A software system.
+        System = "system",
+        /// Something that runs: an application, a store of data.
+        Container = "container",
+        /// A part of a container.
+        Component = "component",
+    }
+}
+
+string_enum! {
+    /// The outline of an element of a C4 diagram.
+    #[derive(Default)]
+    pub enum C4Shape {
+        /// A box.
+        #[default]
+        Box = "box",
+        /// A cylinder: a store of data.
+        Db = "db" | "database",
+        /// A lying cylinder: a queue of messages.
+        Queue = "queue",
+    }
+}
+
+string_enum! {
+    /// Where the second end of a relation should stand.
+    #[derive(Default)]
+    pub enum C4Towards {
+        /// Where the layout puts it, which is further on.
+        #[default]
+        Any = "any",
+        /// Before the first one: above it where the diagram runs down.
+        Back = "back" | "up",
+    }
+}
+
+/// An element of a C4 diagram.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct C4Element {
+    /// The name relations use.
+    pub id: String,
+    /// What it is.
+    #[serde(rename = "type")]
+    pub ty: C4Type,
+    /// The outline.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub shape: C4Shape,
+    /// Whether it lies outside of what the diagram is about.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub external: bool,
+    /// The heading. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// What it is made with, shown in brackets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technology: Option<String>,
+    /// What it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// A link. It is data: Iteru never opens it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// Its own style.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// A frame around elements and other frames: a boundary, or a node things
+/// are deployed on.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct C4Boundary {
+    /// The name relations and other boundaries use.
+    pub id: String,
+    /// The heading. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// What it is, shown in brackets, such as `System`.
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub ty: Option<String>,
+    /// Whether it is a node that things are deployed on.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub deployment: bool,
+    /// What it is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// A link. It is data: Iteru never opens it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// The names of the elements and boundaries in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    /// Its own style.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// A relation between two elements or boundaries.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct C4Relation {
+    /// Where it starts.
+    pub from: String,
+    /// Where it leads.
+    pub to: String,
+    /// What it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// What it is made with, shown in brackets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technology: Option<String>,
+    /// More about it. It is kept but not drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Whether it leads both ways.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub both_ways: bool,
+    /// Where the second end should stand.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub towards: C4Towards,
+    /// Its own style: `color` for the text, `stroke` for the line.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// A C4 diagram: software systems and what they are made of.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct C4 {
+    /// How near the diagram looks.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub level: C4Level,
+    /// The direction of layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    /// The elements.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<C4Element>,
+    /// The boundaries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boundaries: Vec<C4Boundary>,
+    /// The relations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relations: Vec<C4Relation>,
+}
+
+// ---------------------------------------------------------------------------
 // Sankey diagram
 // ---------------------------------------------------------------------------
 
@@ -2171,6 +2344,8 @@ pub enum Diagram {
     GitGraph(GitGraph),
     /// A requirement diagram.
     Requirement(Requirements),
+    /// A C4 diagram.
+    C4(C4),
 }
 
 /// The kinds of diagram as named in JSON.
@@ -2194,6 +2369,7 @@ pub const KINDS: &[&str] = &[
     "mindmap",
     "gitgraph",
     "requirement",
+    "c4",
 ];
 
 impl Diagram {
@@ -2219,6 +2395,7 @@ impl Diagram {
             Self::Mindmap(_) => "mindmap",
             Self::GitGraph(_) => "gitgraph",
             Self::Requirement(_) => "requirement",
+            Self::C4(_) => "c4",
         }
     }
 }

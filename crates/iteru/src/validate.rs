@@ -20,6 +20,15 @@ const MAX_PROBLEMS: usize = 20;
 /// A field by its key.
 type Named<'a, T> = (&'static str, &'a T);
 
+/// What frames, their members and the lines are called in a kind of diagram.
+struct Nesting {
+    groups: &'static str,
+    group: &'static str,
+    member: &'static str,
+    links: &'static str,
+    link: &'static str,
+}
+
 struct Checker<'a> {
     limits: &'a Limits,
     problems: Vec<Problem>,
@@ -181,100 +190,226 @@ impl Checker<'_> {
             self.style(&format!("/classes/{name}"), st);
         }
         self.style("/edge_style", &f.edge_style);
-        // Every node and subgraph is in at most one subgraph, and no
-        // subgraph is inside itself.
+        let groups: Vec<(&str, &[String])> = f
+            .subgraphs
+            .iter()
+            .map(|s| (s.id.as_str(), s.members.as_slice()))
+            .collect();
+        let links: Vec<(&str, &str)> = f
+            .edges
+            .iter()
+            .map(|e| (e.from.as_str(), e.to.as_str()))
+            .collect();
+        let words = Nesting {
+            groups: "subgraphs",
+            group: "subgraph",
+            member: "node or subgraph",
+            links: "edges",
+            link: "an edge",
+        };
+        self.nesting(&words, &groups, &links, &names)
+    }
+
+    /// Checks things in frames: everything is in at most one frame, no frame
+    /// is inside itself, and no line joins a frame with what is in it.
+    fn nesting(
+        &mut self,
+        words: &Nesting,
+        groups: &[(&str, &[String])],
+        links: &[(&str, &str)],
+        names: &HashSet<&str>,
+    ) -> Result<()> {
+        let Nesting { group, .. } = *words;
         let mut parent: HashMap<&str, usize> = HashMap::new();
-        for (i, s) in f.subgraphs.iter().enumerate() {
-            for (j, m) in s.members.iter().enumerate() {
+        for (i, (id, members)) in groups.iter().enumerate() {
+            Limits::check(
+                &format!("the number of members of a {group}"),
+                members.len(),
+                self.limits.max_nodes,
+            )?;
+            for (j, m) in members.iter().enumerate() {
+                let path = format!("/{}/{i}/members/{j}", words.groups);
                 if !names.contains(m.as_str()) {
-                    self.unknown(
-                        format!("/subgraphs/{i}/members/{j}"),
-                        "node or subgraph",
-                        m,
-                        &names,
-                    );
-                } else if m == &s.id {
+                    self.unknown(path, words.member, m, names);
+                } else if m == id {
                     self.problem(
-                        format!("/subgraphs/{i}/members/{j}"),
-                        "a subgraph cannot be a member of itself".into(),
+                        path,
+                        format!("a {group} cannot be a member of itself"),
                         None,
                     );
                 } else if let Some(prev) = parent.insert(m, i)
                     && prev != i
                 {
                     self.problem(
-                        format!("/subgraphs/{i}/members/{j}"),
+                        path,
                         format!(
-                            "\"{}\" is already in subgraph \"{}\"",
+                            "\"{}\" is already in {group} \"{}\"",
                             short(m),
-                            short(&f.subgraphs[prev].id)
+                            short(groups[prev].0)
                         ),
                         None,
                     );
                 }
             }
         }
-        for (i, s) in f.subgraphs.iter().enumerate() {
+        for (i, (id, _)) in groups.iter().enumerate() {
             let mut depth = 1;
-            let mut cur = s.id.as_str();
+            let mut cur = *id;
             while let Some(&p) = parent.get(cur) {
                 depth += 1;
-                if depth > f.subgraphs.len() + 1 {
+                if depth > groups.len() + 1 {
                     self.problem(
-                        format!("/subgraphs/{i}"),
-                        "subgraphs contain one another in a ring".into(),
+                        format!("/{}/{i}", words.groups),
+                        format!("{} contain one another in a ring", words.groups),
                         None,
                     );
                     break;
                 }
-                cur = f.subgraphs[p].id.as_str();
+                cur = groups[p].0;
             }
-            if depth <= f.subgraphs.len() + 1 {
-                Limits::check("the nesting of subgraphs", depth, l.max_depth)?;
+            if depth <= groups.len() + 1 {
+                Limits::check(
+                    &format!("the nesting of {}", words.groups),
+                    depth,
+                    self.limits.max_depth,
+                )?;
             }
         }
-        // An edge cannot join a subgraph with something inside it: there is
-        // no way to draw that.
+        // A line cannot join a frame with something inside it: there is no
+        // way to draw that.
         let inside = |inner: &str, outer: &str| {
             let mut cur = inner;
-            for _ in 0..=f.subgraphs.len() {
+            for _ in 0..=groups.len() {
                 match parent.get(cur) {
-                    Some(&p) if f.subgraphs[p].id == outer => return true,
-                    Some(&p) => cur = f.subgraphs[p].id.as_str(),
+                    Some(&p) if groups[p].0 == outer => return true,
+                    Some(&p) => cur = groups[p].0,
                     None => return false,
                 }
             }
             false
         };
-        for (i, e) in f.edges.iter().enumerate() {
-            if e.from != e.to && (inside(&e.from, &e.to) || inside(&e.to, &e.from)) {
+        let frames: HashSet<&str> = groups.iter().map(|(id, _)| *id).collect();
+        for (i, &(from, to)) in links.iter().enumerate() {
+            let path = || format!("/{}/{i}", words.links);
+            if from != to && (inside(from, to) || inside(to, from)) {
                 self.problem(
-                    format!("/edges/{i}"),
+                    path(),
                     format!(
-                        "an edge cannot join \"{}\" and \"{}\": one is inside the other",
-                        short(&e.from),
-                        short(&e.to)
+                        "{} cannot join \"{}\" and \"{}\": one is inside the other",
+                        words.link,
+                        short(from),
+                        short(to)
                     ),
-                    Some(
-                        "join the subgraph with something outside it, or two things inside it"
-                            .into(),
-                    ),
+                    Some(format!(
+                        "join the {group} with something outside it, or two things inside it"
+                    )),
                 );
             }
-            // Nor a subgraph with itself: the loop would have to hang on one
-            // of the nodes inside.
-            if e.from == e.to && f.subgraphs.iter().any(|s| s.id == e.from) {
+            // Nor a frame with itself: the loop would have to hang on one of
+            // the things inside.
+            if from == to && frames.contains(from) {
                 self.problem(
-                    format!("/edges/{i}"),
+                    path(),
                     format!(
-                        "an edge cannot join the subgraph \"{}\" with itself",
-                        short(&e.from)
+                        "{} cannot join the {group} \"{}\" with itself",
+                        words.link,
+                        short(from)
                     ),
-                    Some("join a node inside it with itself".into()),
+                    Some("join something inside it with itself".into()),
                 );
             }
         }
         Ok(())
+    }
+
+    fn c4(&mut self, d: &crate::model::C4) -> Result<()> {
+        let l = self.limits;
+        Limits::check(
+            "the number of elements and boundaries",
+            d.elements.len() + d.boundaries.len(),
+            l.max_nodes,
+        )?;
+        Limits::check("the number of relations", d.relations.len(), l.max_edges)?;
+        let mut names: HashSet<&str> = HashSet::new();
+        for (i, e) in d.elements.iter().enumerate() {
+            let path = format!("/elements/{i}");
+            self.id(&format!("{path}/id"), &e.id);
+            if !names.insert(&e.id) {
+                self.problem(
+                    path.clone(),
+                    format!("the name \"{}\" is used twice", short(&e.id)),
+                    None,
+                );
+            }
+            for (key, text) in [
+                ("label", &e.label),
+                ("technology", &e.technology),
+                ("description", &e.description),
+                ("link", &e.link),
+            ] {
+                self.opt_label(&format!("{path}/{key}"), text.as_ref())?;
+            }
+            self.style(&format!("{path}/style"), &e.style);
+        }
+        for (i, b) in d.boundaries.iter().enumerate() {
+            let path = format!("/boundaries/{i}");
+            self.id(&format!("{path}/id"), &b.id);
+            if !names.insert(&b.id) {
+                self.problem(
+                    path.clone(),
+                    format!("the name \"{}\" is used twice", short(&b.id)),
+                    None,
+                );
+            }
+            for (key, text) in [
+                ("label", &b.label),
+                ("type", &b.ty),
+                ("description", &b.description),
+                ("link", &b.link),
+            ] {
+                self.opt_label(&format!("{path}/{key}"), text.as_ref())?;
+            }
+            self.style(&format!("{path}/style"), &b.style);
+        }
+        for (i, r) in d.relations.iter().enumerate() {
+            let path = format!("/relations/{i}");
+            for (field, name) in [("from", &r.from), ("to", &r.to)] {
+                if !names.contains(name.as_str()) {
+                    self.unknown(
+                        format!("{path}/{field}"),
+                        "element or boundary",
+                        name,
+                        &names,
+                    );
+                }
+            }
+            for (key, text) in [
+                ("label", &r.label),
+                ("technology", &r.technology),
+                ("description", &r.description),
+            ] {
+                self.opt_label(&format!("{path}/{key}"), text.as_ref())?;
+            }
+            self.style(&format!("{path}/style"), &r.style);
+        }
+        let groups: Vec<(&str, &[String])> = d
+            .boundaries
+            .iter()
+            .map(|b| (b.id.as_str(), b.members.as_slice()))
+            .collect();
+        let links: Vec<(&str, &str)> = d
+            .relations
+            .iter()
+            .map(|r| (r.from.as_str(), r.to.as_str()))
+            .collect();
+        let words = Nesting {
+            groups: "boundaries",
+            group: "boundary",
+            member: "element or boundary",
+            links: "relations",
+            link: "a relation",
+        };
+        self.nesting(&words, &groups, &links, &names)
     }
 
     fn events(
@@ -1673,6 +1808,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::Mindmap(m) => c.mindmap(m)?,
         Diagram::GitGraph(g) => c.gitgraph(g, &doc.meta.config)?,
         Diagram::Requirement(r) => c.requirement(r)?,
+        Diagram::C4(d) => c.c4(d)?,
         Diagram::Gantt(g) => {
             let deadline = crate::limits::Deadline::start(limits.max_time);
             match crate::gantt::schedule(g, limits, &deadline) {

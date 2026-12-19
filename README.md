@@ -19,8 +19,8 @@ JSON.
 Iteru draws flowcharts, sequence diagrams, entity relationship diagrams,
 class diagrams, state diagrams, pie charts, Gantt charts, XY charts,
 quadrant charts, radar charts, timelines, user journeys, packet diagrams,
-kanban boards, treemaps, sankey diagrams, mind maps, git graphs and
-requirement diagrams.
+kanban boards, treemaps, sankey diagrams, mind maps, git graphs,
+requirement diagrams and C4 diagrams.
 The other kinds follow; what works is ticked in the
 [roadmap](docs/ROADMAP.md).
 

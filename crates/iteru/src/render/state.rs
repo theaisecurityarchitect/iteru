@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use super::draw::{
-    Look, arrow_head, clip_end, clip_start, ellipse_points, line_path, polygon, rect_points,
-    shorten_end,
+    Look, arrow_head, clip_end, clip_start, ellipse_points, frame_title, line_path, polygon,
+    rect_points, shorten_end,
 };
 use super::flowchart::dir_of;
 use crate::error::Result;
@@ -398,6 +398,7 @@ pub(crate) fn draw(
         }
         depth
     };
+    let mut label_items = Vec::new();
     let mut frames: Vec<usize> = (0..n).filter(|&i| g.nodes[i].cluster).collect();
     frames.sort_by_key(|&i| depth_of(i));
     for i in frames {
@@ -438,7 +439,19 @@ pub(crate) fn draw(
                     stroke.clone(),
                 )));
             }
-            blocks[i].draw_centered(&mut items, Point::new(r.center().x, r.y + band / 2.0));
+            let (w, h) = (blocks[i].width, blocks[i].height);
+            let ground = look.fill.unwrap_or(theme.background);
+            frame_title(
+                &placed,
+                &g,
+                i,
+                (w, h),
+                r.y + 5.0,
+                ground,
+                &mut items,
+                &mut label_items,
+                |x, out| blocks[i].draw_centered(out, Point::new(x, r.y + band / 2.0)),
+            );
         }
         out.push(Item::Group(Group {
             role: Role::Cluster,
@@ -467,7 +480,6 @@ pub(crate) fn draw(
         })
         .collect();
 
-    let mut label_items = Vec::new();
     for (ti, t) in d.transitions.iter().enumerate() {
         let route = &placed.edges[ti];
         let (Some(&a), Some(&b)) = (index.get(t.from.as_str()), index.get(t.to.as_str())) else {

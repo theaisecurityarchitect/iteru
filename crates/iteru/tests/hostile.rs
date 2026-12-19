@@ -29,6 +29,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/mindmap.mmd"),
     include_str!("fixtures/gitgraph.mmd"),
     include_str!("fixtures/requirement.mmd"),
+    include_str!("fixtures/c4.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -673,6 +674,15 @@ fn mutated_diagrams_do_no_harm() {
         "mindmap\n",
         "gitGraph\n",
         "requirementDiagram\n",
+        "C4Context\n",
+        "C4Deployment\n",
+        "Person(a, \"A\")\n",
+        "ContainerQueue_Ext(q, $label=\"",
+        "Boundary(b, \"B\") {\n",
+        "Deployment_Node(n, \"N\", \"x\")",
+        "BiRel(a, b, \"x\")\n",
+        "Rel_Back(a, b)\n",
+        "UpdateElementStyle(a, $bgColor=\"red\")\n",
         "requirement a {\n",
         "element b { type: x }\n",
         "a - satisfies -> b\n",
@@ -2358,6 +2368,81 @@ fn requirement_diagrams_keep_to_the_limits() {
         ));
         if i > 0 {
             src.push_str(&format!("r{} - contains -> r{i}\n", i / 4));
+        }
+    }
+    // A picture, or an honest limit on its width.
+    let _ = survive(&src, &limits);
+}
+
+#[test]
+fn c4_diagrams_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_edges: 1,
+        max_label_chars: 10,
+        max_depth: 2,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("C4Context\n{body}"), &few);
+    is_limit(
+        read("System(a)\nBoundary(b) {\n}\nSystem(c)"),
+        "elements and boundaries",
+    );
+    is_limit(read("System(a)\nRel(a, a)\nRel(a, a)"), "relations");
+    let long = "x".repeat(11);
+    for place in ["", "\"a\", "] {
+        is_limit(read(&format!("System(a, {place}\"{long}\")")), "length of");
+    }
+    let deep = Limits {
+        max_depth: 2,
+        ..Limits::default()
+    };
+    is_limit(
+        draw(
+            "C4Context\nBoundary(a) {\nBoundary(b) {\nBoundary(c) {\n}\n}\n}",
+            &deep,
+        ),
+        "nesting",
+    );
+
+    let limits = Limits::default();
+    let refused = |src: &str, word: &str| {
+        let e = iteru::read(src, &limits).map(|_| ()).expect_err(src);
+        assert!(e.to_string().contains(word), "{src}: {e}");
+    };
+    for (body, word) in [
+        (r#""elements":[{"id":"a"}]"#, "type"),
+        (
+            r#""elements":[{"id":"a","type":"cat"}]"#,
+            "/elements/0/type",
+        ),
+        (
+            r#""elements":[{"id":"a","type":"system"}],"boundaries":[{"id":"a"}]"#,
+            "used twice",
+        ),
+        (
+            r#""boundaries":[{"id":"a","members":["x"]}]"#,
+            "/boundaries/0/members/0",
+        ),
+        (
+            r#""boundaries":[{"id":"a","members":["b"]},{"id":"b","members":["a"]}]"#,
+            "/boundaries/",
+        ),
+        (
+            r#""elements":[{"id":"a","type":"system"}],"boundaries":[{"id":"b","members":["a"]}],"relations":[{"from":"a","to":"b"}]"#,
+            "/relations/0",
+        ),
+    ] {
+        refused(&format!(r#"{{"iteru":1,"kind":"c4",{body}}}"#), word);
+    }
+
+    let mut src = String::from("C4Container\n");
+    for i in 0..300 {
+        src.push_str(&format!(
+            "Container(c{i}, \"C\", \"t\", \"What it does\")\n"
+        ));
+        if i > 0 {
+            src.push_str(&format!("Rel(c{}, c{i}, \"uses\")\n", i / 4));
         }
     }
     // A picture, or an honest limit on its width.

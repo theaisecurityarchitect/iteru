@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::draw::{
-    Look, clip_end, clip_start, flatten, line_path, open_head, point_along, polygon,
+    Look, clip_end, clip_start, flatten, frame_title, line_path, open_head, point_along, polygon,
     polyline_length, rect_points, safe_link, shorten_end,
 };
 use super::flowchart::dir_of;
@@ -351,6 +351,7 @@ pub(crate) fn draw(
         }
         depth
     };
+    let mut label_items = Vec::new();
     let mut order: Vec<usize> = (0..d.namespaces.len()).collect();
     order.sort_by_key(|i| depth_of(space_at + *i));
     for i in order {
@@ -361,9 +362,17 @@ pub(crate) fn draw(
             Some(theme.cluster_bkg),
             Some(Stroke::new(theme.cluster_border, 1.0)),
         ))];
-        titles[i].draw_centered(
+        let (w, h) = (titles[i].width, titles[i].height);
+        frame_title(
+            &placed,
+            &g,
+            space_at + i,
+            (w, h),
+            r.y + 6.0,
+            theme.cluster_bkg,
             &mut items,
-            Point::new(r.center().x, r.y + 6.0 + titles[i].height / 2.0),
+            &mut label_items,
+            |x, out| titles[i].draw_centered(out, Point::new(x, r.y + 6.0 + h / 2.0)),
         );
         out.push(Item::Group(Group {
             role: Role::Cluster,
@@ -373,7 +382,6 @@ pub(crate) fn draw(
         }));
     }
 
-    let mut label_items = Vec::new();
     for (ri, r) in d.relations.iter().enumerate() {
         let route = &placed.edges[ri];
         let (Some(&a), Some(&b)) = (index.get(r.from.as_str()), index.get(r.to.as_str())) else {

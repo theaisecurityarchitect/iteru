@@ -132,6 +132,84 @@ pub struct Placed {
     pub height: f64,
 }
 
+impl Placed {
+    /// The middle of a title of width `w` in the frame of cluster `i`, in the
+    /// band from `top` down to `bottom`: the place nearest to the middle of
+    /// the frame where no line runs through it. Nothing if there is none.
+    pub fn title_x(&self, g: &Graph, i: usize, w: f64, top: f64, bottom: f64) -> Option<f64> {
+        const AIR: f64 = 5.0;
+        let r = self.nodes[i];
+        let mid = r.center().x;
+        if w <= 0.0 {
+            return Some(mid);
+        }
+        let least = (r.x + w / 2.0 + AIR).min(mid);
+        let most = (r.right() - w / 2.0 - AIR).max(mid);
+        // Where the middle of the title must not be.
+        let mut taken: Vec<(f64, f64)> = Vec::new();
+        let mut block = |a: Point, b: Point| {
+            let (a, b) = if a.y <= b.y { (a, b) } else { (b, a) };
+            if b.y < top || a.y > bottom {
+                return;
+            }
+            let at = |y: f64| {
+                if b.y - a.y < 1e-9 {
+                    a.x
+                } else {
+                    a.x + (b.x - a.x) * ((y - a.y) / (b.y - a.y)).clamp(0.0, 1.0)
+                }
+            };
+            let (p, q) = if b.y - a.y < 1e-9 {
+                (a.x, b.x)
+            } else {
+                (at(top), at(bottom))
+            };
+            let (p, q) = (p.min(q), p.max(q));
+            if q >= r.x && p <= r.right() {
+                taken.push((p - w / 2.0 - AIR, q + w / 2.0 + AIR));
+            }
+        };
+        for (e, route) in g.edges.iter().zip(&self.edges) {
+            // A line to the frame itself ends at its outline.
+            if e.from == i || e.to == i {
+                continue;
+            }
+            let p = &route.points;
+            for s in p.windows(2) {
+                block(s[0], s[1]);
+            }
+            // The rounded line cuts the corners.
+            for s in p.windows(3) {
+                let near = |k: usize| {
+                    Point::new((s[k].x + 2.0 * s[1].x) / 3.0, (s[k].y + 2.0 * s[1].y) / 3.0)
+                };
+                block(near(0), near(2));
+            }
+        }
+        taken.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut best: Option<f64> = None;
+        let mut offer = |x: f64| {
+            if best.is_none_or(|b| (x - mid).abs() < (b - mid).abs()) {
+                best = Some(x);
+            }
+        };
+        let mut free = least;
+        for (a, b) in taken {
+            if a >= free {
+                offer(mid.clamp(free, a.min(most)));
+            }
+            free = free.max(b);
+            if free > most {
+                break;
+            }
+        }
+        if free <= most {
+            offer(mid.clamp(free, most));
+        }
+        best
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Real(usize),
@@ -1588,6 +1666,37 @@ mod tests {
         let back = &p.edges[2].points;
         assert!(back.first().unwrap().y > back.last().unwrap().y);
         assert_eq!(p.edges[3].points.len(), 6);
+    }
+
+    #[test]
+    fn titles_of_frames_keep_clear_of_lines() {
+        // 0 above, 1 and then 2 in the frame 3, which 2 makes wide.
+        let mut nodes = vec![node(60.0, 30.0); 3];
+        nodes[2].w = 200.0;
+        nodes.push(Node {
+            cluster: true,
+            title_w: 40.0,
+            title_h: 20.0,
+            ..Node::default()
+        });
+        nodes[1].parent = Some(3);
+        nodes[2].parent = Some(3);
+        let g = graph(nodes, vec![edge(0, 1), edge(1, 2)], Dir::Tb);
+        let p = run(&g);
+        let r = p.nodes[3];
+        let line = p.nodes[1].center().x;
+        let x = p.title_x(&g, 3, 40.0, r.y + 6.0, r.y + 26.0).unwrap();
+        assert!((x - line).abs() >= 24.9, "{x} {line}");
+        assert!(x - 20.0 >= r.x && x + 20.0 <= r.right());
+        // A title as wide as the frame has no such place.
+        let x = p.title_x(&g, 3, r.w, r.y + 6.0, r.y + 26.0);
+        assert_eq!(x, None);
+        // Without a line it stands in the middle.
+        let g = graph(g.nodes.clone(), Vec::new(), Dir::Tb);
+        let p = run(&g);
+        let r = p.nodes[3];
+        let x = p.title_x(&g, 3, 40.0, r.y + 6.0, r.y + 26.0);
+        assert_eq!(x, Some(r.center().x));
     }
 
     #[test]

@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    ClassDiagram, Diagram, Document, Er, FORMAT_VERSION, Flowchart, Gantt, GitGraph, Journey,
+    C4, ClassDiagram, Diagram, Document, Er, FORMAT_VERSION, Flowchart, Gantt, GitGraph, Journey,
     KINDS, Kanban, Meta, Mindmap, Packet, Pie, Quadrant, Radar, Requirements, Sankey, Sequence,
     StateDiagram, Timeline, Treemap, XyChart,
 };
@@ -308,6 +308,7 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         "mindmap" => Diagram::Mindmap(decode::<Mindmap>(rest)?),
         "gitgraph" => Diagram::GitGraph(decode::<GitGraph>(rest)?),
         "requirement" => Diagram::Requirement(decode::<Requirements>(rest)?),
+        "c4" => Diagram::C4(decode::<C4>(rest)?),
         other => {
             let shown: String = other.chars().take(40).collect();
             return Err(Error::input(
@@ -368,6 +369,7 @@ pub fn to_json(doc: &Document) -> String {
         Diagram::Mindmap(d) => write(doc, d),
         Diagram::GitGraph(d) => write(doc, d),
         Diagram::Requirement(d) => write(doc, d),
+        Diagram::C4(d) => write(doc, d),
     }
 }
 
@@ -434,6 +436,7 @@ pub fn schema() -> String {
         kind_schema::<Mindmap>("mindmap", &mut defs),
         kind_schema::<GitGraph>("gitgraph", &mut defs),
         kind_schema::<Requirements>("requirement", &mut defs),
+        kind_schema::<C4>("c4", &mut defs),
     ];
     let root = json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
