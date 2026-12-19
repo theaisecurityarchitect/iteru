@@ -1,0 +1,35 @@
+---
+title: Answering a bug report
+---
+agentflow TB
+  report["Bug report"]@{ shape: input }
+  global
+    manual["Style guide"]@{ shape: refdoc }
+  end
+  flow research["Research"]
+    read["Read the code"]@{ shape: task, model: "large", description: "Finds the place" }
+    search["Search issues"]@{ shape: tool, connectorRef: "github.search" }
+    read --> search
+  end
+  flow repair["Repair"]
+    write["Write the fix"]
+    flow checks["Checks"]
+      test["Run tests"]@{ shape: tool }
+      lint["Lint"]@{ shape: tool }
+      test --> lint
+    end
+    write --> test
+    write -.- manual
+  end
+  good{"All green?"}
+  ship["Open a pull request"]@{ shape: action }
+  stop["Tell someone"]
+  connector github["GitHub API"]
+  github@{ protocol: "http" }
+  report --> read
+  search --> write
+  lint --> good
+  good -- yes --> ship
+  good -- no --> write
+  ship --x stop
+  search -.- github

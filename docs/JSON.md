@@ -10,7 +10,7 @@ The rules are the same everywhere:
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
   `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
   `kanban`, `treemap`, `sankey`, `mindmap`,
-  `gitgraph`, `requirement`, `c4`, `block`, `architecture`, `treeview`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley`, `railroad` or `swimlane`.
+  `gitgraph`, `requirement`, `c4`, `block`, `architecture`, `treeview`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley`, `railroad`, `swimlane` or `agentflow`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -1282,6 +1282,41 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - From Mermaid text, `swimlane` or `swimlane-beta` starts the diagram. A node
   named in two lanes stays in the first; a lane that loses all its nodes this
   way is left out.
+
+## Agent flow
+
+```json
+{
+  "iteru": 1,
+  "kind": "agentflow",
+  "nodes": [
+    {"id": "ask", "type": "input", "label": "Question"},
+    {"id": "think", "label": "Think", "data": {"model": "large"}},
+    {"id": "find", "type": "tool", "label": "Search"}
+  ],
+  "edges": [
+    {"from": "ask", "to": "think"},
+    {"from": "think", "to": "find"}
+  ],
+  "flows": [{"id": "work", "label": "Work", "members": ["think", "find"]}]
+}
+```
+
+- The `type` of a node gives its shape: `task` (default), `tool`, `input`,
+  `decision`, `refdoc`, `action` or `connector`. `shape` names another one of
+  the [flowchart](#flowchart).
+- `data` holds whatever else there is to say about a node or a flow. It is
+  kept and not drawn; a `description` becomes the text shown when pointing at
+  the node.
+- Edges are those of a flowchart. Usual are a plain arrow for what comes
+  next, `"line": "dotted", "arrow_end": "none"` for a look at something, and
+  `"arrow_end": "cross"` for the way of a failure.
+- `flows` are frames around their `members`. With `"collapsed": true` a flow
+  is one box, and edges to what is in it end there.
+- `direction`, `classes` and `edge_style` are as in a flowchart.
+- From Mermaid text, `agentflow` or `agentflow-beta` starts the diagram, with
+  `id["Text"]@{ shape: tool }`, `flow id["Text"]` … `end`, `global` … `end`,
+  `connector id["Text"]` and `id@{ view: "collapsed" }`.
 
 ## The scene
 

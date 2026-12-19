@@ -30,6 +30,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/gitgraph.mmd"),
     include_str!("fixtures/requirement.mmd"),
     include_str!("fixtures/c4.mmd"),
+    include_str!("fixtures/agentflow.mmd"),
     include_str!("fixtures/swimlane.mmd"),
     include_str!("fixtures/railroad.mmd"),
     include_str!("fixtures/wardley.mmd"),
@@ -728,6 +729,11 @@ fn mutated_diagrams_do_no_harm() {
         "a = sequence(terminal(\"x\")) ;\n",
         "a =/ 2*3b ;\n",
         "swimlane LR\n",
+        "agentflow\n",
+        "flow f[\"F\"]\n",
+        "global\n",
+        "connector c[\"C\"]@{ shape: tool, x: 1 }\n",
+        "f@{ view: \"collapsed\" }\n",
         "C4Context\n",
         "C4Deployment\n",
         "Person(a, \"A\")\n",
@@ -2969,4 +2975,47 @@ fn swimlanes_keep_to_the_limits() {
         src.push_str(&format!("n{i} --> n{}\n", i + 1));
     }
     let _ = survive(&src, &Limits::default());
+}
+
+#[test]
+fn agent_flows_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_edges: 1,
+        max_depth: 1,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("agentflow\n{body}"), &few);
+    is_limit(read("a --> b --> c"), "nodes");
+    is_limit(read("a --> b\nb --> a"), "edges");
+    is_limit(read("flow a\nflow b\nend\nend"), "nesting");
+    is_limit(read("global\nglobal\nend\nend"), "nesting");
+    all_refused(
+        "agentflow",
+        &[
+            (
+                r#""nodes":[{"id":"a"}],"edges":[{"from":"a","to":"b"}]"#,
+                "/edges/0/to",
+            ),
+            (
+                r#""nodes":[{"id":"a"}],"flows":[{"id":"a"}]"#,
+                "/flows/0/id",
+            ),
+            (
+                r#""flows":[{"id":"a","members":["b"]},{"id":"b","members":["a"]}]"#,
+                "/flows/",
+            ),
+            (r#""nodes":[{"id":"a","type":"tsk"}]"#, "/nodes/0/type"),
+        ],
+    );
+    // Many folded parts, one in another.
+    let mut src = String::from("agentflow\n");
+    for i in 0..30 {
+        src.push_str(&format!("flow f{i}\nn{i}\n"));
+    }
+    src.push_str(&"end\n".repeat(30));
+    for i in 0..30 {
+        src.push_str(&format!("f{i}@{{ view: collapsed }}\nn{i} --> m{i}\n"));
+    }
+    assert!(survive(&src, &Limits::default()).is_some());
 }

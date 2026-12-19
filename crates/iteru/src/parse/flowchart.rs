@@ -2,15 +2,18 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::{Cursor, accessibility, excerpt, loose_value};
 use crate::error::{Error, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    ArrowHead, Diagram, Direction, Edge, EdgeLine, Flowchart, Meta, Node, NodeShape, Style,
-    Subgraph,
+    AgentNodeType, ArrowHead, Diagram, Direction, Edge, EdgeLine, Flowchart, Meta, Node, NodeShape,
+    Style, Subgraph,
 };
+
+/// The frame of things that are in no subgraph.
+const GLOBAL: usize = usize::MAX;
 
 struct Frame {
     sub: usize,
@@ -28,7 +31,19 @@ pub(super) struct EdgeSpec {
     pub(super) label: Option<(String, bool)>,
 }
 
+/// What only an agent flow has.
+#[derive(Default)]
+pub(super) struct Agent {
+    /// What is written in `@{ … }`, by name.
+    pub(super) data: HashMap<String, Map<String, Value>>,
+    pub(super) connectors: HashSet<String>,
+    /// What is named between `global` and `end`: in no part of the flow.
+    pub(super) globals: HashSet<String>,
+}
+
 pub(super) struct Parser<'a, 'c> {
+    /// Set while an agent flow is read.
+    pub(super) agent: Option<Agent>,
     pub(super) c: &'c mut Cursor<'a>,
     limits: &'c Limits,
     pub(super) chart: Flowchart,
@@ -85,6 +100,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             pending_style: Vec::new(),
             pending_link: Vec::new(),
             pending_click: Vec::new(),
+            agent: None,
         }
     }
 
@@ -274,80 +290,12 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.node_mut(&id)?;
         self.mention(&id);
         if self.c.starts_with("@{") {
-            self.c.bump();
-            let map = self.attributes()?;
-            let mut shape = None;
-            if let Some(v) = map.get("shape") {
-                let name = v.as_str().unwrap_or_default();
-                match NodeShape::parse(name) {
-                    Some(s) => shape = Some(s),
-                    None => {
-                        return Err(Error::input(
-                            self.c
-                                .problem_at(
-                                    at,
-                                    format!(
-                                        "\"{}\" is not a shape this build draws",
-                                        excerpt(name)
-                                    ),
-                                )
-                                .hint_opt(suggest(name, NodeShape::NAMES.iter().copied())),
-                        ));
-                    }
-                }
-            }
-            let node = self.node_mut(&id)?;
-            if let Some(s) = shape {
-                node.shape = s;
-            }
-            if let Some(l) = map.get("label") {
-                let text = match l {
-                    Value::String(s) => s.clone(),
-                    other => other.to_string(),
-                };
-                let (text, md) = label_of(&text);
-                node.label = Some(text);
-                node.markdown = md;
-            }
+            self.properties(&id, at)?;
         } else {
-            const SHAPES: &[(&str, &[&str], &[NodeShape])] = &[
-                ("(((", &[")))"], &[NodeShape::DoubleCircle]),
-                ("((", &["))"], &[NodeShape::Circle]),
-                ("([", &["])"], &[NodeShape::Stadium]),
-                ("[[", &["]]"], &[NodeShape::Subroutine]),
-                ("[(", &[")]"], &[NodeShape::Cylinder]),
-                (
-                    "[/",
-                    &["/]", "\\]"],
-                    &[NodeShape::LeanRight, NodeShape::Trapezoid],
-                ),
-                (
-                    "[\\",
-                    &["\\]", "/]"],
-                    &[NodeShape::LeanLeft, NodeShape::InvTrapezoid],
-                ),
-                ("(", &[")"], &[NodeShape::Rounded]),
-                ("[", &["]"], &[NodeShape::Rect]),
-                ("{{", &["}}"], &[NodeShape::Hexagon]),
-                ("{", &["}"], &[NodeShape::Diamond]),
-                (">", &["]"], &[NodeShape::Odd]),
-            ];
-            for (open, closes, shapes) in SHAPES {
-                if self.c.starts_with(open) {
-                    let open_at = self.c.pos();
-                    self.c.eat(open);
-                    let (text, md, which) = self.bracket_text(open_at, open, closes)?;
-                    Limits::check(
-                        "the length of a label in characters",
-                        text.chars().count(),
-                        self.limits.max_label_chars,
-                    )?;
-                    let node = self.node_mut(&id)?;
-                    node.label = Some(text);
-                    node.markdown = md;
-                    node.shape = shapes[which];
-                    break;
-                }
+            self.brackets(&id)?;
+            // An agent flow has both.
+            if self.agent.is_some() && self.c.starts_with("@{") {
+                self.properties(&id, at)?;
             }
         }
         while self.c.eat(":::") {
@@ -361,6 +309,92 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
         }
         Ok(id)
+    }
+
+    /// Reads `@{ … }` behind the name of a node.
+    fn properties(&mut self, id: &str, at: usize) -> Result<()> {
+        self.c.bump();
+        let map = self.attributes()?;
+        let mut shape = None;
+        if let Some(v) = map.get("shape")
+            && !(self.agent.is_some() && v.as_str().and_then(AgentNodeType::parse).is_some())
+        {
+            let name = v.as_str().unwrap_or_default();
+            match NodeShape::parse(name) {
+                Some(s) => shape = Some(s),
+                None => {
+                    return Err(Error::input(
+                        self.c
+                            .problem_at(
+                                at,
+                                format!("\"{}\" is not a shape this build draws", excerpt(name)),
+                            )
+                            .hint_opt(suggest(name, NodeShape::NAMES.iter().copied())),
+                    ));
+                }
+            }
+        }
+        let node = self.node_mut(id)?;
+        if let Some(s) = shape {
+            node.shape = s;
+        }
+        if let Some(l) = map.get("label") {
+            let text = match l {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            let (text, md) = label_of(&text);
+            node.label = Some(text);
+            node.markdown = md;
+        }
+        if let Some(agent) = &mut self.agent {
+            agent.data.entry(id.to_string()).or_default().extend(map);
+        }
+        Ok(())
+    }
+
+    /// Reads the text of a node in the brackets that give its shape.
+    fn brackets(&mut self, id: &str) -> Result<()> {
+        const SHAPES: &[(&str, &[&str], &[NodeShape])] = &[
+            ("(((", &[")))"], &[NodeShape::DoubleCircle]),
+            ("((", &["))"], &[NodeShape::Circle]),
+            ("([", &["])"], &[NodeShape::Stadium]),
+            ("[[", &["]]"], &[NodeShape::Subroutine]),
+            ("[(", &[")]"], &[NodeShape::Cylinder]),
+            (
+                "[/",
+                &["/]", "\\]"],
+                &[NodeShape::LeanRight, NodeShape::Trapezoid],
+            ),
+            (
+                "[\\",
+                &["\\]", "/]"],
+                &[NodeShape::LeanLeft, NodeShape::InvTrapezoid],
+            ),
+            ("(", &[")"], &[NodeShape::Rounded]),
+            ("[", &["]"], &[NodeShape::Rect]),
+            ("{{", &["}}"], &[NodeShape::Hexagon]),
+            ("{", &["}"], &[NodeShape::Diamond]),
+            (">", &["]"], &[NodeShape::Odd]),
+        ];
+        for (open, closes, shapes) in SHAPES {
+            if self.c.starts_with(open) {
+                let open_at = self.c.pos();
+                self.c.eat(open);
+                let (text, md, which) = self.bracket_text(open_at, open, closes)?;
+                Limits::check(
+                    "the length of a label in characters",
+                    text.chars().count(),
+                    self.limits.max_label_chars,
+                )?;
+                let node = self.node_mut(id)?;
+                node.label = Some(text);
+                node.markdown = md;
+                node.shape = shapes[which];
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Reads nodes joined with `&`.
@@ -753,6 +787,12 @@ impl<'a, 'c> Parser<'a, 'c> {
                 Some("\"end\" closes a subgraph; a node cannot be called end"),
             );
         };
+        if frame.sub == GLOBAL {
+            if let Some(agent) = &mut self.agent {
+                agent.globals.extend(frame.mentioned);
+            }
+            return Ok(());
+        }
         let own = self.chart.subgraphs[frame.sub].id.clone();
         let mut members = Vec::new();
         let named = !frame.mentioned.is_empty();
@@ -833,6 +873,32 @@ impl<'a, 'c> Parser<'a, 'c> {
         if keyword(self, "subgraph") {
             return self.subgraph(start);
         }
+        if self.agent.is_some() {
+            if keyword(self, "flow") {
+                return self.subgraph(start);
+            }
+            if keyword(self, "global") {
+                Limits::check(
+                    "the nesting of subgraphs",
+                    self.stack.len() + 1,
+                    self.limits.max_depth,
+                )?;
+                self.stack.push(Frame {
+                    sub: GLOBAL,
+                    start,
+                    mentioned: Vec::new(),
+                    seen: HashSet::new(),
+                });
+                return self.end_of_statement();
+            }
+            if keyword(self, "connector") {
+                let id = self.node()?;
+                if let Some(agent) = &mut self.agent {
+                    agent.connectors.insert(id);
+                }
+                return self.end_of_statement();
+            }
+        }
         if keyword(self, "end") {
             self.end_subgraph()?;
             return self.end_of_statement();
@@ -846,8 +912,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                 );
             };
             match self.stack.last() {
-                Some(f) => self.chart.subgraphs[f.sub].direction = Some(dir),
-                None => self.chart.direction = dir,
+                Some(f) if f.sub != GLOBAL => {
+                    self.chart.subgraphs[f.sub].direction = Some(dir);
+                }
+                _ => self.chart.direction = dir,
             }
             return self.end_of_statement();
         }
@@ -1017,13 +1085,13 @@ impl<'a, 'c> Parser<'a, 'c> {
 
 pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Result<Diagram> {
     let _ = c.eat_word("flowchart-elk") || c.eat_word("flowchart") || c.eat_word("graph");
-    Ok(Diagram::Flowchart(body(c, meta, limits)?.finish()?))
+    Ok(Diagram::Flowchart(body(c, meta, limits, None)?.finish()?))
 }
 
 /// Reads a swimlane diagram: a flowchart whose outermost subgraphs are lanes.
 pub(super) fn parse_lanes(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Result<Diagram> {
     let _ = c.eat_word("swimlane-beta") || c.eat_word("swimlane");
-    let mut p = body(c, meta, limits)?;
+    let mut p = body(c, meta, limits, None)?;
     let robbed = std::mem::take(&mut p.robbed);
     let mut chart = p.finish()?;
     // A lane that lost all its nodes to lanes before it goes away, unless an
@@ -1052,6 +1120,7 @@ pub(super) fn body<'a, 'c>(
     c: &'c mut Cursor<'a>,
     meta: &mut Meta,
     limits: &'c Limits,
+    agent: Option<Agent>,
 ) -> Result<Parser<'a, 'c>> {
     c.skip_space();
     let mut chart = Flowchart::default();
@@ -1076,6 +1145,7 @@ pub(super) fn body<'a, 'c>(
         c.skip_space();
     }
     let mut p = Parser::new(c, limits, chart);
+    p.agent = agent;
     loop {
         // Statements end at line ends and semicolons.
         loop {

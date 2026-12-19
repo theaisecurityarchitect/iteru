@@ -968,6 +968,23 @@ impl Checker<'_> {
         self.flowchart(f)
     }
 
+    fn agentflow(&mut self, d: &crate::model::AgentFlow) -> Result<()> {
+        Limits::check(
+            "the number of nodes and flows",
+            d.nodes.len() + d.flows.len(),
+            self.limits.max_nodes,
+        )?;
+        let before = self.problems.len();
+        self.flowchart(&d.chart())?;
+        for p in &mut self.problems[before..] {
+            if let Some(rest) = p.path.strip_prefix("/subgraphs/") {
+                p.path = format!("/flows/{rest}");
+                p.message = p.message.replace("subgraph", "flow");
+            }
+        }
+        Ok(())
+    }
+
     fn c4(&mut self, d: &crate::model::C4) -> Result<()> {
         let l = self.limits;
         Limits::check(
@@ -2458,6 +2475,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::GitGraph(g) => c.gitgraph(g, &doc.meta.config)?,
         Diagram::Requirement(r) => c.requirement(r)?,
         Diagram::C4(d) => c.c4(d)?,
+        Diagram::AgentFlow(d) => c.agentflow(d)?,
         Diagram::Swimlane(d) => c.swimlane(d)?,
         Diagram::Railroad(d) => c.railroad(d)?,
         Diagram::Wardley(d) => c.wardley(d)?,

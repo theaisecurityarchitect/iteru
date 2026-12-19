@@ -2903,6 +2903,168 @@ pub struct Railroad {
 }
 
 // ---------------------------------------------------------------------------
+// Agent flow
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// What a step of an agent flow is.
+    #[derive(Default)]
+    pub enum AgentNodeType {
+        /// Work a model does.
+        #[default]
+        Task = "task",
+        /// Something that is called.
+        Tool = "tool",
+        /// What comes in from outside.
+        Input = "input",
+        /// A fork in the way.
+        Decision = "decision",
+        /// Something to look things up in.
+        Refdoc = "refdoc",
+        /// Something that changes the world.
+        Action = "action",
+        /// A service tools and actions use.
+        Connector = "connector",
+    }
+}
+
+/// A step of an agent flow.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentNode {
+    /// The name edges and flows use for it.
+    pub id: String,
+    /// What it is. Each type has a shape of its own.
+    #[serde(rename = "type", default, skip_serializing_if = "is_default")]
+    pub kind: AgentNodeType,
+    /// The text. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the label is Markdown.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub markdown: bool,
+    /// Another shape than the one of the type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<NodeShape>,
+    /// What else there is to say about it, such as `model`, `instruction` or
+    /// `params`. It is kept and not drawn; `description` is shown when
+    /// pointing at the step.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub data: Map<String, Value>,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Its own style.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// A part of an agent flow: a frame around steps and other parts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentPart {
+    /// The name edges and other parts use for it.
+    pub id: String,
+    /// The title. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the title is Markdown.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub markdown: bool,
+    /// The names of the steps and parts in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    /// Draws the part as one box, without what is in it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub collapsed: bool,
+    /// What else there is to say about it. It is kept and not drawn.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub data: Map<String, Value>,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Its own style.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// An agent flow: the steps of work that models and tools do.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentFlow {
+    /// The direction of flow.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub direction: Direction,
+    /// The steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<AgentNode>,
+    /// What follows what. A dotted line without an arrowhead is a look at
+    /// something, a line that ends in a cross the way of a failure.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edges: Vec<Edge>,
+    /// Parts of the flow in frames.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flows: Vec<AgentPart>,
+    /// Styles by class name. The class "default" applies to every step.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Style>,
+    /// Style of every edge.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub edge_style: Style,
+}
+
+impl AgentFlow {
+    /// The flow as a flowchart, with nothing folded.
+    pub(crate) fn chart(&self) -> Flowchart {
+        Flowchart {
+            direction: self.direction,
+            nodes: self
+                .nodes
+                .iter()
+                .map(|n| Node {
+                    id: n.id.clone(),
+                    label: n.label.clone(),
+                    markdown: n.markdown,
+                    shape: n.shape.unwrap_or(match n.kind {
+                        AgentNodeType::Task => NodeShape::Rounded,
+                        AgentNodeType::Tool => NodeShape::Subroutine,
+                        AgentNodeType::Input => NodeShape::LeanRight,
+                        AgentNodeType::Decision => NodeShape::Diamond,
+                        AgentNodeType::Refdoc => NodeShape::LinedDocument,
+                        AgentNodeType::Action => NodeShape::Hexagon,
+                        AgentNodeType::Connector => NodeShape::Stadium,
+                    }),
+                    classes: n.classes.clone(),
+                    style: n.style.clone(),
+                    link: None,
+                    tooltip: n
+                        .data
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                })
+                .collect(),
+            edges: self.edges.clone(),
+            subgraphs: self
+                .flows
+                .iter()
+                .map(|f| Subgraph {
+                    id: f.id.clone(),
+                    label: f.label.clone(),
+                    markdown: f.markdown,
+                    members: f.members.clone(),
+                    classes: f.classes.clone(),
+                    style: f.style.clone(),
+                    ..Subgraph::default()
+                })
+                .collect(),
+            classes: self.classes.clone(),
+            edge_style: self.edge_style.clone(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Sankey diagram
 // ---------------------------------------------------------------------------
 
@@ -3192,6 +3354,8 @@ pub enum Diagram {
     Requirement(Requirements),
     /// A C4 diagram.
     C4(C4),
+    /// An agent flow.
+    AgentFlow(AgentFlow),
     /// A flowchart in lanes: the outermost subgraphs lie side by side.
     Swimlane(Flowchart),
     /// A railroad diagram.
@@ -3236,6 +3400,7 @@ pub const KINDS: &[&str] = &[
     "gitgraph",
     "requirement",
     "c4",
+    "agentflow",
     "swimlane",
     "railroad",
     "wardley",
@@ -3272,6 +3437,7 @@ impl Diagram {
             Self::GitGraph(_) => "gitgraph",
             Self::Requirement(_) => "requirement",
             Self::C4(_) => "c4",
+            Self::AgentFlow(_) => "agentflow",
             Self::Swimlane(_) => "swimlane",
             Self::Railroad(_) => "railroad",
             Self::Wardley(_) => "wardley",

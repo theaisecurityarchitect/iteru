@@ -70,7 +70,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Kanban board: columns with tasks, ticket, person and priority of a task, links to tickets as data
 - [x] Treemap: tiles with areas by their values, groups in groups with their sums, classes, sizes from the settings
 - [ ] ZenUML
-- [ ] Agent flow
+- [x] Agent flow: types of steps, data on them, flows in flows, folded flows, connectors, global steps
 - [x] Cynefin: the five domains with their entries, transitions with texts
 - [x] Event modeling: frames in lanes, namespaces, data in frames and in blocks, edges as written or by what can be the cause
 - [x] Ishikawa (fishbone): causes of causes to any depth, bones above and below the spine

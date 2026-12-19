@@ -37,6 +37,7 @@ const EVENTMODELING: &str = include_str!("fixtures/eventmodeling.mmd");
 const WARDLEY: &str = include_str!("fixtures/wardley.mmd");
 const RAILROAD: &str = include_str!("fixtures/railroad.mmd");
 const SWIMLANE: &str = include_str!("fixtures/swimlane.mmd");
+const AGENTFLOW: &str = include_str!("fixtures/agentflow.mmd");
 const C4: &str = include_str!("fixtures/c4.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
@@ -62,6 +63,7 @@ const ALL: &[(&str, &str)] = &[
     ("gitgraph", GITGRAPH),
     ("requirement", REQUIREMENT),
     ("c4", C4),
+    ("agentflow", AGENTFLOW),
     ("swimlane", SWIMLANE),
     ("railroad", RAILROAD),
     ("wardley", WARDLEY),
@@ -474,8 +476,10 @@ fn schema_accepts_what_iteru_writes() {
                 serde_json::Value::Object(m) => {
                     for (k, v) in m {
                         // The keys of `config` are Mermaid's, and those of
-                        // `classes` are names the diagram chose.
+                        // `classes` are names the diagram chose. `data` as an
+                        // object holds whatever the writer put there.
                         if k == "config"
+                            || (k == "data" && v.is_object())
                             || ((k == "classes" || k == "css_classes") && v.is_object())
                         {
                             out.push(k.clone());
@@ -2868,4 +2872,61 @@ fn every_shape_holds_its_text_and_its_edges() {
             }
         }
     }
+}
+
+#[test]
+fn agent_flow_shows_what_was_written() {
+    let scene = sound(
+        AGENTFLOW,
+        &[
+            "Answering a bug report",
+            "Bug report",
+            "Style guide",
+            "Repair",
+            "Checks",
+            "GitHub API",
+        ],
+    );
+    let within =
+        |p: Rect, q: Rect| p.x > q.x && p.x + p.w < q.x + q.w && p.y > q.y && p.y + p.h < q.y + q.h;
+    let part = |n: &str| box_of(&scene, Role::Cluster, n);
+    let node = |n: &str| box_of(&scene, Role::Node, n);
+    assert!(within(part("checks"), part("repair")) && within(node("lint"), part("checks")));
+    // What is global is in no part, though one names it.
+    assert!(apart(node("manual"), part("repair")));
+    let mut nodes = Vec::new();
+    groups(&scene.items, Role::Node, &mut nodes);
+    let read = nodes
+        .iter()
+        .find(|g| g.id.as_deref() == Some("read"))
+        .unwrap();
+    assert_eq!(read.tooltip.as_deref(), Some("Finds the place"));
+    // Folded, a part is one box, and the edges to what is in it end there.
+    let src = AGENTFLOW.replace(
+        "  connector",
+        "  checks@{ view: \"collapsed\" }\n  research@{ view: collapsed }\n  connector",
+    );
+    let scene = sound(&src, &["Checks", "Research"]);
+    let names = |role: Role| -> Vec<String> {
+        boxes_of(&scene, role).into_iter().map(|(n, _)| n).collect()
+    };
+    let nodes = names(Role::Node);
+    for gone in ["read", "search", "test", "lint"] {
+        assert!(!nodes.iter().any(|n| n == gone), "{gone}");
+    }
+    assert!(nodes.iter().any(|n| n == "checks") && names(Role::Cluster) == ["repair"]);
+    let mut edges = Vec::new();
+    groups(&scene.items, Role::Edge, &mut edges);
+    let has = |a: &str, b: &str| {
+        edges
+            .iter()
+            .any(|e| e.from.as_deref() == Some(a) && e.to.as_deref() == Some(b))
+    };
+    assert!(has("report", "research") && has("research", "write"));
+    assert!(has("write", "checks") && has("checks", "good") && has("research", "github"));
+    assert_eq!(edges.len(), 9);
+    // A folded part in a folded part.
+    let src = "agentflow\nflow a\nflow b\nx --> y\nend\nend\nx --> z\na@{ view: collapsed }\nb@{ view: collapsed }";
+    let scene = sound(src, &["a", "z"]);
+    assert_eq!(boxes_of(&scene, Role::Node).len(), 2);
 }

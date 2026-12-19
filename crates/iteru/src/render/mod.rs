@@ -8,6 +8,7 @@ use crate::scene::{Group, Item, Role, Scene, bounds_of};
 use crate::text::{TextBlock, TextStyle};
 use crate::theme::Config;
 
+mod agentflow;
 mod architecture;
 mod block;
 mod c4;
@@ -72,6 +73,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Wardley(d) => wardley::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Railroad(d) => railroad::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Swimlane(d) => flowchart::draw_lanes(d, &cfg, limits, &deadline)?,
+        Diagram::AgentFlow(d) => agentflow::draw(d, &cfg, limits, &deadline)?,
         Diagram::C4(d) => c4::draw(d, &cfg, &doc.meta.config, limits, &deadline)?,
         Diagram::Requirement(r) => requirement::draw(r, &cfg, limits, &deadline)?,
         Diagram::GitGraph(g) => gitgraph::draw(g, &cfg, &doc.meta.config, &deadline)?,

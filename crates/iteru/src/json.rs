@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    Architecture, Blocks, C4, ClassDiagram, Cynefin, Diagram, Document, Er, EventModel,
+    AgentFlow, Architecture, Blocks, C4, ClassDiagram, Cynefin, Diagram, Document, Er, EventModel,
     FORMAT_VERSION, Flowchart, Gantt, GitGraph, Ishikawa, Journey, KINDS, Kanban, Meta, Mindmap,
     Packet, Pie, Quadrant, Radar, Railroad, Requirements, Sankey, Sequence, StateDiagram, Timeline,
     TreeView, Treemap, Venn, Wardley, XyChart,
@@ -310,6 +310,7 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         "gitgraph" => Diagram::GitGraph(decode::<GitGraph>(rest)?),
         "requirement" => Diagram::Requirement(decode::<Requirements>(rest)?),
         "c4" => Diagram::C4(decode::<C4>(rest)?),
+        "agentflow" => Diagram::AgentFlow(decode::<AgentFlow>(rest)?),
         "swimlane" => Diagram::Swimlane(decode::<Flowchart>(rest)?),
         "railroad" => Diagram::Railroad(decode::<Railroad>(rest)?),
         "wardley" => Diagram::Wardley(decode::<Wardley>(rest)?),
@@ -381,6 +382,7 @@ pub fn to_json(doc: &Document) -> String {
         Diagram::GitGraph(d) => write(doc, d),
         Diagram::Requirement(d) => write(doc, d),
         Diagram::C4(d) => write(doc, d),
+        Diagram::AgentFlow(d) => write(doc, d),
         Diagram::Swimlane(d) => write(doc, d),
         Diagram::Railroad(d) => write(doc, d),
         Diagram::Wardley(d) => write(doc, d),
@@ -458,6 +460,7 @@ pub fn schema() -> String {
         kind_schema::<GitGraph>("gitgraph", &mut defs),
         kind_schema::<Requirements>("requirement", &mut defs),
         kind_schema::<C4>("c4", &mut defs),
+        kind_schema::<AgentFlow>("agentflow", &mut defs),
         kind_schema::<Flowchart>("swimlane", &mut defs),
         kind_schema::<Railroad>("railroad", &mut defs),
         kind_schema::<Wardley>("wardley", &mut defs),
