@@ -19,7 +19,8 @@ Usage:
                [--font <file>]... [--main-font <file>]... [--today <date>]
   iteru check <input>
   iteru convert <input> [-o <output>]
-  iteru schema [diagram|scene]
+  iteru schema [<kind>|scene]
+  iteru example <kind>
 
 <input> is a file in the Mermaid notation or in JSON, or - for standard input.
 Without -o the result goes to standard output. The format follows the ending
@@ -44,8 +45,33 @@ Use it only for diagrams whose author you trust to send your readers places.
   render   draws the diagram
   check    reads the diagram and reports what is wrong with it
   convert  writes the diagram as JSON
-  schema   prints the JSON Schema of diagrams or of scenes
+  schema   prints the JSON Schema of one kind of diagram, such as flowchart,
+           of all kinds together (long), or of scenes
+  example  prints a diagram of a kind in JSON, to begin with
 ";
+
+/// The description of the format, which has an example of every kind.
+const FORMAT: &str = include_str!("../../../docs/JSON.md");
+
+/// The first example of a kind in the description of the format.
+fn example(kind: &str) -> Option<&'static str> {
+    let parts = FORMAT.split("```json\n").skip(1);
+    let mut all = parts.filter_map(|p| p.split_once("\n```").map(|(text, _)| text));
+    let named = format!("\"kind\": \"{kind}\"");
+    all.find(|text| text.contains("\"iteru\": 1") && text.contains(&named))
+}
+
+/// The usage message for a name that is no kind of diagram.
+fn no_kind(name: &str) -> String {
+    let all = iteru::json::kinds();
+    let near = iteru::error::suggest(name, all.iter().map(String::as_str));
+    let near = near.map_or(String::new(), |n| format!("; {n}"));
+    format!(
+        "there is no kind of diagram called {}{near}; the kinds are: {}",
+        printable(name),
+        all.join(", ")
+    )
+}
 
 fn read_input(path: &str, limits: &Limits) -> Result<String, String> {
     let mut data = Vec::new();
@@ -276,13 +302,17 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let text = match args.get(1).map(String::as_str) {
                 None | Some("diagram") => iteru::schema(),
                 Some("scene") => iteru::json::scene_schema(),
-                Some(other) => {
-                    return Err(usage(format!(
-                        "there is no schema called {}",
-                        printable(other)
-                    )));
-                }
+                Some(kind) => iteru::json::schema_of(kind).ok_or_else(|| (2, no_kind(kind)))?,
             };
+            println!("{text}");
+            Ok(())
+        }
+        "example" => {
+            let Some(kind) = args.get(1) else {
+                let all = iteru::json::kinds().join(", ");
+                return Err((2, format!("example needs a kind: {all}")));
+            };
+            let text = example(kind).ok_or_else(|| (2, no_kind(kind)))?;
             println!("{text}");
             Ok(())
         }

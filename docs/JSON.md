@@ -1,8 +1,9 @@
 # Diagrams as JSON
 
 Everything the Mermaid notation can say, Iteru also reads as JSON.
-`iteru convert diagram.mmd` writes the JSON of a diagram, `iteru schema`
-prints the JSON Schema, and `iteru check` says what is wrong with a file.
+`iteru convert diagram.mmd` writes the JSON of a diagram, `iteru example pie`
+prints the first example of a kind from this page, `iteru schema pie` the JSON
+Schema of a kind, and `iteru check` says what is wrong with a file.
 
 The rules are the same everywhere:
 

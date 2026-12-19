@@ -428,6 +428,57 @@ fn kind_schema<T: JsonSchema>(kind: &str, defs: &mut Map<String, Value>) -> Valu
 
 /// The JSON Schema of the diagram format, generated from the model types.
 pub fn schema() -> String {
+    serde_json::to_string_pretty(&whole_schema()).unwrap_or_default()
+}
+
+/// The names of all kinds of diagrams in JSON.
+pub fn kinds() -> Vec<String> {
+    let whole = whole_schema();
+    let all = whole["oneOf"].as_array().into_iter().flatten();
+    all.filter_map(|k| kind_of(k).map(String::from)).collect()
+}
+
+/// The JSON Schema of one kind of diagram, with nothing in it that belongs
+/// only to others. The whole one is too long to be read at once by many who
+/// write diagrams.
+pub fn schema_of(kind: &str) -> Option<String> {
+    let mut whole = whole_schema();
+    let all = whole["oneOf"].as_array_mut()?;
+    let at = all.iter().position(|k| kind_of(k) == Some(kind))?;
+    let mut one = all.swap_remove(at);
+    let Value::Object(mut defs) = whole["$defs"].take() else {
+        return None;
+    };
+    // What it names, and what that names in turn.
+    let mut needed = std::collections::BTreeSet::new();
+    let mut look = vec![one.clone()];
+    while let Some(v) = look.pop() {
+        match v {
+            Value::Object(map) => {
+                let named = map.get("$ref").and_then(Value::as_str);
+                if let Some(name) = named.and_then(|r| r.strip_prefix("#/$defs/"))
+                    && needed.insert(name.to_string())
+                {
+                    look.extend(defs.get(name).cloned());
+                }
+                look.extend(map.into_iter().map(|(_, v)| v));
+            }
+            Value::Array(list) => look.extend(list),
+            _ => {}
+        }
+    }
+    defs.retain(|name, _| needed.contains(name));
+    one["$schema"] = whole["$schema"].take();
+    one["$defs"] = Value::Object(defs);
+    serde_json::to_string(&one).ok()
+}
+
+/// The kind a part of the schema is for.
+fn kind_of(part: &Value) -> Option<&str> {
+    part["properties"]["kind"]["const"].as_str()
+}
+
+fn whole_schema() -> Value {
     let mut defs = Map::new();
     let kinds = vec![
         kind_schema::<Flowchart>("flowchart", &mut defs),
@@ -464,14 +515,13 @@ pub fn schema() -> String {
         kind_schema::<Architecture>("architecture", &mut defs),
         kind_schema::<Blocks>("block", &mut defs),
     ];
-    let root = json!({
+    json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "Iteru diagram",
         "description": "A diagram for Iteru to draw. The kind decides which other fields there are.",
         "oneOf": kinds,
         "$defs": defs,
-    });
-    serde_json::to_string_pretty(&root).unwrap_or_default()
+    })
 }
 
 /// The JSON Schema of a scene.

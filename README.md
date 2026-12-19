@@ -37,7 +37,9 @@ iteru render order.json --format scene        # the shapes, as JSON
 iteru render order.mmd --icons logos.json --picture photo=team.jpg -o order.svg
 iteru check order.mmd                         # what is wrong, and where
 iteru convert order.mmd                       # the diagram as JSON
-iteru schema                                  # the JSON Schema of diagrams
+iteru example gantt                           # a diagram of a kind in JSON, to begin with
+iteru schema gantt                            # the JSON Schema of one kind
+iteru schema                                  # that of all kinds, which is long
 ```
 
 The input is a file or `-` for standard input, in the Mermaid notation or in

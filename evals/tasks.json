@@ -1,0 +1,22 @@
+{
+  "about": "Tasks in plain words for a model that writes diagrams. It may call iteru example, schema, check and render. What counts is the file it leaves behind, never what it says: check has to accept it, the kind has to be one of kinds, every word has to stand in it, and somebody looks at the picture.",
+  "tasks": [
+    {"id": "order", "kinds": ["flowchart"], "words": ["In stock?", "Ship", "Refund"],
+     "ask": "Draw how an order is handled: it comes in, we look whether the goods are in stock (write the question as \"In stock?\"). If yes we Ship them, if not the customer gets a Refund."},
+    {"id": "login", "kinds": ["sequence"], "words": ["Browser", "Server", "Database", "token"],
+     "ask": "Show the steps of a login between Browser, Server and Database. At the end the browser gets a token. If the password is wrong there is an error instead."},
+    {"id": "umsatz", "kinds": ["pie"], "words": ["Süd", "Nord", "West", "45"],
+     "ask": "Zeichne ein Kreisdiagramm: Süd hat 45 Prozent vom Umsatz, Nord 35 und West 20. Die Werte sollen dabeistehen."},
+    {"id": "plan", "kinds": ["gantt"], "words": ["Concept", "Build", "Test", "Launch"],
+     "ask": "Make a project plan that starts on 2027-01-04: Concept takes two weeks, Build follows and takes six weeks, Test comes after that for two weeks, and Launch is a milestone at the end."},
+    {"id": "shop", "kinds": ["er"], "words": ["CUSTOMER", "ORDER", "PRODUCT"],
+     "ask": "Draw the database of a shop with the tables CUSTOMER, ORDER and PRODUCT, their most important columns and keys, and how many of one belong to how many of the other."},
+    {"id": "vertrag", "kinds": ["state"], "words": ["Entwurf", "Geprüft", "Unterschrieben"],
+     "ask": "Zeige die Zustände eines Vertrags: erst Entwurf, dann Geprüft, dann Unterschrieben. Aus Geprüft kann er zurück in den Entwurf gehen."},
+    {"id": "cloud", "kinds": ["architecture", "c4", "flowchart"], "words": ["Web", "API", "Database"],
+     "ask": "Draw the architecture of a small web application: users reach a Web server, it talks to an API, and the API uses a Database. The API and the database stand together in a private network."},
+    {"id": "mend", "kinds": ["flowchart"], "words": ["Start", "End"],
+     "given": "{\"iteru\": 1, \"kind\": \"flowchart\", \"nodes\": [{\"id\": \"a\", \"label\": \"Start\", \"shape\": \"stadum\"}, {\"id\": \"b\", \"label\": \"End\"}], \"edges\": [{\"from\": \"a\", \"to\": \"c\"}]}",
+     "ask": "The file given.json cannot be drawn. Find out why, put it right and draw it. It should lead from Start to End."}
+  ]
+}
