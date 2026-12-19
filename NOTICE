@@ -19,9 +19,19 @@ The layout follows published algorithms and was written from the papers:
   Hierarchical System Structures", IEEE Transactions on Systems, Man, and
   Cybernetics 11(2), 1981 (layers and crossing reduction).
 
+Formulas (crates/iteru/src/formula/) are read and set by code taken over from
+Medu, the sister project for PDF. How its parts are placed follows the
+OpenType specification of the `MATH` table and, where that leaves a choice,
+Typst (https://github.com/typst/typst, crate `typst-layout`, module `math`),
+Copyright the Typst Project Developers, licensed under the Apache License 2.0.
+
 The bundled fonts have their own licence:
 
 - crates/iteru/fonts/LiberationSans-Regular.ttf and LiberationSans-Bold.ttf:
   Liberation Sans 2.1.5, Copyright (c) 2010 Google Corporation, (c) 2012 Red
   Hat, Inc., with Reserved Font Name Liberation, under the SIL Open Font
   License 1.1. The licence is in crates/iteru/fonts/LICENSE-LiberationFonts.txt.
+- crates/iteru/fonts/NewCMMath-Regular.otf: New Computer Modern Math by
+  Antonis Tsolomitis, under the GUST Font License 1.0. It is unchanged. The
+  licence is in crates/iteru/fonts/LICENSE-NewCMMath.txt. The feature
+  `bundled-math-font` leaves the font out when it is switched off.

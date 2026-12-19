@@ -2,12 +2,13 @@
 //!
 //! A label may hold line breaks (`<br>`), a little HTML-like markup for bold,
 //! italic, underline and strike-through, character codes such as `#quot;`,
-//! and, where the notation says so, Markdown. Every other tag is dropped:
+//! formulas between `$$` and `$$`, and, where the notation says so, Markdown. Every other tag is dropped:
 //! labels are data and nothing in them is ever run.
 
 use crate::font::{ASCENT, DESCENT, Fonts};
+use crate::formula;
 use crate::geom::{Color, Point};
-use crate::scene::{Anchor, Item, TextLine, TextRun};
+use crate::scene::{Anchor, Group, Item, TextLine, TextRun};
 
 /// A piece of a label with one look.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -22,6 +23,8 @@ pub struct Span {
     pub underline: bool,
     /// Struck through.
     pub strike: bool,
+    /// The text is the source of a formula.
+    pub formula: bool,
 }
 
 /// A label after its markup has been read: lines made of spans.
@@ -68,6 +71,7 @@ impl Builder {
             && last.italic == italic
             && last.underline == underline
             && last.strike == strike
+            && !last.formula
         {
             last.text.push_str(s);
             return;
@@ -78,6 +82,17 @@ impl Builder {
             italic,
             underline,
             strike,
+            formula: false,
+        });
+    }
+
+    fn formula(&mut self, source: String) {
+        let line = self.lines.last_mut().expect("there is always a line");
+        line.push(Span {
+            text: source,
+            bold: self.look.bold > 0,
+            formula: true,
+            ..Span::default()
         });
     }
 
@@ -155,6 +170,82 @@ fn entity(s: &str, numeric_hash: bool) -> Option<(char, usize)> {
         ENTITIES.iter().find(|(n, _)| *n == body)?.1
     };
     Some((ch, end + 1))
+}
+
+/// The source of a formula at the start of `s`, and how many bytes of `s`
+/// it takes with the `$$` on both sides. A formula does not reach over a line
+/// break, so that two sums of money are none.
+fn formula_at(s: &str) -> Option<(&str, usize)> {
+    let inner = s.strip_prefix("$$")?;
+    let end = inner.find("$$")?;
+    let source = &inner[..end];
+    let broken = source
+        .match_indices('<')
+        .any(|(i, _)| read_tag(&source[i..]).is_some_and(|(tag, ..)| tag == "br"));
+    (!source.trim().is_empty() && !broken).then_some((source, end + 4))
+}
+
+/// The formulas in a label, as they are written.
+pub fn formulas(s: &str) -> impl Iterator<Item = &str> {
+    let mut rest = s;
+    std::iter::from_fn(move || {
+        loop {
+            rest = &rest[rest.find("$$")?..];
+            if let Some((source, used)) = formula_at(rest) {
+                rest = &rest[used..];
+                return Some(source);
+            }
+            rest = &rest[2..];
+        }
+    })
+}
+
+/// Reads the source of a formula. Character codes such as `#lt;` stand for
+/// their characters there too.
+pub fn read_formula(source: &str) -> Result<formula::Formula, (String, Option<String>)> {
+    formula::parse(&formula_source(source))
+}
+
+fn formula_source(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(i) = rest.find(['#', '&']) {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        if let Some((ch, used)) = entity(&rest[1..], rest.starts_with('#')) {
+            out.push(ch);
+            rest = &rest[1 + used..];
+        } else {
+            out.push_str(&rest[..1]);
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Turns every `\\n` into a line break, except in formulas, where it begins
+/// commands such as `\\nu`.
+pub fn with_breaks(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find(['$', '\\']) {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let used = if let Some((_, used)) = formula_at(rest) {
+            out.push_str(&rest[..used]);
+            used
+        } else if rest.starts_with("\\n") {
+            out.push('\n');
+            2
+        } else {
+            out.push_str(&rest[..1]);
+            1
+        };
+        rest = &rest[used..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Whether a text has marks of Markdown that change how it looks.
@@ -237,6 +328,18 @@ impl RichText {
                         continue;
                     }
                     b.push_char('<');
+                }
+                '$' => {
+                    // What cannot be read as a formula stays as it is.
+                    if let Some((source, used)) = formula_at(rest)
+                        && read_formula(source).is_ok()
+                    {
+                        b.formula(formula_source(source));
+                        rest = &rest[used..];
+                        prev = Some('$');
+                        continue;
+                    }
+                    b.push_char('$');
                 }
                 '#' | '&' => {
                     if let Some((ch, used)) = entity(&rest[1..], c == '#') {
@@ -456,6 +559,9 @@ pub struct TextStyle {
     pub italic: bool,
     /// The distance from one baseline to the next, as a multiple of the size.
     pub line_height: f64,
+    /// Whether what is around the text grows with a formula that is wider
+    /// than the line. Else the formula is set smaller.
+    pub grows: bool,
 }
 
 impl TextStyle {
@@ -467,7 +573,15 @@ impl TextStyle {
             bold: false,
             italic: false,
             line_height: 1.5,
+            grows: false,
         }
+    }
+
+    /// The same, where a wide formula makes its box wider.
+    #[must_use]
+    pub fn growing(mut self) -> Self {
+        self.grows = true;
+        self
     }
 
     /// The same in bold.
@@ -507,13 +621,99 @@ pub struct BlockLine {
     pub runs: Vec<TextRun>,
     /// The width.
     pub width: f64,
+    /// How far the line reaches below its top.
+    pub height: f64,
+    /// How far the baseline is below the top of the line.
+    pub baseline: f64,
+    /// What a line with formulas is drawn with, seen from the start of its
+    /// baseline. Its runs then only say in words what stands there.
+    pub drawn: Vec<Item>,
 }
 
 struct Word {
+    /// The formula that the word is, set.
+    set: Option<Box<formula::Set>>,
     span: usize,
     text: String,
     width: f64,
     space_before: bool,
+}
+
+/// Sets a formula as a word of a line. One that is wider than the line is set
+/// smaller, because it cannot be broken.
+fn formula_word(
+    span: usize,
+    source: &str,
+    style: &TextStyle,
+    max_width: Option<f64>,
+    space_before: bool,
+) -> Word {
+    let read = formula::parse(source).ok();
+    let made = read.as_ref().and_then(|f| {
+        let at = |size: f64| formula::set(f, size, style.color, source.len());
+        let set = at(style.size)?;
+        // Nothing grows without end.
+        let most = max_width.map(|w| if style.grows { 4.0 * w } else { w });
+        match most {
+            Some(max) if set.width > max && max > 0.0 => at(style.size * max / set.width),
+            _ => Some(set),
+        }
+    });
+    let text = read.map_or_else(|| source.to_string(), |f| f.words);
+    Word {
+        span,
+        width: made.as_ref().map_or_else(
+            || Fonts::get().width(&text, style.size, style.bold),
+            |s| s.width,
+        ),
+        text,
+        space_before,
+        set: made.map(Box::new),
+    }
+}
+
+impl BlockLine {
+    /// Puts the set formulas at the place of their runs, the other runs
+    /// between them, and makes the line as high as they need.
+    fn with_formulas(&mut self, sets: Vec<(usize, Box<formula::Set>)>, size: f64) {
+        let mut sets = sets.into_iter().peekable();
+        let mut x = 0.0;
+        let mut words: Vec<TextRun> = Vec::new();
+        let mut drawn = Vec::new();
+        let flush = |words: &mut Vec<TextRun>, end: f64, drawn: &mut Vec<Item>| {
+            let width: f64 = words.iter().map(|r| r.width).sum();
+            if !words.is_empty() {
+                drawn.push(Item::Text(TextLine {
+                    x: end - width,
+                    y: 0.0,
+                    anchor: Anchor::Start,
+                    size,
+                    width,
+                    rotate: 0.0,
+                    runs: std::mem::take(words),
+                }));
+            }
+        };
+        let (mut above, mut below) = (self.baseline, self.height - self.baseline);
+        for (i, run) in self.runs.iter().enumerate() {
+            if let Some((_, set)) = sets.next_if(|(at, _)| *at == i) {
+                flush(&mut words, x, &mut drawn);
+                for mut item in set.items {
+                    item.shift(x, 0.0);
+                    drawn.push(item);
+                }
+                above = above.max(set.ascent + 0.2 * size);
+                below = below.max(set.descent + 0.2 * size);
+            } else {
+                words.push(run.clone());
+            }
+            x += run.width;
+        }
+        flush(&mut words, x, &mut drawn);
+        self.height = above + below;
+        self.baseline = above;
+        self.drawn = drawn;
+    }
 }
 
 impl TextBlock {
@@ -522,6 +722,8 @@ impl TextBlock {
         let fonts = Fonts::get();
         let size = style.size;
         let leading = size * style.line_height;
+        // The line's own height is centred in the leading.
+        let baseline = (leading - (ASCENT + DESCENT) * size) / 2.0 + ASCENT * size;
         let mut lines = Vec::new();
         for src in &rich.lines {
             let look = |i: usize| -> (bool, bool) {
@@ -532,10 +734,16 @@ impl TextBlock {
             let mut pending_space = false;
             for (i, span) in src.iter().enumerate() {
                 let mut cur = String::new();
+                if span.formula {
+                    words.push(formula_word(i, &span.text, style, max_width, pending_space));
+                    pending_space = false;
+                    continue;
+                }
                 let flush = |cur: &mut String, pending: &mut bool, words: &mut Vec<Word>| {
                     if !cur.is_empty() {
                         let width = fonts.width(cur, size, look(i).0);
                         words.push(Word {
+                            set: None,
                             span: i,
                             text: std::mem::take(cur),
                             width,
@@ -560,7 +768,8 @@ impl TextBlock {
             let emit = |line: &mut Vec<Word>, lines: &mut Vec<BlockLine>| {
                 let mut runs: Vec<TextRun> = Vec::new();
                 let mut last_span = usize::MAX;
-                for (wi, w) in line.iter().enumerate() {
+                let mut sets = Vec::new();
+                for (wi, w) in line.iter_mut().enumerate() {
                     let (bold, italic) = look(w.span);
                     let gap = wi > 0 && w.space_before;
                     if w.span == last_span {
@@ -585,16 +794,30 @@ impl TextBlock {
                             width: 0.0,
                         });
                         last_span = w.span;
+                        if let Some(set) = w.set.take() {
+                            sets.push((runs.len() - 1, set));
+                        }
                     }
                 }
                 let mut width = 0.0;
-                for r in &mut runs {
+                for (i, r) in runs.iter_mut().enumerate() {
                     r.width = fonts.width(&r.text, size, r.bold);
+                    if let Some((_, set)) = sets.iter().find(|(at, _)| *at == i) {
+                        // The space after it belongs to the run.
+                        let space = if r.text.ends_with(' ') {
+                            fonts.width(" ", size, r.bold)
+                        } else {
+                            0.0
+                        };
+                        r.width = set.width + space;
+                    }
                     width += r.width;
                 }
+                let count = runs.len();
                 // A space at the very end of a line shows nothing.
                 if let Some(last) = runs.last_mut()
                     && last.text.ends_with(' ')
+                    && sets.last().is_none_or(|(at, _)| at + 1 != count)
                 {
                     let trimmed = last.text.trim_end().to_string();
                     let w = fonts.width(&trimmed, size, last.bold);
@@ -602,11 +825,25 @@ impl TextBlock {
                     last.width = w;
                     last.text = trimmed;
                 }
-                lines.push(BlockLine { runs, width });
+                let mut made = BlockLine {
+                    runs,
+                    width,
+                    height: leading,
+                    baseline,
+                    drawn: Vec::new(),
+                };
+                if !sets.is_empty() {
+                    made.with_formulas(sets, size);
+                }
+                lines.push(made);
                 line.clear();
             };
             if words.is_empty() {
-                lines.push(BlockLine::default());
+                lines.push(BlockLine {
+                    height: leading,
+                    baseline,
+                    ..BlockLine::default()
+                });
                 continue;
             }
             for mut w in words {
@@ -624,7 +861,11 @@ impl TextBlock {
                     // Each character is measured once and the pieces are
                     // filled from the front, so that the work grows with
                     // the length of the word and not with its square.
-                    if line.is_empty() && w.width > max && w.text.chars().count() > 1 {
+                    if line.is_empty()
+                        && w.set.is_none()
+                        && w.width > max
+                        && w.text.chars().count() > 1
+                    {
                         let bold = look(w.span).0;
                         let mut pieces: Vec<String> = Vec::new();
                         let mut piece = String::new();
@@ -641,6 +882,7 @@ impl TextBlock {
                         }
                         for text in pieces {
                             line.push(Word {
+                                set: None,
                                 span: w.span,
                                 width: fonts.width(&text, size, bold),
                                 text,
@@ -649,6 +891,7 @@ impl TextBlock {
                             emit(&mut line, &mut lines);
                         }
                         w = Word {
+                            set: None,
                             span: w.span,
                             width: fonts.width(&piece, size, bold),
                             text: piece,
@@ -673,11 +916,7 @@ impl TextBlock {
             }
         }
         let width = lines.iter().map(|l| l.width).fold(0.0, f64::max);
-        let height = if lines.is_empty() {
-            0.0
-        } else {
-            leading * lines.len() as f64
-        };
+        let height = lines.iter().map(|l| l.height).sum();
         Self {
             lines,
             width,
@@ -692,6 +931,41 @@ impl TextBlock {
         Self::layout(&RichText::plain(text), style, None)
     }
 
+    /// Draws the text in another colour. Parts of a formula with a colour
+    /// of their own keep it.
+    pub fn recolor(&mut self, color: Color) {
+        fn change(items: &mut [Item], from: Color, to: Color) {
+            for item in items {
+                match item {
+                    Item::Group(g) => change(&mut g.items, from, to),
+                    Item::Shape(s) => {
+                        let line = s.stroke.as_mut().map(|s| &mut s.paint);
+                        for paint in s.fill.as_mut().into_iter().chain(line) {
+                            if *paint == from {
+                                *paint = to;
+                            }
+                        }
+                    }
+                    Item::Text(t) => {
+                        for run in &mut t.runs {
+                            if run.color == from {
+                                run.color = to;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for line in &mut self.lines {
+            if let Some(first) = line.runs.first() {
+                change(&mut line.drawn, first.color, color);
+            }
+            for run in &mut line.runs {
+                run.color = color;
+            }
+        }
+    }
+
     /// Whether there is nothing to draw.
     pub fn is_empty(&self) -> bool {
         self.lines.iter().all(|l| l.runs.is_empty())
@@ -700,15 +974,32 @@ impl TextBlock {
     /// Adds the lines to `out`. `at` is the top of the block and, depending on
     /// `anchor`, its left edge, middle or right edge.
     pub fn draw(&self, out: &mut Vec<Item>, at: Point, anchor: Anchor) {
-        // The line's own height is centred in the leading.
-        let extra = (self.leading - (ASCENT + DESCENT) * self.size) / 2.0;
-        for (i, line) in self.lines.iter().enumerate() {
+        let mut top = at.y;
+        for line in &self.lines {
+            let y = top + line.baseline;
+            top += line.height;
             if line.runs.is_empty() {
+                continue;
+            }
+            if !line.drawn.is_empty() {
+                let x = match anchor {
+                    Anchor::Start => at.x,
+                    Anchor::Middle => at.x - line.width / 2.0,
+                    Anchor::End => at.x - line.width,
+                };
+                let mut items = line.drawn.clone();
+                for item in &mut items {
+                    item.shift(x, y);
+                }
+                out.push(Item::Group(Group {
+                    items,
+                    ..Group::default()
+                }));
                 continue;
             }
             out.push(Item::Text(TextLine {
                 x: at.x,
-                y: at.y + self.leading * i as f64 + extra + ASCENT * self.size,
+                y,
                 anchor,
                 size: self.size,
                 width: line.width,
@@ -822,5 +1113,23 @@ mod tests {
         assert!(b.width <= 80.0);
         let total: usize = b.lines.iter().map(|l| l.runs[0].text.len()).sum();
         assert_eq!(total, 100);
+    }
+
+    #[test]
+    fn finds_formulas() {
+        let all = |s: &'static str| formulas(s).collect::<Vec<_>>();
+        assert_eq!(all("a $$x$$ b $$ y $$"), ["x", " y "]);
+        assert!(all("$$ a<br/>b $$").is_empty());
+        assert!(all("$$$$ and $").is_empty());
+        assert_eq!(with_breaks("a\\nb $$\\nu$$ \\$\\n"), "a\nb $$\\nu$$ \\$\n");
+        assert_eq!(formula_source("a #lt; b &amp; c # d"), "a < b & c # d");
+        let r = RichText::parse("a $$x_1$$ b", true);
+        assert_eq!(r.lines[0].len(), 3);
+        assert!(r.lines[0][1].formula);
+        // What cannot be read stays as it is.
+        assert_eq!(
+            RichText::parse("$$\\frac$$", false).to_plain(),
+            "$$\\frac$$"
+        );
     }
 }

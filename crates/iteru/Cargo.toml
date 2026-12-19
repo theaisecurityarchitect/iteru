@@ -23,10 +23,18 @@ serde_path_to_error = "0.1"
 schemars = "1"
 # Text shaping (a HarfBuzz port); it also reads the font's metrics and outlines.
 harfrust = "0.16"
+# The table of measures for formulas in a font (harfrust brings it along).
+read-fonts = "0.47"
 # Path filling and stroking for PNG output.
 zeno = "0.3"
 # PNG encoding.
 png = "0.18"
+
+[features]
+default = ["bundled-math-font"]
+# The font for formulas (1.3 MB). Without it, a program that uses Iteru can
+# hand in a font of its own; else a formula is shown as plain words.
+bundled-math-font = []
 
 [lints]
 workspace = true

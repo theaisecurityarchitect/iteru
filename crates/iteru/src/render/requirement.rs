@@ -85,7 +85,7 @@ pub(super) fn draw(
             theme.font_size * 0.9,
         )
         .with(&style);
-        let mut ts = TextStyle::new(look.size, look.text);
+        let mut ts = TextStyle::new(look.size, look.text).growing();
         ts.italic = look.italic;
         let head = [
             TextBlock::layout(&RichText::plain(&format!("<<{kind}>>")), &ts, None),

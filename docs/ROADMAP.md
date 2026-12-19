@@ -12,7 +12,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Scene of shapes, lines and text, independent of the output; SVG, PNG, scene as JSON
 - [x] Text measured with a real font and shaped (kerning, ligatures, marks); line breaks; Markdown in labels
 - [ ] Text in scripts the bundled font lacks: fallback fonts, fonts supplied by the caller, right-to-left text mixed with left-to-right
-- [ ] Formulas in labels
+- [x] Formulas in labels (`$$…$$`), drawn as outlines, with a bundled font that can be left out
 - [ ] Icons and pictures in labels and nodes
 - [x] Themes (`default`, `neutral`, `dark`, `forest`, `base`) and theme variables, `classDef`, `style`, `linkStyle`, front matter and `init` settings
 - [ ] The hand-drawn look
@@ -21,7 +21,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] The same input gives the same bytes
 - [x] Links and scripts in diagrams are data: nothing is loaded, no script reaches the SVG
 - [ ] Links as an option of the SVG output, for callers that want them (only `http`, `https`, `mailto`)
-- [x] Comparison with published example diagrams of every kind: all 522 examples of Mermaid's public manual (version 13) are drawn, and each picture was looked at; icons and formulas in them are still shown as text
+- [x] Comparison with published example diagrams of every kind: all 522 examples of Mermaid's public manual (version 13) are drawn, and each picture was looked at; icons in them are still shown as text
 - [x] Embedded diagrams: a whole diagram of any kind inside a node of a flowchart or a state, up to four deep
 
 ## 2. Layout

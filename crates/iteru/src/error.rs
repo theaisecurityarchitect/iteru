@@ -132,6 +132,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// The closest of `candidates` to `word`, if one is close enough to be meant.
 pub fn suggest<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    closest(word, candidates).map(|c| format!("did you mean \"{c}\"?"))
+}
+
+/// The name that is close enough to `word` to be meant.
+pub fn closest<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     let word_l = word.to_lowercase();
     if word_l.chars().count() > 64 {
         return None;
@@ -150,7 +155,7 @@ pub fn suggest<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) ->
         }
     }
     let (d, c) = best?;
-    (d <= allowed).then(|| format!("did you mean \"{c}\"?"))
+    (d <= allowed).then_some(c)
 }
 
 /// The edit distance of two short words.

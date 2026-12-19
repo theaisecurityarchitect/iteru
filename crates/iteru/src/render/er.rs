@@ -132,7 +132,7 @@ pub(crate) fn draw(
             theme.font_size,
         )
         .with(&st);
-        let mut ts = TextStyle::new(look.size, look.text);
+        let mut ts = TextStyle::new(look.size, look.text).growing();
         ts.italic = look.italic;
         let name = TextBlock::layout(
             &RichText::parse(e.label.as_deref().unwrap_or(&e.id), e.markdown),
@@ -227,7 +227,7 @@ pub(crate) fn draw(
             theme.font_size,
         )
         .with(&st);
-        let mut ts = TextStyle::new(look.size, look.text);
+        let mut ts = TextStyle::new(look.size, look.text).growing();
         ts.bold = look.bold;
         ts.italic = look.italic;
         let title = TextBlock::layout(
@@ -253,7 +253,7 @@ pub(crate) fn draw(
             }
         }
     }
-    let label_style = TextStyle::new(theme.font_size * 0.875, theme.text);
+    let label_style = TextStyle::new(theme.font_size * 0.875, theme.text).growing();
     let mut labels = Vec::with_capacity(er.relationships.len());
     for r in &er.relationships {
         let b = TextBlock::layout(&RichText::parse(&r.label, false), &label_style, Some(200.0));

@@ -17,6 +17,11 @@ impl Point {
         Self { x, y }
     }
 
+    /// The point moved by the coordinates of another.
+    pub fn plus(self, o: Self) -> Self {
+        Self::new(self.x + o.x, self.y + o.y)
+    }
+
     /// The distance to another point.
     pub fn dist(self, o: Self) -> f64 {
         (self.x - o.x).hypot(self.y - o.y)

@@ -491,7 +491,7 @@ fn draw_as(
         insets.push(None);
         let raw = node.label.as_deref().unwrap_or(&node.id);
         let rich = RichText::parse(raw, node.markdown);
-        let mut ts = TextStyle::new(look.size, look.text);
+        let mut ts = TextStyle::new(look.size, look.text).growing();
         ts.bold = look.bold;
         ts.italic = look.italic;
         let block = if shows_text(node.shape) {
@@ -525,7 +525,7 @@ fn draw_as(
         )
         .with(&class_style(&s.classes, &s.style, false));
         let raw = s.label.as_deref().unwrap_or(&s.id);
-        let mut ts = TextStyle::new(look.size, look.text);
+        let mut ts = TextStyle::new(look.size, look.text).growing();
         ts.bold = look.bold;
         ts.italic = look.italic;
         let block = TextBlock::layout(
@@ -574,7 +574,7 @@ fn draw_as(
             }
         }
     }
-    let label_style = TextStyle::new(theme.font_size, theme.text);
+    let label_style = TextStyle::new(theme.font_size, theme.text).growing();
     let mut edge_blocks = Vec::with_capacity(f.edges.len());
     for e in &f.edges {
         let block = match &e.label {

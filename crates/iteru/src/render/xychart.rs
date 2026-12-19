@@ -144,16 +144,13 @@ fn widen(lo: f64, hi: f64) -> (f64, f64) {
 /// on `c`.
 pub(super) fn draw_upright(block: &TextBlock, out: &mut Vec<Item>, c: Point) {
     let mut lines = Vec::new();
-    block.draw(&mut lines, Point::new(0.0, 0.0), Anchor::Middle);
-    let n = lines.len() as f64;
-    for (i, item) in lines.into_iter().enumerate() {
-        if let Item::Text(mut t) = item {
-            // The lines stand side by side, the first one on the left.
-            t.x = c.x + (i as f64 - (n - 1.0) / 2.0) * block.leading + t.size * 0.35;
-            t.y = c.y;
-            t.rotate = -90.0;
-            out.push(Item::Text(t));
-        }
+    let top = Point::new(0.0, -block.height / 2.0);
+    block.draw(&mut lines, top, Anchor::Middle);
+    for mut item in lines {
+        // The lines stand side by side, the first one on the left.
+        item.stand_up();
+        item.shift(c.x, c.y);
+        out.push(item);
     }
 }
 

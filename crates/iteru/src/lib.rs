@@ -21,6 +21,7 @@ pub mod data;
 pub mod date;
 pub mod error;
 pub mod font;
+pub mod formula;
 pub mod gantt;
 pub mod geom;
 pub mod gitgraph;

@@ -241,7 +241,7 @@ pub(super) fn draw(
         Look::new(fill, border, theme.node_text, size)
     };
     let text_style = |look: &Look| {
-        let mut ts = TextStyle::new(look.size, look.text);
+        let mut ts = TextStyle::new(look.size, look.text).growing();
         ts.bold = look.bold;
         ts.italic = look.italic;
         ts
@@ -463,7 +463,7 @@ pub(super) fn draw(
         }
         frames.push((look, title));
     }
-    let label_style = TextStyle::new(theme.font_size * 0.85, theme.text);
+    let label_style = TextStyle::new(theme.font_size * 0.85, theme.text).growing();
     let mut labels = Vec::with_capacity(d.relations.len());
     for r in &d.relations {
         let style = styled(&r.classes, &r.style, false);

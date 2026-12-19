@@ -578,11 +578,7 @@ pub(super) fn draw(
         } else {
             look.task_text_outside
         };
-        for line in &mut text.lines {
-            for run in &mut line.runs {
-                run.color = colour;
-            }
-        }
+        text.recolor(colour);
         let text_y = y + (high - text.height) / 2.0;
         text.draw(
             &mut items,
@@ -616,11 +612,7 @@ pub(super) fn draw(
             taken[row] = taken[row].max(to);
         }
         let under = under + row as f64 * (sample.height + 2.0);
-        for line in &mut label.lines {
-            for run in &mut line.runs {
-                run.color = look.vert;
-            }
-        }
+        label.recolor(look.vert);
         let mut items = vec![Item::Shape(Shape::line(
             Point::new(x, top),
             Point::new(x, bottom),

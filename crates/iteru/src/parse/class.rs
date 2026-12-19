@@ -552,7 +552,7 @@ impl<'a> Parser<'a, '_> {
         self.marks
             .at(format!("/notes/{}", self.d.notes.len()), self.stmt);
         self.d.notes.push(ClassNote {
-            text: text.replace("\\n", "\n"),
+            text: crate::text::with_breaks(&text),
             target,
         });
         self.end_of_line("a note looks like: note for Name \"text\"")

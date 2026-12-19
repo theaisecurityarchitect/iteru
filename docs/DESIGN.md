@@ -21,6 +21,11 @@ Decisions that hold until there is a good reason to change them.
    that a viewer shows in Arial or Helvetica still fits its boxes. In a PNG
    the text is drawn from the bundled font. Italic is the upright face
    slanted, to save two more font files.
+   Formulas are set with New Computer Modern Math (1.3 MB) and the measures
+   in its `MATH` table. They leave Iteru as outlines, so no reader needs that
+   font. The feature `bundled-math-font` can be switched off; the program
+   that uses Iteru then hands in a font with `formula::MathFont::provide`,
+   and without one a formula is shown in plain words.
 7. **The JSON is strict, the notation is forgiving.** In JSON every name that
    is used must be declared, unknown keys are errors, and an error names the
    place by its path. The notation declares names by using them, as Mermaid
@@ -32,5 +37,5 @@ Decisions that hold until there is a good reason to change them.
    reader.
 9. **Dependencies are few and in Rust:** JSON (`serde`, `serde_json`,
    `serde_path_to_error`, `schemars`), text shaping and font reading
-   (`harfrust`), filling and stroking paths for PNG (`zeno`) and PNG encoding
+   (`harfrust`, and `read-fonts` that it is built on), filling and stroking paths for PNG (`zeno`) and PNG encoding
    (`png`). No C code. `cargo deny` checks licences and advisories.

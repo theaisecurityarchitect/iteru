@@ -34,6 +34,9 @@ struct Checker<'a> {
     limits: &'a Limits,
     problems: Vec<Problem>,
     text_chars: usize,
+    formula_chars: usize,
+    /// Whether the labels of this kind of diagram show formulas.
+    formulas: bool,
 }
 
 impl Checker<'_> {
@@ -58,6 +61,34 @@ impl Checker<'_> {
     }
 
     fn label(&mut self, path: &str, text: &str) -> Result<()> {
+        self.length(path, text)?;
+        for source in crate::text::formulas(text) {
+            self.formula_chars += source.len();
+            Limits::check(
+                "the length of all formulas in characters",
+                self.formula_chars,
+                self.limits.max_formula_chars,
+            )?;
+            if self.formulas
+                && let Err((message, hint)) = crate::text::read_formula(source)
+            {
+                self.problem(
+                    path.to_string(),
+                    format!(
+                        "the formula $${}$$ cannot be read: {message}",
+                        short(source)
+                    ),
+                    Some(hint.unwrap_or_else(|| {
+                        "for two dollar signs that begin no formula, write #36;#36;".into()
+                    })),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks the length of a text that is not drawn as a label.
+    fn length(&mut self, path: &str, text: &str) -> Result<()> {
         let n = text.chars().count();
         if n > self.limits.max_label_chars {
             let what = if path.is_empty() {
@@ -69,6 +100,10 @@ impl Checker<'_> {
         }
         self.text_chars += n;
         Ok(())
+    }
+
+    fn opt_link(&mut self, path: &str, text: Option<&String>) -> Result<()> {
+        text.map_or(Ok(()), |t| self.length(path, t))
     }
 
     fn opt_label(&mut self, path: &str, text: Option<&String>) -> Result<()> {
@@ -167,7 +202,7 @@ impl Checker<'_> {
             }
             self.opt_label(&format!("/nodes/{i}/label"), n.label.as_ref())?;
             self.opt_label(&format!("/nodes/{i}/tooltip"), n.tooltip.as_ref())?;
-            self.opt_label(&format!("/nodes/{i}/link"), n.link.as_ref())?;
+            self.opt_link(&format!("/nodes/{i}/link"), n.link.as_ref())?;
             self.style(&format!("/nodes/{i}/style"), &n.style);
             Limits::check("the number of classes of a node", n.classes.len(), 32)?;
             self.embedded(&format!("/nodes/{i}/diagram"), n.diagram.as_deref())?;
@@ -1531,7 +1566,7 @@ impl Checker<'_> {
                 );
             }
             self.opt_label(&format!("/participants/{i}/label"), p.label.as_ref())?;
-            self.opt_label(&format!("/participants/{i}/link"), p.link.as_ref())?;
+            self.opt_link(&format!("/participants/{i}/link"), p.link.as_ref())?;
             Limits::check(
                 "the number of links of a participant",
                 p.menu.len(),
@@ -1539,7 +1574,7 @@ impl Checker<'_> {
             )?;
             for (j, m) in p.menu.iter().enumerate() {
                 self.label(&format!("/participants/{i}/menu/{j}/label"), &m.label)?;
-                self.label(&format!("/participants/{i}/menu/{j}/link"), &m.link)?;
+                self.length(&format!("/participants/{i}/menu/{j}/link"), &m.link)?;
             }
         }
         let order: HashMap<&str, usize> = s
@@ -1708,7 +1743,7 @@ impl Checker<'_> {
             self.opt_label(&format!("{p}/label"), c.label.as_ref())?;
             self.opt_label(&format!("{p}/generic"), c.generic.as_ref())?;
             self.opt_label(&format!("{p}/tooltip"), c.tooltip.as_ref())?;
-            self.opt_label(&format!("{p}/link"), c.link.as_ref())?;
+            self.opt_link(&format!("{p}/link"), c.link.as_ref())?;
             self.style(&format!("{p}/style"), &c.style);
             Limits::check(
                 "the number of style classes of a class",
@@ -2856,12 +2891,26 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         limits,
         problems: Vec::new(),
         text_chars: 0,
+        formula_chars: 0,
+        formulas: !matches!(
+            doc.diagram,
+            Diagram::Class(_)
+                | Diagram::Data(_)
+                | Diagram::EventModel(_)
+                | Diagram::GitGraph(_)
+                | Diagram::Railroad(_)
+                | Diagram::Sankey(_)
+                | Diagram::TreeView(_)
+        ),
     };
-    for text in [&doc.meta.title, &doc.meta.acc_title, &doc.meta.acc_descr]
+    if let Some(title) = &doc.meta.title {
+        c.label("/title", title)?;
+    }
+    for text in [&doc.meta.acc_title, &doc.meta.acc_descr]
         .into_iter()
         .flatten()
     {
-        c.label("", text)?;
+        c.length("", text)?;
     }
     match &doc.diagram {
         Diagram::Flowchart(f) => c.flowchart(f)?,
@@ -2913,7 +2962,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
                 c.label(&format!("/sections/{i}/label"), &s.label)?;
                 for (j, t) in s.tasks.iter().enumerate() {
                     c.label(&format!("/sections/{i}/tasks/{j}/label"), &t.label)?;
-                    c.opt_label(&format!("/sections/{i}/tasks/{j}/link"), t.link.as_ref())?;
+                    c.opt_link(&format!("/sections/{i}/tasks/{j}/link"), t.link.as_ref())?;
                     if let Some(id) = &t.id {
                         c.id(&format!("/sections/{i}/tasks/{j}/id"), id);
                     }

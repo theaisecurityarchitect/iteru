@@ -42,6 +42,31 @@ The rules are the same everywhere:
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
 
+### Formulas
+
+Between `$$` and `$$` a label holds a formula in the notation of LaTeX, alone
+or among words, as in Mermaid:
+
+```json
+{ "id": "a", "label": "Attention $$\\frac{QK^\\top}{\\sqrt{d_k}}$$" }
+```
+
+- It is drawn as outlines, the same in SVG, PNG and the scene. Words in
+  `\text{…}` stay text, in the font of the labels (also in `\texttt`).
+- It has the colour of the label; `\textcolor{red}{x}` changes a part.
+- There are fractions, roots, limits, accents, brackets that grow, matrices,
+  `cases`, `aligned` and the like, the alphabets and the usual signs. A
+  command that is not known is an error with the place and a suggestion. There
+  are no macros.
+- A formula is not broken into lines. Where a box can grow it does, up to four
+  times the width a text may have; else the formula is set smaller.
+- `<br>` ends a formula that is not closed. For two dollar signs that are no
+  formula write `#36;#36;`.
+- These places show the source and not a formula: names, members and edge texts
+  of class diagrams, git graphs, Sankey diagrams, tree views, railroad
+  diagrams, event models and data.
+- All formulas of a diagram have at most 20000 characters (bytes of UTF-8).
+
 ### On a grid
 
 With `"config": {"layout": "grid"}` a flowchart, agent flow, state, class,

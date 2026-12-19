@@ -2788,3 +2788,121 @@ fn lines_do_not_show_through_the_texts_on_them() {
         "{svg}"
     );
 }
+
+/// The lines of text in a list of items, in the order they are drawn.
+fn lines_of(items: &[Item]) -> Vec<String> {
+    items
+        .iter()
+        .flat_map(|i| match i {
+            Item::Group(g) => lines_of(&g.items),
+            Item::Shape(_) => Vec::new(),
+            Item::Text(t) => vec![t.runs.iter().map(|r| r.text.as_str()).collect()],
+        })
+        .collect()
+}
+
+/// How many outlines a list of items holds.
+fn outlines(items: &[Item]) -> usize {
+    items
+        .iter()
+        .map(|i| match i {
+            Item::Group(g) => outlines(&g.items),
+            Item::Shape(s) => usize::from(matches!(s.geom, Geom::Path { .. })),
+            Item::Text(_) => 0,
+        })
+        .sum()
+}
+
+#[cfg(feature = "bundled-math-font")]
+#[test]
+fn formulas_are_drawn_and_not_written() {
+    let plain = scene_of("flowchart LR\n  A[\"is here\"]");
+    let scene = scene_of("flowchart LR\n  A[\"$$\\frac{\\nu}{2}$$ is here\"]");
+    // The words stay text, the formula becomes one outline.
+    assert_eq!(lines_of(&scene.items), ["is here"]);
+    assert_eq!(outlines(&scene.items), outlines(&plain.items) + 1);
+    // A fraction makes the box higher and wider.
+    assert!(scene.height > plain.height + 5.0);
+    assert!(scene.width > plain.width + 5.0);
+    // What stands in a formula is no Markdown and no line break.
+    let scene = scene_of("flowchart LR\n  A[\"`$$a*b*c \\neq d_1 + e_1$$ and *this*`\"]");
+    assert_eq!(lines_of(&scene.items), ["and this"]);
+}
+
+#[cfg(feature = "bundled-math-font")]
+#[test]
+fn formulas_take_the_colour_of_the_text_and_their_own() {
+    let svg =
+        svg_of("flowchart LR\n  A[\"$$x + \\textcolor{#00ff00}{y}$$\"]\n  style A color:#123456");
+    assert_eq!(svg.matches("fill=\"#123456\"").count(), 1, "{svg}");
+    assert_eq!(svg.matches("fill=\"#00ff00\"").count(), 1, "{svg}");
+    // Texts on a bar of a Gantt chart are coloured after they are set.
+    let svg = svg_of(
+        "gantt\n  dateFormat YYYY-MM-DD\n  section S\n  $$x + \\textcolor{#00ff00}{y}$$ :2026-01-01, 9d",
+    );
+    assert_eq!(svg.matches("fill=\"#00ff00\"").count(), 1, "{svg}");
+}
+
+#[test]
+fn formulas_that_cannot_be_read_are_named() {
+    let e = error_of("flowchart LR\n  A[\"$$\\alhpa$$\"]");
+    assert!(e.contains("node \"A\""), "{e}");
+    assert!(e.contains("did you mean \\alpha?"), "{e}");
+    let e = error_of("sequenceDiagram\n  A->>B: from $$ 5 & 6 { to $$");
+    assert!(e.contains("#36;#36;"), "{e}");
+    // Dollars that stand for money are fine as they are.
+    for text in [
+        "5 $ and 6 $",
+        "a $$ b",
+        "$$",
+        "$$$$",
+        "$$ a<br>b $$",
+        "#36;#36;x#36;#36;",
+    ] {
+        let scene = scene_of(&format!("flowchart LR\n  A[\"{text}\"]"));
+        assert!(lines_of(&scene.items).concat().contains('$'), "{text}");
+    }
+    // A link is no label.
+    model("flowchart LR\n  A\n  click A href \"https://example.org/$$\\x$$\"");
+}
+
+#[test]
+fn formulas_have_a_limit_of_their_own() {
+    let many = format!(
+        "flowchart LR\n{}",
+        (0..6)
+            .map(|i| format!("  n{i}[\"$${}$$\"]\n", "x".repeat(3900)))
+            .collect::<String>()
+    );
+    assert!(error_of(&many).contains("formulas"));
+}
+
+#[cfg(feature = "bundled-math-font")]
+#[test]
+fn wide_formulas_grow_their_box_or_shrink() {
+    let wide = "$$a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t+u+v+w$$";
+    let grown = scene_of(&format!("flowchart LR\n  A[\"{wide}\"]"));
+    assert!(grown.width > 500.0);
+    let fixed = scene_of(&format!("kanban\n  a[To do]\n    b[{wide}]"));
+    let plain = scene_of("kanban\n  a[To do]\n    b[x]");
+    assert_eq!(fixed.width, plain.width);
+}
+
+#[cfg(feature = "bundled-math-font")]
+#[test]
+fn formulas_stand_up_with_the_title_of_an_axis() {
+    let scene = scene_of(
+        "xychart-beta\n  x-axis [a, b]\n  y-axis \"Rate $$\\frac{dN}{dt}$$\" 0 --> 10\n  bar [3, 6]",
+    );
+    let group = scene
+        .items
+        .iter()
+        .flat_map(|i| match i {
+            Item::Group(g) => g.items.iter().chain(std::slice::from_ref(i)).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .find(|i| matches!(i, Item::Group(g) if g.items.iter().any(|i| matches!(i, Item::Text(t) if t.rotate == -90.0))))
+        .expect("the title is a group");
+    let b = group.bounds().expect("it has a box");
+    assert!(b.h > b.w, "{b:?}");
+}

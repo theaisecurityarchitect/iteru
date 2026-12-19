@@ -531,7 +531,7 @@ impl Walk<'_> {
                     Point::new(
                         cx,
                         *y + if i == 0 {
-                            (th - lb.leading.min(th)) / 2.0
+                            (th - lb.lines.first().map_or(0.0, |l| l.height).min(th)) / 2.0
                         } else {
                             2.0
                         },
@@ -815,7 +815,7 @@ fn collect<'a>(events: &'a [SeqEvent], out: &mut Vec<&'a SeqEvent>) {
 pub(crate) fn draw(s: &Sequence, cfg: &Config, deadline: &Deadline) -> Result<Vec<Item>> {
     let theme = &cfg.theme;
     let n = s.participants.len();
-    let text = TextStyle::new(theme.font_size, theme.text);
+    let text = TextStyle::new(theme.font_size, theme.text).growing();
     let mut actor_text = text;
     actor_text.color = theme.actor_text;
     let index: HashMap<&str, usize> = s
@@ -998,10 +998,13 @@ pub(crate) fn draw(s: &Sequence, cfg: &Config, deadline: &Deadline) -> Result<Ve
             .map(|i| w.centers[*i] + w.widths[*i] / 2.0)
             .fold(f64::NEG_INFINITY, f64::max)
             + 10.0;
-        let title = b
-            .label
-            .as_deref()
-            .map(|l| block(l, &text, Some((x1 - x0 - 10.0).max(60.0))));
+        let title = b.label.as_deref().map(|l| {
+            let fixed = TextStyle {
+                grows: false,
+                ..text
+            };
+            block(l, &fixed, Some((x1 - x0 - 10.0).max(60.0)))
+        });
         let th = title.as_ref().map_or(0.0, |t| t.height + 4.0);
         let r = Rect::new(x0, -10.0 - th, x1 - x0, bottom_boxes + 20.0 + th);
         let mut items = vec![Item::Shape(Shape::rect(

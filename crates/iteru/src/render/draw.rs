@@ -722,6 +722,7 @@ pub fn fitted(text: &str, size: f64, ink: Color, w: f64, h: f64) -> crate::text:
         .lines
         .iter()
         .flatten()
+        .filter(|span| !span.formula)
         .flat_map(|span| {
             let mut look = crate::text::TextStyle::new(size, ink);
             look.bold = span.bold;

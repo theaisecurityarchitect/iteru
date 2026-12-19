@@ -21,6 +21,9 @@ pub struct Limits {
     pub max_label_chars: usize,
     /// The most characters of text in the whole diagram.
     pub max_text_chars: usize,
+    /// The most characters of formulas in the whole diagram. Setting a formula
+    /// takes far more time than setting words.
+    pub max_formula_chars: usize,
     /// The most points the layout may place: nodes, the points where long
     /// edges pass a rank, and the sides of subgraphs on each rank.
     pub max_layout_points: usize,
@@ -47,6 +50,7 @@ impl Default for Limits {
             max_embedded: 4,
             max_label_chars: 4_000,
             max_text_chars: 400_000,
+            max_formula_chars: 20_000,
             max_layout_points: 100_000,
             max_scene_items: 400_000,
             max_dimension: 32_000.0,

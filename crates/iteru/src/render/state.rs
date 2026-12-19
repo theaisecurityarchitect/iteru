@@ -134,7 +134,7 @@ pub(crate) fn draw(
 
     // Notes are measured first: a note beside a plain state takes room in
     // the same place of the layout as the state.
-    let note_style = TextStyle::new(theme.font_size * 0.9, theme.note_text);
+    let note_style = TextStyle::new(theme.font_size * 0.9, theme.note_text).growing();
     let mut notes: Vec<Note> = Vec::with_capacity(d.notes.len());
     for note in &d.notes {
         deadline.check()?;
@@ -165,7 +165,7 @@ pub(crate) fn draw(
         }
     }
 
-    let label_style = TextStyle::new(theme.font_size * 0.875, theme.text);
+    let label_style = TextStyle::new(theme.font_size * 0.875, theme.text).growing();
     let mut labels = Vec::with_capacity(d.transitions.len());
     for t in &d.transitions {
         let b = TextBlock::layout(&RichText::parse(&t.label, false), &label_style, Some(200.0));
@@ -216,7 +216,7 @@ pub(crate) fn draw(
             theme.font_size,
         )
         .with(&st);
-        let mut ts = TextStyle::new(look.size, look.text);
+        let mut ts = TextStyle::new(look.size, look.text).growing();
         ts.bold = look.bold;
         ts.italic = look.italic;
         let text = s.label.as_deref().unwrap_or(&s.id);

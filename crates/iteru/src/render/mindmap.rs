@@ -111,7 +111,7 @@ pub(super) fn draw(
         if !own_ink && let Some(fill) = look.fill {
             look.text = ink_on(fill, look.text);
         }
-        let mut style = TextStyle::new(look.size, look.text);
+        let mut style = TextStyle::new(look.size, look.text).growing();
         if look.bold || depth == 0 {
             style = style.bold();
         }

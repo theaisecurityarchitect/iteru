@@ -495,15 +495,39 @@ impl Geom {
     }
 
     fn shift(&mut self, dx: f64, dy: f64) {
-        let mv = |p: &mut Point| {
+        if let Self::Rect { x, y, .. } = self {
+            *x += dx;
+            *y += dy;
+        }
+        self.each_point(|p| {
             p.x += dx;
             p.y += dy;
-        };
+        });
+    }
+
+    /// A quarter turn against the clock around the origin.
+    fn stand_up(&mut self) {
         match self {
-            Self::Rect { x, y, .. } => {
-                *x += dx;
-                *y += dy;
+            Self::Rect {
+                x,
+                y,
+                width,
+                height,
+                ..
+            } => {
+                (*x, *y) = (*y, -(*x + *width));
+                std::mem::swap(width, height);
             }
+            Self::Ellipse { rx, ry, .. } => std::mem::swap(rx, ry),
+            _ => {}
+        }
+        self.each_point(|p| *p = Point::new(p.y, -p.x));
+    }
+
+    /// Changes every point the outline is written with. A box has none.
+    fn each_point(&mut self, mut mv: impl FnMut(&mut Point)) {
+        match self {
+            Self::Rect { .. } => {}
             Self::Ellipse { center, .. } => mv(center),
             Self::Line { from, to } => {
                 mv(from);
@@ -553,6 +577,19 @@ impl Item {
         }
     }
 
+    /// Turns the item by a quarter against the clock around the origin, so
+    /// that a text reads from bottom to top.
+    pub fn stand_up(&mut self) {
+        match self {
+            Self::Group(g) => g.items.iter_mut().for_each(Self::stand_up),
+            Self::Shape(s) => s.geom.stand_up(),
+            Self::Text(t) => {
+                (t.x, t.y) = (t.y, -t.x);
+                t.rotate -= 90.0;
+            }
+        }
+    }
+
     /// How many shapes and lines of text the item holds.
     pub fn count(&self) -> usize {
         match self {
@@ -571,6 +608,12 @@ pub fn bounds_of(items: &[Item]) -> Option<Rect> {
     out
 }
 
+/// The next whole number. What is over one only because numbers are not exact
+/// does not count.
+fn whole(v: f64) -> f64 {
+    (v - 1e-6).ceil()
+}
+
 impl Scene {
     /// A scene around items drawn anywhere: they are moved so that the
     /// picture starts at `padding` from the top left, and the size is set to
@@ -582,8 +625,8 @@ impl Scene {
             i.shift(dx, dy);
         }
         Self {
-            width: (b.w + 2.0 * padding).ceil(),
-            height: (b.h + 2.0 * padding).ceil(),
+            width: whole(b.w + 2.0 * padding),
+            height: whole(b.h + 2.0 * padding),
             background: None,
             kind: String::new(),
             title: None,

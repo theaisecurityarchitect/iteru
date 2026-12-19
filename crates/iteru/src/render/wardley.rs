@@ -204,7 +204,7 @@ pub(super) fn draw(
     let under = out
         .iter()
         .filter_map(|i| match i {
-            Item::Text(t) => Some(t.bounds().bottom()),
+            Item::Text(_) | Item::Group(_) => i.bounds().map(|b| b.bottom()),
             _ => None,
         })
         .fold(high, f64::max);

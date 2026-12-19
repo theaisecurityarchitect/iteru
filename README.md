@@ -72,6 +72,9 @@ line 3, column 10: the text that starts with [ is not closed (end it with ])
   installed. Characters the font lacks get the room they will most likely
   need, and the viewer of an SVG picks a font for them; in a PNG they are
   missing.
+- Formulas between `$$` and `$$` are drawn as outlines with New Computer Modern
+  Math (GUST Font License, 1.3 MB). `default-features = false` leaves the font
+  out; see [the design](docs/DESIGN.md).
 - Links in a diagram are kept as data and are not written into the SVG.
 - [Limits](crates/iteru/src/limits.rs) bound the size of the input, the
   number of parts, the nesting, the points the layout places, the size of
