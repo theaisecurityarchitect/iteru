@@ -12,6 +12,10 @@ Decisions that hold until there is a good reason to change them.
    layers after Sugiyama, ranks and places within a rank by network simplex
    after Gansner and others. One method for both keeps subgraphs exact: the
    left and right side of a subgraph are variables of the same problem.
+   On a grid, and between blocks, lines are led around what is in their way,
+   each on a track of its own. Texts on lines are placed last: they move along
+   their line until they cover nothing, and if that fails the diagram is laid
+   out again with more room, a few times at most.
 5. **Mermaid is the yardstick** for the notation and for what a diagram means,
    not for every pixel. Mermaid is under the MIT licence: where a part is
    adapted, the notice is kept and `NOTICE` says so. It needs a browser, so it
