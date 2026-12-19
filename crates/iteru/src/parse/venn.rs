@@ -80,7 +80,9 @@ fn tail(c: &mut Cursor<'_>, sized: bool) -> Result<(Option<String>, Option<f64>)
         }
     }
     c.skip_space();
-    if !c.at_line_end() {
+    if c.starts_with("%%") {
+        c.take_line();
+    } else if !c.at_line_end() {
         let m = format!("cannot read \"{}\" here", excerpt(c.rest()));
         return c.fail(m, Some(HINT));
     }

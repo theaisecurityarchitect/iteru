@@ -50,6 +50,19 @@ fn icon(folder: bool, at: Point, size: f64, ink: Color, out: &mut Vec<Item>) {
     }
 }
 
+/// A text whose runs of spaces are all shown.
+fn spaced(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut before = true;
+    for ch in text.chars() {
+        let space = ch == ' ';
+        // The first of them is a space like any other.
+        out.push(if space && before { '\u{a0}' } else { ch });
+        before = space;
+    }
+    out
+}
+
 pub(super) fn draw(
     d: &TreeView,
     cfg: &Config,
@@ -103,7 +116,7 @@ pub(super) fn draw(
         let ink = if folder { folder_ink } else { label_ink };
         let mut ts = TextStyle::new(size, ink);
         ts.bold = folder;
-        let text = TextBlock::layout(&RichText::plain(&n.label), &ts, None);
+        let text = TextBlock::layout(&RichText::plain(&spaced(&n.label)), &ts, None);
         let line_h = size * ts.line_height;
         let h = text.height.max(line_h) + 2.0 * pad_y;
         let mid = y + h / 2.0;

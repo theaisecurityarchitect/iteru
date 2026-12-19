@@ -1071,8 +1071,8 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - `nodes` are the lines at the top, `children` what is below a line.
 - `label` is shown as it is; one that ends in `/` is a folder and bold.
   `description` stands beside it in italics.
-- `icon` is `file`, `folder` or `none`. Icons are only drawn with the setting
-  `showIcons`. Other names are kept but not drawn: Iteru loads no pictures.
+- `icon` is `file`, `folder` or `none`. With the setting `showIcons` lines
+  without an `icon` get the one that fits them. Other names are kept but not drawn: Iteru loads no pictures.
 - The class `highlight` marks a line; other classes do nothing.
 - The settings in the group `treeView` are `rowIndent`, `paddingX`,
   `paddingY`, `lineThickness` and `showIcons`.

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{Cursor, accessibility, excerpt, unquote};
+use super::{Cursor, accessibility, excerpt, listed, unquote};
 use crate::error::{Error, Result};
 use crate::limits::Limits;
 use crate::model::{
@@ -292,13 +292,9 @@ impl<'a> Parser<'a, '_> {
                     self.c.set_pos(start);
                     break;
                 }
-                let names = self.c.take_while(|c| !c.is_whitespace()).to_string();
-                let rest = self.c.take_line().trim().trim_end_matches(';');
-                for name in names
-                    .split(',')
-                    .filter(|n| !n.is_empty())
-                    .take(self.limits.max_nodes)
-                {
+                let line = self.c.take_line().trim().trim_end_matches(';');
+                let (names, rest) = listed(line);
+                for name in names.into_iter().take(self.limits.max_nodes) {
                     match keyword {
                         "classDef" => {
                             Limits::check(

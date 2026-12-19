@@ -1662,6 +1662,7 @@ fn flat(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
     // frame of one that ends in it.
     // Where a frame is, the edge keeps a little way off it.
     let clear = (rank_gap / 3.0).min(10.0);
+    let straight = (rank_gap / 3.0).min(12.0);
     let band_top =
         |r: usize| y_top[r] - top_extra[r] - if top_extra[r] > 0.0 { clear } else { 0.0 };
     let band_bottom = |r: usize| {
@@ -1722,10 +1723,19 @@ fn flat(g: &Graph, left: &mut usize, deadline: &Deadline) -> Result<Placed> {
                 } else {
                     chain.get(ci.wrapping_sub(1))
                 };
-                let edge_of_rank = other
-                    .map(|&o| st.vs[o].rank)
-                    .filter(|&o| o != r)
-                    .map(|o| if o > r { band_bottom(r) } else { band_top(r) });
+                let edge_of_rank = other.map(|&o| st.vs[o].rank).filter(|&o| o != r).map(|o| {
+                    // Even beside the tallest node of the rank there is
+                    // a straight piece, for a head to stand on.
+                    let half = match vv.kind {
+                        Kind::Real(i) => core(i).1 / 2.0,
+                        _ => vv.h / 2.0,
+                    };
+                    if o > r {
+                        band_bottom(r).max(y_mid(r) + half + straight)
+                    } else {
+                        band_top(r).min(y_mid(r) - half - straight)
+                    }
+                });
                 let across = port.get(&(li, ci == 0)).copied().unwrap_or(x[v]);
                 if ci != 0
                     && let Some(y) = edge_of_rank

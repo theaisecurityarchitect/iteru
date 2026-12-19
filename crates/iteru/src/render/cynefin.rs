@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 
-use super::draw::{arrow_head, contrast, shorten_end};
+use super::draw::{arrow_head, contrast, free_place, shorten_end};
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
 use crate::limits::Deadline;
@@ -289,6 +289,8 @@ pub(super) fn draw(
     let arrow = colour("arrowColor", theme.line);
     let arrow_w = length("arrowWidth", 2.0, 0.1, 40.0);
     let mut over = Vec::new();
+    // The middle and the texts of the arrows drawn so far.
+    let mut taken = vec![Rect::centered(mid, rx * 1.6, ry * 1.6)];
     for (i, t) in d.transitions.iter().enumerate() {
         let (a, b) = (centre(t.from), centre(t.to));
         // How many went between the same two fields before.
@@ -347,21 +349,22 @@ pub(super) fn draw(
         let ctl = Point::new(m.x + (q.y - p.y) * 0.12, m.y - (q.x - p.x) * 0.12);
         let mut path = PathBuilder::new();
         path.move_to(p.x, p.y);
-        let (dir, mut at);
-        if around.is_empty() {
+        let dir;
+        let course: Vec<Point> = if around.is_empty() {
             let mut pts = [ctl, q];
             dir = shorten_end(&mut pts, 8.0);
             path.quad_to(ctl.x, ctl.y, pts[1].x, pts[1].y);
-            at = Point::new((m.x + ctl.x) / 2.0, (m.y + ctl.y) / 2.0);
+            let top = Point::new((m.x + ctl.x) / 2.0, (m.y + ctl.y) / 2.0);
+            vec![p, top, q]
         } else {
-            at = around[8];
             dir = shorten_end(&mut around, 8.0);
             smooth(&mut path, &around);
             // Beside the arc, away from the middle.
-            if let Some(b) = &label {
-                at.x += (at.x - mid.x).signum() * (b.width / 2.0 - 6.0);
-            }
-        }
+            let by = label.as_ref().map_or(0.0, |b| b.width / 2.0 - 6.0);
+            (around.iter())
+                .map(|p| Point::new(p.x + (p.x - mid.x).signum() * by, p.y))
+                .collect()
+        };
         out.push(Item::Group(Group {
             role: Role::Edge,
             from: Some(t.from.as_str().to_string()),
@@ -377,6 +380,8 @@ pub(super) fn draw(
             ..Group::default()
         }));
         if let Some(b) = label {
+            let at = free_place(&course, b.width + 8.0, b.height + 2.0, &taken);
+            taken.push(Rect::centered(at, b.width + 8.0, b.height + 2.0));
             let mut items = vec![Item::Shape(Shape::rect(
                 Rect::centered(at, b.width + 8.0, b.height + 2.0),
                 3.0,

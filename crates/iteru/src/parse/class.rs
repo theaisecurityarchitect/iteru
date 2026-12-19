@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{Cursor, Marks, accessibility, excerpt, unquote};
+use super::{Cursor, Marks, accessibility, excerpt, listed, unquote};
 use crate::error::{Error, Result};
 use crate::limits::Limits;
 use crate::model::{
@@ -607,19 +607,20 @@ impl<'a> Parser<'a, '_> {
     /// `style`, `classDef` and `cssClass`.
     fn style_statement(&mut self, keyword: &str) -> Result<()> {
         self.c.skip_space();
-        let names = match self.quoted()? {
-            Some(q) => q,
-            None => self.c.take_while(|c| !c.is_whitespace()).to_string(),
+        // The list may stand in quotes as a whole.
+        let quoted = self.quoted()?;
+        let line = self.c.take_line().trim().trim_end_matches(';').trim();
+        let (names, rest) = match &quoted {
+            Some(q) => (q.split(',').map(str::trim).collect(), line),
+            None => listed(line),
         };
-        let rest = self.c.take_line().trim().trim_end_matches(';').trim();
-        if names.is_empty() {
+        if names.iter().all(|n| n.is_empty()) {
             return self
                 .c
                 .fail(format!("a name is missing after {keyword}"), None);
         }
         for name in names
-            .split(',')
-            .map(str::trim)
+            .into_iter()
             .filter(|n| !n.is_empty())
             .take(self.limits.max_nodes)
         {

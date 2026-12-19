@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use super::architecture::picture;
 use super::draw::{
     Look, arrow_head, clip_end, clip_start, cross_head, ellipse_points, frame_title, line_path,
-    open_head, polygon, rect_points, shorten_end, steps,
+    open_head, polygon, rect_points, shorten_end, steps, still_on,
 };
 use super::flowchart::dir_of;
 use crate::data::{Data, with_key};
@@ -738,6 +738,9 @@ pub(super) fn draw(
         if pts.len() < 2 {
             continue;
         }
+        let label_at = route
+            .label
+            .map(|at| if a == b { at } else { still_on(&pts, at) });
         if a != b {
             pts = steps(pts, cfg.curve, g.dir.horizontal());
         }
@@ -841,7 +844,7 @@ pub(super) fn draw(
             items,
             ..Group::default()
         }));
-        if let Some(at) = route.label.filter(|_| !labels[ei].is_empty()) {
+        if let Some(at) = label_at.filter(|_| !labels[ei].is_empty()) {
             let b = &labels[ei];
             let mut items = vec![Item::Shape(Shape::rect(
                 Rect::centered(at, b.width + 8.0, b.height),

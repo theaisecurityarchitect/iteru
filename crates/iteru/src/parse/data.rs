@@ -1,6 +1,6 @@
 //! Reads data drawn as a diagram: `json` and `yaml`.
 
-use super::{Cursor, Marks, accessibility, excerpt, loose_value, yaml};
+use super::{Cursor, Marks, accessibility, excerpt, listed, loose_value, yaml};
 use crate::data::{Data, TWICE, read_path};
 use crate::error::{Error, Problem, Result};
 use crate::limits::Limits;
@@ -85,15 +85,16 @@ fn statement(
             d.direction = Some(dir);
         }
         "classDef" => {
-            let Some((names, css)) = rest.split_once([' ', '\t']) else {
+            let (names, css) = listed(rest);
+            if names.is_empty() || css.is_empty() {
                 return fail(
                     c,
                     at,
                     "a class needs a name and a style",
                     "write it like classDef hot fill:#f96",
                 );
-            };
-            for name in names.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+            }
+            for name in names {
                 Limits::check(
                     "the number of classes",
                     d.classes.len() + 1,

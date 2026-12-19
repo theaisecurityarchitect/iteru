@@ -330,6 +330,8 @@ pub(super) fn parse(
             let m = format!("cannot read \"{}\" here", excerpt(c.rest()));
             return c.fail(m, Some(HINT));
         }
+        // What is left is a remark.
+        c.take_line();
     }
     Ok(Diagram::Architecture(r.d))
 }

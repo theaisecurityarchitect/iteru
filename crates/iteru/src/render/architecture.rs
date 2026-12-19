@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Map, Value};
 
-use super::draw::{Look, fitted, point_along};
+use super::draw::{Look, fitted, free_place};
 use super::flowchart::edge_items;
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
@@ -684,8 +684,9 @@ pub(super) fn draw(
                     Anchor::Start,
                 );
                 // Lines keep clear of the heading.
-                if !p.text.is_empty() {
-                    boxes.push(Rect::new(x, r.y + 8.0, p.text.width, high));
+                let wide = x + p.text.width - (r.x + 8.0);
+                if wide > 0.0 {
+                    boxes.push(Rect::new(r.x + 8.0, r.y + 8.0, wide, high));
                 }
                 out.push(Item::Group(Group {
                     role: Role::Cluster,
@@ -740,13 +741,41 @@ pub(super) fn draw(
             }
         }
     }
+    // What the texts of the edges keep clear of: pictures, names, headings,
+    // and the texts before them.
+    let mut taken = boxes.clone();
     let mut router = Router::new(boxes).with_frames(frames);
     let mut over = Vec::new();
+    // Edges between the same sides of the same two things run side by side.
+    let ends_of = |k: usize| {
+        let e = &d.edges[k];
+        let (a, b) = plan.ends[k];
+        let p = (a, e.from_side as u8, e.from_group);
+        let q = (b, e.to_side as u8, e.to_group);
+        if p <= q { (p, q) } else { (q, p) }
+    };
+    let mut same: HashMap<_, (usize, usize)> = HashMap::new();
+    for k in 0..d.edges.len() {
+        same.entry(ends_of(k)).or_default().0 += 1;
+    }
     for (k, e) in d.edges.iter().enumerate() {
         deadline.check()?;
         let (a, b) = plan.ends[k];
+        let aside = same.get_mut(&ends_of(k)).map_or(0.0, |(all, done)| {
+            let gap = (labels[k].height + 6.0).max(14.0);
+            let gap = gap.min(icon * 0.8 / (*all - 1).max(1) as f64);
+            *done += 1;
+            (*done as f64 - (*all as f64 + 1.0) / 2.0) * gap
+        });
         let end = |leaf: usize, way: Way, group: bool| {
             let mut at = plan.port(leaf, way, None);
+            if matches!(plan.parts[leaf].thing, Thing::Service(_)) {
+                if way.level() {
+                    at.y += aside;
+                } else {
+                    at.x += aside;
+                }
+            }
             if let (true, Some(f)) = (group, plan.parts[leaf].parent) {
                 let side = way.side_of(&rect(f));
                 if way.level() {
@@ -764,12 +793,13 @@ pub(super) fn draw(
         if pts.len() < 2 {
             continue;
         }
-        let mid = point_along(&pts, 0.5);
         let look = Look {
             stroke: Some(Stroke::new(theme.line, 2.0)),
             ..Look::new(theme.background, theme.line, theme.text, size)
         };
         let Some(stroke) = look.stroke else { continue };
+        let t = &labels[k];
+        let mid = free_place(&pts, t.width + 6.0, t.height, &taken);
         let mut as_edge = Edge::new("", "");
         as_edge.arrow_start = e.arrow_start;
         as_edge.arrow_end = e.arrow_end;
@@ -780,8 +810,8 @@ pub(super) fn draw(
             items: edge_items(&as_edge, pts, &stroke, false, Curve::Linear),
             ..Group::default()
         }));
-        let t = &labels[k];
         if !t.is_empty() {
+            taken.push(Rect::centered(mid, t.width + 6.0, t.height));
             let mut items = vec![Item::Shape(Shape::rect(
                 Rect::centered(mid, t.width + 6.0, t.height),
                 0.0,

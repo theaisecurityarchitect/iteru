@@ -64,6 +64,11 @@ impl Look {
         }
         if let Some(c) = s.color {
             self.text = c;
+        } else if let Some(f) = s.fill.filter(|f| f.a > 127)
+            && contrast(f, self.text) < 3.0
+        {
+            // Whoever sets only the fill still wants to read the text.
+            self.text = ink_on(f, self.text);
         }
         if let Some(sz) = s.size {
             self.size = sz.clamp(1.0, 200.0);
@@ -210,10 +215,75 @@ pub fn clip_start(points: &mut Vec<Point>, hull: &[Point]) {
     }
     let cut = crossing(hull, points[k - 1], points[k]).unwrap_or(points[k - 1]);
     points.drain(..k);
-    // Not if that would leave two points on top of one another.
+    // Not if that would leave two points on top of one another. A very short
+    // first piece would give the line, and a head on it, a direction of its
+    // own: then the line leads straight to the point after it.
+    while points.len() > 1 && points[0].dist(cut) < 5.0 && points[1].dist(cut) > 5.0 {
+        points.remove(0);
+    }
     if points.len() < 2 || points.first().is_none_or(|p| p.dist(cut) > 0.5) {
         points.insert(0, cut);
     }
+}
+
+/// The place for the text of a line whose ends were cut off: `at`, if the
+/// line still runs there, else the middle of what is left.
+pub fn still_on(points: &[Point], at: Point) -> Point {
+    let near = points.windows(2).any(|w| {
+        let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
+        let len = dx * dx + dy * dy;
+        let t = if len > 0.0 {
+            (((at.x - w[0].x) * dx + (at.y - w[0].y) * dy) / len).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        w[0].lerp(w[1], t).dist(at) < 1.0
+    });
+    if near { at } else { point_along(points, 0.5) }
+}
+
+/// The place for a text of size `w` by `h` on a line where it covers the
+/// least of `taken`, as near to the middle of the line as it can be. If there
+/// is no free place on the line, places beside it are tried too.
+pub fn free_place(line: &[Point], w: f64, h: f64, taken: &[Rect]) -> Point {
+    const SHARES: [f64; 13] = [
+        0.5, 0.44, 0.56, 0.38, 0.62, 0.32, 0.68, 0.26, 0.74, 0.2, 0.8, 0.14, 0.86,
+    ];
+    let covers = |p: Point| -> f64 {
+        let r = Rect::centered(p, w + 4.0, h + 4.0);
+        taken
+            .iter()
+            .map(|t| {
+                let x = r.right().min(t.right()) - r.x.max(t.x);
+                let y = r.bottom().min(t.bottom()) - r.y.max(t.y);
+                if x > 0.0 && y > 0.0 { x * y } else { 0.0 }
+            })
+            .sum()
+    };
+    let mut best = (f64::INFINITY, Point::default());
+    let beside = [
+        (0.0, 0.0),
+        (0.0, -0.5),
+        (0.0, 0.5),
+        (-0.5, 0.0),
+        (0.5, 0.0),
+        (0.0, -1.0),
+        (0.0, 1.0),
+    ];
+    for (dx, dy) in beside {
+        for t in SHARES {
+            let on = point_along(line, t);
+            let p = Point::new(on.x + dx * (w + 8.0), on.y + dy * (h + 8.0));
+            let c = covers(p);
+            if c < best.0 - 1e-6 {
+                best = (c, p);
+            }
+            if c == 0.0 {
+                return p;
+            }
+        }
+    }
+    best.1
 }
 
 /// Cuts the end of a line off where it enters a shape.

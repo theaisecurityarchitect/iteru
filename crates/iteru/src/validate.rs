@@ -652,7 +652,7 @@ impl Checker<'_> {
             if size.is_some_and(|s| !(s > 0.0 && s <= MAX_SLICE_VALUE)) {
                 c.problem(
                     format!("{path}/size"),
-                    "a size is a number above 0".into(),
+                    format!("a size is a number above 0 and at most {MAX_SLICE_VALUE}"),
                     None,
                 );
             }

@@ -4,15 +4,16 @@
 //! always gives the same picture.
 
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::{PI, TAU};
 
 use super::draw::{Look, fitted, polygon};
 use crate::error::Result;
-use crate::geom::{Color, Point};
+use crate::geom::{Color, Point, Rect};
 use crate::limits::Deadline;
 use crate::model::{Style, Venn, VennText};
 use crate::scene::{Geom, Group, Item, Role, Shape};
+use crate::text::TextBlock;
 use crate::theme::{Config, num};
 
 /// The area two circles have in common when their middles are `d` apart.
@@ -173,9 +174,9 @@ fn common(c: &[Point], r: &[f64], sets: &[usize]) -> Vec<Point> {
     pts
 }
 
-/// Writes a heading and the texts below it around a spot.
+/// Writes headings and the texts below them around a spot.
 fn write(
-    heading: Option<(&str, &Style)>,
+    headings: &[(&str, &Style)],
     texts: &[VennText],
     at: Point,
     room: f64,
@@ -184,7 +185,7 @@ fn write(
     out: &mut Vec<Item>,
 ) {
     let wide = (room * 1.75).max(30.0);
-    let n = texts.len() + usize::from(heading.is_some());
+    let n = texts.len() + headings.len();
     let each = (room * 1.75 / n.max(1) as f64).max(8.0);
     let mut blocks = Vec::with_capacity(n);
     let mut add = |text: &str, st: &Style, size: f64, big: bool| {
@@ -196,7 +197,7 @@ fn write(
         };
         blocks.push(fitted(&text, look.size, look.text, wide, each));
     };
-    if let Some((t, st)) = heading {
+    for (t, st) in headings {
         add(t, st, size * 1.125, true);
     }
     for t in texts {
@@ -213,6 +214,60 @@ fn write(
         b.draw_centered(out, Point::new(at.x, y + b.height / 2.0));
         y += b.height;
     }
+}
+
+/// The name of a circle too small to write it in, and a free place for it
+/// beside the circle. Nothing if it can be read inside, or if there is no
+/// such place.
+#[allow(clippy::too_many_arguments)]
+fn beside(
+    (text, st): (&str, &Style),
+    i: usize,
+    c: &[Point],
+    r: &[f64],
+    room: f64,
+    size: f64,
+    ink: Color,
+    names: &[Rect],
+) -> Option<(TextBlock, Point)> {
+    const LEAST: f64 = 9.0;
+    let mut look = Look::new(ink, ink, ink, size).with(st);
+    if st.color.is_none() {
+        look.text = ink;
+    }
+    let text = format!("<b>{text}</b>");
+    let wide = (room * 1.75).max(30.0);
+    let inside = fitted(&text, look.size, look.text, wide, wide.max(8.0));
+    if inside.size >= LEAST.min(look.size) {
+        return None;
+    }
+    let b = fitted(&text, look.size, look.text, 200.0, 1000.0);
+    let (w, h) = (b.width / 2.0 + 4.0, b.height / 2.0 + 2.0);
+    let far = r[i] + 4.0;
+    let at = [
+        (far + w, 0.0),
+        (-far - w, 0.0),
+        (0.0, far + h),
+        (0.0, -far - h),
+    ]
+    .into_iter()
+    .map(|(x, y)| Point::new(c[i].x + x, c[i].y + y))
+    .find(|p| {
+        let free = |(c, r): (&Point, &f64)| {
+            let x = ((c.x - p.x).abs() - w).max(0.0);
+            let y = ((c.y - p.y).abs() - h).max(0.0);
+            x.hypot(y) >= *r
+        };
+        let own = Rect::centered(*p, 2.0 * w, 2.0 * h);
+        c.iter().zip(r).all(free)
+            && names.iter().all(|n| {
+                n.right() <= own.x
+                    || own.right() <= n.x
+                    || n.bottom() <= own.y
+                    || own.bottom() <= n.y
+            })
+    })?;
+    Some((b, at))
 }
 
 pub(super) fn draw(
@@ -304,6 +359,9 @@ pub(super) fn draw(
 
     let mut out = Vec::new();
     let mut words = Vec::new();
+    // Names that stand beside their circles.
+    let mut names: Vec<Rect> = Vec::new();
+    let mut guests: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
     for (i, s) in d.sets.iter().enumerate() {
         let tone = theme.series_colour(i);
         let mut look = Look::new(tone.with_alpha(0.3), tone, theme.text, size);
@@ -322,17 +380,28 @@ pub(super) fn draw(
             })],
             ..Group::default()
         }));
-        let (at, room) = spot(&c, &r, &[i]).unwrap_or((c[i], r[i] * 0.5));
+        // A set with no place of its own, for it lies inside others, shares
+        // the place of all the circles around its middle.
+        let Some((at, room)) = spot(&c, &r, &[i]) else {
+            let around: Vec<usize> = (0..n).filter(|&j| c[j].dist(c[i]) < r[j]).collect();
+            guests.entry(around).or_default().push(i);
+            continue;
+        };
         let mut items = Vec::new();
-        write(
-            Some((s.label.as_deref().unwrap_or(&s.id), &s.style)),
-            &s.texts,
-            at,
-            room,
-            size,
-            theme.text,
-            &mut items,
-        );
+        let heading = (s.label.as_deref().unwrap_or(&s.id), &s.style);
+        if let Some((block, at)) = beside(heading, i, &c, &r, room, size, theme.text, &names) {
+            // The name is too long for the circle: it stands beside it, and
+            // only what belongs to it stays inside.
+            names.push(Rect::centered(at, block.width, block.height));
+            block.draw_centered(&mut items, at);
+            write(&[], &s.texts, c[i], room, size, theme.text, &mut items);
+            words.push(Item::Group(Group {
+                items,
+                ..Group::default()
+            }));
+            continue;
+        }
+        write(&[heading], &s.texts, at, room, size, theme.text, &mut items);
         words.push(Item::Group(Group {
             items,
             ..Group::default()
@@ -359,7 +428,8 @@ pub(super) fn draw(
                 )));
             }
         }
-        if u.label.is_none() && u.texts.is_empty() {
+        let with = guests.remove(list).unwrap_or_default();
+        if u.label.is_none() && u.texts.is_empty() && with.is_empty() {
             continue;
         }
         // If nothing is theirs alone, anywhere in the middle of them.
@@ -371,17 +441,33 @@ pub(super) fn draw(
             (sum, size * 2.0)
         });
         let mut items = Vec::new();
-        write(
-            u.label.as_deref().map(|l| (l, &u.style)),
-            &u.texts,
-            at,
-            room,
-            size,
-            theme.text,
-            &mut items,
-        );
+        let mut headings = Vec::new();
+        let mut texts = Vec::new();
+        for s in with.iter().map(|i| &d.sets[*i]) {
+            headings.push((s.label.as_deref().unwrap_or(&s.id), &s.style));
+            texts.extend(s.texts.iter().cloned());
+        }
+        headings.extend(u.label.as_deref().map(|l| (l, &u.style)));
+        texts.extend(u.texts.iter().cloned());
+        write(&headings, &texts, at, room, size, theme.text, &mut items);
         words.push(Item::Group(Group {
             role: Role::EdgeLabel,
+            items,
+            ..Group::default()
+        }));
+    }
+    // Sets that lie inside others without a union that says so.
+    for (around, sets) in guests {
+        let (at, room) = spot(&c, &r, &around).unwrap_or((c[sets[0]], r[sets[0]] * 0.5));
+        let mut items = Vec::new();
+        let headings: Vec<_> = (sets.iter().map(|i| &d.sets[*i]))
+            .map(|s| (s.label.as_deref().unwrap_or(&s.id), &s.style))
+            .collect();
+        let texts: Vec<VennText> = (sets.iter())
+            .flat_map(|i| d.sets[*i].texts.iter().cloned())
+            .collect();
+        write(&headings, &texts, at, room, size, theme.text, &mut items);
+        words.push(Item::Group(Group {
             items,
             ..Group::default()
         }));

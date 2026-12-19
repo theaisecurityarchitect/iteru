@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{Cursor, Marks, accessibility, excerpt, unquote};
+use super::{Cursor, Marks, accessibility, excerpt, listed, unquote};
 use crate::error::Result;
 use crate::limits::Limits;
 use crate::model::{
@@ -255,11 +255,8 @@ pub(super) fn parse(
         }
         if matches!(word, "classDef" | "class" | "style") && !rest.is_empty() {
             // The names, separated by commas, then what they get.
-            let (names, what) = match rest.find([' ', '\t']) {
-                Some(i) => (&rest[..i], rest[i..].trim()),
-                None => (rest, ""),
-            };
-            for name in names.split(',').map(name_of).filter(|n| !n.is_empty()) {
+            let (names, what) = listed(rest);
+            for name in names {
                 Limits::check(
                     "the number of styles",
                     later.len() + d.classes.len() + 1,

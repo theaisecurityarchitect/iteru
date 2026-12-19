@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::draw::{
     Look, arrow_head, clip_end, clip_start, ellipse_points, frame_title, line_path, polygon,
-    rect_points, shorten_end,
+    rect_points, shorten_end, still_on,
 };
 use super::flowchart::dir_of;
 use crate::error::Result;
@@ -534,7 +534,6 @@ pub(crate) fn draw(
         }
         let stroke = Stroke::new(theme.line, 1.4);
         let mut pts = route.points.clone();
-        let label_at = route.label;
         if a != b {
             clip_start(&mut pts, &hulls[a]);
             clip_end(&mut pts, &hulls[b]);
@@ -545,6 +544,9 @@ pub(crate) fn draw(
         if pts.len() < 2 {
             continue;
         }
+        let label_at = route
+            .label
+            .map(|at| if a == b { at } else { still_on(&pts, at) });
         let tip = pts[pts.len() - 1];
         let dir = shorten_end(&mut pts, 7.0);
         let items = vec![

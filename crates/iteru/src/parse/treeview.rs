@@ -1,7 +1,7 @@
 //! Reads tree views in the Mermaid notation: by how far the lines stand in,
 //! or with the lines of a tree drawn in front of them.
 
-use super::{Cursor, Marks, accessibility};
+use super::{Cursor, Marks, accessibility, uncommented};
 use crate::error::Result;
 use crate::limits::Limits;
 use crate::model::{Diagram, Meta, TreeEntry, TreeView};
@@ -114,6 +114,7 @@ pub(super) fn parse(
             c.take_line();
             continue;
         }
+        let text = uncommented(text);
         c.skip_space();
         if accessibility(c, meta)? {
             continue;

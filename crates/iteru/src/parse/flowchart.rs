@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
 
-use super::{Cursor, accessibility, excerpt, loose_value};
+use super::{Cursor, accessibility, excerpt, listed, loose_value};
 use crate::error::{Error, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
@@ -50,6 +50,8 @@ pub(super) struct Parser<'a, 'c> {
     pub(super) nodes: HashMap<String, usize>,
     subs: HashMap<String, usize>,
     edge_ids: HashMap<String, usize>,
+    /// Names that stand for a subgraph and, until the end, for a node too.
+    doubled: usize,
     stack: Vec<Frame>,
     assigned: HashSet<String>,
     auto_sub: usize,
@@ -92,6 +94,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             nodes: HashMap::new(),
             subs: HashMap::new(),
             edge_ids: HashMap::new(),
+            doubled: 0,
             stack: Vec::new(),
             assigned: HashSet::new(),
             auto_sub: 0,
@@ -134,15 +137,21 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
+    /// Checks that there is room for one more node or subgraph.
+    fn count(&self) -> Result<()> {
+        Limits::check(
+            "the number of nodes and subgraphs",
+            (self.chart.nodes.len() + self.chart.subgraphs.len() + 1).saturating_sub(self.doubled),
+            self.limits.max_nodes,
+        )
+    }
+
     pub(super) fn node_mut(&mut self, id: &str) -> Result<&mut Node> {
         let i = match self.nodes.get(id) {
             Some(&i) => i,
             None => {
-                Limits::check(
-                    "the number of nodes and subgraphs",
-                    self.chart.nodes.len() + self.chart.subgraphs.len() + 1,
-                    self.limits.max_nodes,
-                )?;
+                self.doubled += usize::from(self.subs.contains_key(id));
+                self.count()?;
                 self.chart.nodes.push(Node {
                     id: id.to_string(),
                     ..Node::default()
@@ -764,11 +773,8 @@ impl<'a, 'c> Parser<'a, 'c> {
                 format!("there are two subgraphs named \"{}\"", excerpt(&sub.id)),
             )));
         }
-        Limits::check(
-            "the number of nodes and subgraphs",
-            self.chart.nodes.len() + self.chart.subgraphs.len() + 1,
-            self.limits.max_nodes,
-        )?;
+        self.doubled += usize::from(self.nodes.contains_key(&sub.id));
+        self.count()?;
         self.subs.insert(sub.id.clone(), self.chart.subgraphs.len());
         self.chart.subgraphs.push(sub);
         self.stack.push(Frame {
@@ -920,8 +926,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             return self.end_of_statement();
         }
         if keyword(self, "classDef") {
-            let names = self.c.take_while(|c| !c.is_whitespace()).to_string();
-            let css = self.rest_of_line();
+            let (names, css) = listed(self.rest_of_line());
             if names.is_empty() {
                 return self.c.fail(
                     "a class name is missing after classDef",
@@ -929,7 +934,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 );
             }
             let style = Style::from_css(css);
-            for name in names.split(',').filter(|n| !n.is_empty()).take(64) {
+            for name in names.into_iter().take(64) {
                 Limits::check(
                     "the number of classes",
                     self.chart.classes.len() + 1,
@@ -945,48 +950,38 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         if keyword(self, "class") {
             let line = self.rest_of_line();
-            let mut parts = line.split_whitespace();
-            let (Some(targets), Some(class)) = (parts.next(), parts.next()) else {
+            let (targets, rest) = listed(line);
+            let Some(class) = rest
+                .split_whitespace()
+                .next()
+                .filter(|_| !targets.is_empty())
+            else {
                 return self.c.fail(
                     "a class statement names nodes and a class",
                     Some("write it like class A,B important"),
                 );
             };
-            for t in targets
-                .split(',')
-                .filter(|t| !t.is_empty())
-                .take(self.limits.max_nodes)
-            {
+            for t in targets.into_iter().take(self.limits.max_nodes) {
                 self.pending_class.push((t.to_string(), class.to_string()));
             }
             return Ok(());
         }
         if keyword(self, "style") {
-            let targets = self.c.take_while(|c| !c.is_whitespace()).to_string();
-            let css = self.rest_of_line();
+            let (targets, css) = listed(self.rest_of_line());
             let style = Style::from_css(css);
-            for t in targets
-                .split(',')
-                .filter(|t| !t.is_empty())
-                .take(self.limits.max_nodes)
-            {
+            for t in targets.into_iter().take(self.limits.max_nodes) {
                 self.pending_style.push((t.to_string(), style.clone()));
             }
             return Ok(());
         }
         if keyword(self, "linkStyle") {
-            let targets = self.c.take_while(|c| !c.is_whitespace()).to_string();
-            let mut css = self.rest_of_line();
+            let (targets, mut css) = listed(self.rest_of_line());
             // An old way to set the curve of single edges; the style follows.
             if let Some(rest) = css.strip_prefix("interpolate") {
                 css = rest.trim_start().split_once(' ').map_or("", |(_, r)| r);
             }
             let style = Style::from_css(css);
-            for t in targets
-                .split(',')
-                .filter(|t| !t.is_empty())
-                .take(self.limits.max_edges)
-            {
+            for t in targets.into_iter().take(self.limits.max_edges) {
                 if t == "default" {
                     self.pending_link.push((start, None, style.clone()));
                 } else if let Ok(i) = t.parse::<usize>() {

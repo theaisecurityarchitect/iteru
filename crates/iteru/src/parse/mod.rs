@@ -247,6 +247,55 @@ pub(crate) fn excerpt(s: &str) -> String {
     out
 }
 
+/// Cuts a list of names off the start of a line: names, bare or in double
+/// quotes, with commas between them and spaces around the commas as one
+/// likes. Returns them and what follows.
+pub(crate) fn listed(line: &str) -> (Vec<&str>, &str) {
+    let mut out = Vec::new();
+    let mut rest = line.trim_start();
+    loop {
+        let inner = rest
+            .strip_prefix('"')
+            .and_then(|r| Some((&r[..r.find('"')?], r)));
+        let name = match inner {
+            Some((name, r)) => {
+                rest = &r[name.len() + 1..];
+                name.trim()
+            }
+            None => {
+                let end = rest
+                    .find(|ch: char| ch == ',' || ch.is_whitespace())
+                    .unwrap_or(rest.len());
+                let name = &rest[..end];
+                rest = &rest[end..];
+                name
+            }
+        };
+        if !name.is_empty() {
+            out.push(name);
+        }
+        match rest.trim_start().strip_prefix(',') {
+            Some(r) => rest = r.trim_start(),
+            None => return (out, rest.trim()),
+        }
+    }
+}
+
+/// A line without the remark at its end. A remark starts with `%%` after a
+/// space, outside double quotes.
+pub(crate) fn uncommented(line: &str) -> &str {
+    let mut quoted = false;
+    let mut space = true;
+    for (i, ch) in line.char_indices() {
+        if !quoted && space && line[i..].starts_with("%%") {
+            return line[..i].trim_end();
+        }
+        quoted ^= ch == '"';
+        space = ch.is_whitespace();
+    }
+    line
+}
+
 /// Removes quotes around a text, if it has them.
 pub(crate) fn unquote(s: &str) -> &str {
     let t = s.trim();
@@ -625,6 +674,7 @@ fn as_written(key: &str) -> String {
         "top_left" => "quadrant-2".to_string(),
         "bottom_left" => "quadrant-3".to_string(),
         "bottom_right" => "quadrant-4".to_string(),
+        "from_group" | "to_group" => "{group}".to_string(),
         _ => {
             // tick_interval is written tickInterval.
             let mut out = String::with_capacity(key.len());

@@ -2228,3 +2228,215 @@ fn a_ticket_cannot_change_where_a_link_leads() {
         Some("https://good.test/t/MC-1")
     );
 }
+
+// --- What the seventh review found ---------------------------------------------
+
+use iteru::scene::{Geom, Item, Role};
+
+fn scene_of(src: &str) -> iteru::Scene {
+    draw(src, &Limits::default()).unwrap_or_else(|e| panic!("{e}\n{src}"))
+}
+
+/// The boxes of all texts of groups with a role.
+fn all_texts(scene: &iteru::Scene, role: Role) -> Vec<iteru::geom::Rect> {
+    let all = texts_of(scene, role);
+    all.into_iter().flat_map(|(_, boxes)| boxes).collect()
+}
+
+#[test]
+fn lists_of_names_may_have_spaces_and_quotes() {
+    for (head, name) in [
+        (
+            "requirementDiagram\nelement a {\n}\nelement b {\n}",
+            "elements",
+        ),
+        ("flowchart TB\na --> b", "nodes"),
+        ("erDiagram\na ||--|| b : x", "entities"),
+        ("usecase\na(A)\nb(B)\n", "usecases"),
+    ] {
+        let doc = model(&format!(
+            "{head}\nstyle a, b fill:#ff0000\nclassDef hot , cold stroke:#00ff00\nclass a ,b hot"
+        ));
+        for i in 0..2 {
+            let it = &doc[name][i];
+            assert!(it["style"]["fill"].is_string(), "{head}: {it}");
+            assert_eq!(it["classes"][0], "hot", "{head}: {it}");
+        }
+        assert!(doc["classes"]["cold"].is_object(), "{head}");
+    }
+    let doc = model(
+        "requirementDiagram\nelement \"login page\" {\n}\nstyle \"login page\" fill:#f00\nclass \"login page\" c",
+    );
+    assert!(doc["elements"][0]["style"]["fill"].is_string());
+    assert_eq!(doc["elements"][0]["classes"][0], "c");
+}
+
+#[test]
+fn remarks_at_the_end_of_a_line_are_left_out() {
+    let doc = model(
+        "architecture-beta\nservice a(server)[A] %% one\nservice b %% two\na:R -- L:b %% three",
+    );
+    assert_eq!(doc["edges"].as_array().unwrap().len(), 1);
+    let doc =
+        model("cynefin-beta\ncomplex %% c\n\"50 %% off\" %% d\ncomplex --> clear : \"x\" %% e");
+    assert_eq!(doc["complex"][0], "50 %% off");
+    assert_eq!(doc["transitions"][0]["label"], "x");
+    let doc = model("treeView-beta\na %% b\n\"c %% d\"");
+    assert_eq!(doc["nodes"][0]["label"], "a");
+    assert_eq!(doc["nodes"][1]["label"], "c %% d");
+    let doc = model("venn-beta\nset A %% c\nset B:3 %% d");
+    assert_eq!(doc["sets"][1]["size"], 3.0);
+}
+
+#[test]
+fn spaces_in_the_names_of_a_tree_are_all_shown() {
+    let svg = svg_of("treeView-beta\n\"x  y.txt\"");
+    assert!(svg.contains("x \u{a0}y.txt"), "{svg}");
+}
+
+#[test]
+fn c4_text_says_what_is_wrong_with_it() {
+    let e = error_of("C4Context\nSystem(a, \"b\", $descrr=\"x\")");
+    assert!(e.contains("$descrr") && e.contains("descr\""), "{e}");
+    let e = error_of("C4Context\nSystem(a, \"b\")\nUpdateElementStyle(a, $bgColor=\"nocolor\")");
+    assert!(e.contains("not a colour") && e.contains("line 3"), "{e}");
+    let doc = model(
+        "C4Deployment\nBoundary(b, \"B\", \"t\", \"tags\", \"https://b.test\") {\nSystem_Boundary(c, \"C\", \"tags\", \"https://c.test\") {\nDeployment_Node(d, \"D\", \"t\", \"x\", \"s\", \"tags\", \"https://d.test\") {\nSystem(a, \"A\")\n}\n}\n}",
+    );
+    for (i, link) in ["https://b.test", "https://c.test", "https://d.test"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(doc["boundaries"][i]["link"], *link);
+    }
+    let e = error_of("architecture-beta\nservice a\nservice b\na{group}:R -- L:b");
+    assert!(e.contains("{group}") && !e.contains("fromGroup"), "{e}");
+    let e = error_of(r#"{"iteru":1,"kind":"venn","sets":[{"id":"a","size":1e308}]}"#);
+    assert!(e.contains("at most"), "{e}");
+}
+
+#[test]
+fn texts_on_lines_cover_nothing() {
+    // Two edges between the same sides, and one past the heading of a group.
+    let scene = scene_of(
+        "architecture-beta\nservice a(server)[A]\nservice b(server)[B]\na:R -[one]-> L:b\na:R -[two]-> L:b",
+    );
+    let t = all_texts(&scene, Role::EdgeLabel);
+    assert_eq!(t.len(), 2);
+    assert!(!overlap(&t[0], &t[1]));
+    let lines: Vec<_> = (groups_of(&scene.items, Role::Edge).iter())
+        .map(|g| points_on(&g.items))
+        .collect();
+    assert_ne!(lines[0], lines[1]);
+    let scene = scene_of(
+        "architecture-beta\nservice u(internet)[Users]\ngroup g(cloud)[A fairly long title here]\nservice s(server)[S] in g\nu:B -[HTTPS requests]-> T:s",
+    );
+    let label = all_texts(&scene, Role::EdgeLabel)[0];
+    for heading in all_texts(&scene, Role::Cluster) {
+        assert!(!overlap(&label, &heading));
+    }
+
+    let scene = scene_of(
+        "cynefin-beta\ncomplex --> clear : \"diag one\"\nclear --> complex : \"diag two\"\ncomplicated --> chaotic : \"other diagonal\"\nconfusion --> complex : \"c1\"\nconfusion --> complicated : \"c2\"\nchaotic --> confusion : \"c3\"",
+    );
+    let t = all_texts(&scene, Role::EdgeLabel);
+    assert_eq!(t.len(), 6);
+    for (i, a) in t.iter().enumerate() {
+        assert!(t[i + 1..].iter().all(|b| !overlap(a, b)), "{t:?}");
+    }
+
+    // The text of a relation from a boundary stands on what is drawn.
+    let scene = scene_of(
+        "C4Context\nSystem_Boundary(b, \"Sys\") {\nSystem(x, \"X\")\nSystem(y, \"Y\")\n}\nSystem(z, \"Z\")\nSystem(q, \"Q\")\nRel(q, y, \"in\")\nRel(x, y, \"xy\")\nRel(b, z, \"from boundary\")",
+    );
+    let frame = shapes_of(&scene, Role::Cluster)[0].1[0];
+    let t = all_texts(&scene, Role::EdgeLabel);
+    let m = t[2].center();
+    assert!(
+        m.x < frame.x || m.x > frame.x + frame.w || m.y < frame.y || m.y > frame.y + frame.h,
+        "{m:?} {frame:?}"
+    );
+}
+
+#[test]
+fn names_in_a_venn_diagram_keep_clear() {
+    let scene =
+        scene_of("venn-beta\nset A[\"Alpha\"]:100\nset B[\"Beta\"]:5\nunion A,B[\"inner\"]:5");
+    let mut t = Vec::new();
+    for g in &scene.items {
+        if let Item::Group(g) = g {
+            t.extend(g.items.iter().filter_map(|i| match i {
+                Item::Text(t) => Some(t.bounds()),
+                _ => None,
+            }));
+        }
+    }
+    assert_eq!(t.len(), 3);
+    for (i, a) in t.iter().enumerate() {
+        assert!(t[i + 1..].iter().all(|b| !overlap(a, b)), "{t:?}");
+    }
+    let svg = svg_of("venn-beta\nset A:100\nset C[\"Gamma with a long name\"]:2");
+    assert!(svg.contains(">Gamma with a long name<"), "{svg}");
+}
+
+#[test]
+fn the_head_of_the_fish_keeps_clear_of_the_bones() {
+    let scene = scene_of(
+        "ishikawa-beta\nA problem whose name is long enough to take four lines or even more in the head\n  A\n  Measurement",
+    );
+    let boxes = shapes_of(&scene, Role::Node);
+    let (head, bones) = boxes.split_last().unwrap();
+    for (name, b) in bones {
+        assert!(!overlap(&head.1[0], &b[0]), "{name}");
+    }
+}
+
+#[test]
+fn heads_point_at_what_they_stand_on() {
+    let scene = scene_of(
+        "flowchart TB\na1 & a2 & a3 & a4 & a5 & a6 --> db[(Data base)]\nx[(Wide and round)] --> a1 & a6",
+    );
+    for g in groups_of(&scene.items, Role::Edge) {
+        let head = g.items.iter().rev().find_map(|i| match i {
+            Item::Shape(s) if s.fill.is_some() => match &s.geom {
+                Geom::Polygon { points } => Some(points.clone()),
+                _ => None,
+            },
+            _ => None,
+        });
+        let h = head.expect("an edge has a head");
+        // The tip is below the middle of its base.
+        let mid = ((h[1].x + h[2].x) / 2.0, (h[1].y + h[2].y) / 2.0);
+        assert!((h[0].x - mid.0).abs() < 0.2 * (h[0].y - mid.1), "{h:?}");
+    }
+}
+
+#[test]
+fn a_text_can_be_read_on_a_fill_of_its_own() {
+    for src in [
+        "flowchart TB\na\nstyle a fill:#ffcc66",
+        "requirementDiagram\nelement a {\n}\nstyle a fill:#ffcc66",
+    ] {
+        let scene = scene_of(&format!("%%{{init: {{\"theme\": \"dark\"}}}}%%\n{src}"));
+        for g in groups_of(&scene.items, Role::Node) {
+            for i in &g.items {
+                if let Item::Text(t) = i {
+                    for r in &t.runs {
+                        assert!(brightness(r.color) < 0.3, "{src}: {:?}", r.color);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_subgraph_named_before_it_is_written_counts_once() {
+    let limits = Limits {
+        max_nodes: 4,
+        ..Limits::default()
+    };
+    let src = "flowchart TB\ng --> h\nsubgraph g\na\nend\nsubgraph h\nb\nend\ng --> h";
+    draw(src, &limits).unwrap();
+    is_limit(draw(&format!("{src}\nc"), &limits), "nodes");
+}

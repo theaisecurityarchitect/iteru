@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::{Cursor, Marks, accessibility, excerpt, loose_value};
+use super::{Cursor, Marks, accessibility, excerpt, listed, loose_value};
 use crate::data::{Data, TWICE};
 use crate::error::{Error, Result, suggest};
 use crate::limits::Limits;
@@ -628,15 +628,16 @@ impl Parser<'_, '_, '_> {
 
     fn styles(&mut self, word: &str, at: usize) -> Result<()> {
         let rest = self.c.take_line().trim();
-        let Some((names, what)) = rest.split_once([' ', '\t']).map(|(a, b)| (a, b.trim())) else {
+        let (names, what) = listed(rest);
+        if names.is_empty() || what.is_empty() {
             return fail(
                 self.c,
                 at,
                 format!("\"{word}\" needs a name and what it gets"),
                 "write it like style Login fill:#f96, class Login hot or classDef hot fill:#f96",
             );
-        };
-        for name in names.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        }
+        for name in names {
             if word == "classDef" {
                 Limits::check(
                     "the number of classes",

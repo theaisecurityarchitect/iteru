@@ -1,6 +1,6 @@
 //! Reads Cynefin diagrams in the Mermaid notation.
 
-use super::{Cursor, Marks, accessibility, excerpt, unquote};
+use super::{Cursor, Marks, accessibility, excerpt, uncommented, unquote};
 use crate::error::{Result, suggest};
 use crate::limits::Limits;
 use crate::model::{Cynefin, CynefinDomain, CynefinMove, Diagram, Meta};
@@ -27,7 +27,7 @@ pub(super) fn parse(
             continue;
         }
         let at = c.pos();
-        let line = c.take_line().trim();
+        let line = uncommented(c.take_line()).trim();
         if line.starts_with('"') {
             let text = unquote(line);
             if text.contains('"') || line.len() < 2 || !line.ends_with('"') {

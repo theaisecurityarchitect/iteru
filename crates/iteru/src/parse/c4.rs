@@ -62,6 +62,37 @@ const CALLS: &[&str] = &[
     "UpdateLayoutConfig",
 ];
 
+/// The arguments that can be given by name. Those Iteru has no use for, such
+/// as `sprite`, are read and left out.
+const NAMES: &[&str] = &[
+    "label",
+    "techn",
+    "descr",
+    "type",
+    "link",
+    "sprite",
+    "tags",
+    "index",
+    "baseShape",
+    "bgColor",
+    "fontColor",
+    "borderColor",
+    "textColor",
+    "lineColor",
+    "offsetX",
+    "offsetY",
+    "shadowing",
+    "shape",
+    "borderStyle",
+    "borderThickness",
+    "lineStyle",
+    "lineThickness",
+    "legendText",
+    "legendSprite",
+    "c4ShapeInRow",
+    "c4BoundaryInRow",
+];
+
 /// What stands between the brackets of a call.
 struct Args<'a> {
     plain: Vec<&'a str>,
@@ -145,18 +176,35 @@ fn element_kind(call: &str) -> Option<(C4Type, C4Shape, bool)> {
     Some((ty, shape, external))
 }
 
-/// The colours of an `Update...Style` call as a style.
-fn colours(fill: Option<String>, text: Option<String>, line: Option<String>) -> Style {
-    let read = |c: Option<String>| c.as_deref().and_then(Color::parse);
-    Style {
-        fill: read(fill),
-        color: read(text),
-        stroke: read(line).map(|paint| StrokeParts {
+/// The colours of an `Update...Style` call as a style, or the text that is
+/// not a colour.
+fn colours(
+    fill: Option<String>,
+    text: Option<String>,
+    line: Option<String>,
+) -> std::result::Result<Style, String> {
+    let read = |c: Option<String>| match c {
+        Some(c) => Color::parse(&c).map(Some).ok_or(c),
+        None => Ok(None),
+    };
+    Ok(Style {
+        fill: read(fill)?,
+        color: read(text)?,
+        stroke: read(line)?.map(|paint| StrokeParts {
             paint: Some(paint),
             ..StrokeParts::default()
         }),
         ..Style::default()
-    }
+    })
+}
+
+fn no_colour<T>(c: &mut Cursor<'_>, at: usize, text: &str) -> Result<T> {
+    fail(
+        c,
+        at,
+        format!("\"{}\" is not a colour", excerpt(text)),
+        "write a name such as red, or #rrggbb",
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -246,6 +294,17 @@ pub(super) fn parse(
         };
         // What follows, such as a {, is read next.
         c.set_pos(c.pos() + line.len() - tail.len());
+        if CALLS.contains(&call)
+            && let Some((name, _)) = args.named.iter().find(|(n, _)| !NAMES.contains(n))
+        {
+            let hint = suggest(name, NAMES.iter().copied());
+            return fail(
+                c,
+                at,
+                format!("{call} has no argument named \"${}\"", excerpt(name)),
+                hint.as_deref().unwrap_or(HINT),
+            );
+        }
         let need = |place: usize| args.plain.get(place).copied().filter(|a| !a.is_empty());
 
         if let Some((ty, shape, external)) = element_kind(call) {
@@ -315,7 +374,14 @@ pub(super) fn parse(
                 ty,
                 deployment,
                 description: args.get("descr", if deployment { 3 } else { usize::MAX }),
-                link: args.get("link", usize::MAX),
+                link: args.get(
+                    "link",
+                    match call {
+                        _ if deployment => 6,
+                        "Boundary" => 4,
+                        _ => 3,
+                    },
+                ),
                 members: Vec::new(),
                 style: Style::default(),
             });
@@ -366,6 +432,10 @@ pub(super) fn parse(
                     args.get("fontColor", 2),
                     args.get("borderColor", 3),
                 );
+                let style = match style {
+                    Ok(s) => s,
+                    Err(t) => return no_colour(c, at, &t),
+                };
                 match known.get(id) {
                     Some(At::Element(i)) => d.elements[*i].style.apply(&style),
                     Some(At::Boundary(i)) => d.boundaries[*i].style.apply(&style),
@@ -386,6 +456,10 @@ pub(super) fn parse(
                     return fail(c, at, format!("{call} needs two names"), HINT);
                 };
                 let style = colours(None, args.get("textColor", 2), args.get("lineColor", 3));
+                let style = match style {
+                    Ok(s) => s,
+                    Err(t) => return no_colour(c, at, &t),
+                };
                 let mut found = false;
                 for (r, _) in d
                     .relations

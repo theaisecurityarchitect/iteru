@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use super::draw::{
     Look, arrow_head, clip_end, clip_start, frame_title, ink_on, line_path, rect_points, safe_link,
-    shorten_end,
+    shorten_end, still_on,
 };
 use super::flowchart::{cylinder_ry, dir_of, draw_node, node_size};
 use crate::error::Result;
@@ -393,6 +393,9 @@ pub(super) fn draw(
         if pts.len() < 2 {
             continue;
         }
+        let label_at = route
+            .label
+            .map(|at| if a == b { at } else { still_on(&pts, at) });
         let look = Look {
             stroke: Some(Stroke::new(theme.line, 1.2)),
             ..Look::new(theme.background, theme.line, theme.text, size)
@@ -423,7 +426,7 @@ pub(super) fn draw(
             ..Group::default()
         }));
         let (blocks, w, h) = &labels[i];
-        if let (Some(at), false) = (route.label, blocks.is_empty()) {
+        if let (Some(at), false) = (label_at, blocks.is_empty()) {
             let mut items = vec![Item::Shape(Shape::rect(
                 Rect::centered(at, w + 6.0, *h),
                 0.0,

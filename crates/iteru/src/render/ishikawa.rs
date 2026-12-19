@@ -208,8 +208,12 @@ pub(super) fn draw(
         &TextStyle::new(size * 1.125, ink).bold(),
         Some(wide * 1.25),
     );
-    let neck = last + GAP;
     let (w, h) = (text.width + 24.0, (text.height + 28.0).max(60.0));
+    // A tall head keeps clear of the names of the last bones too.
+    let neck = (0..2)
+        .filter(|s| h / 2.0 + 8.0 > high[*s] && bones.len() > *s)
+        .map(|s| x[s] - high[s] * LEAN + half[s] + GAP / 2.0)
+        .fold(last + GAP, f64::max);
     let mut p = PathBuilder::new();
     p.move_to(neck, -h / 2.0);
     p.line_to(neck + w, -h / 2.0);

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::draw::{
     Look, arrow_head, clip_end, clip_start, cross_head, ellipse_points, frame_title, line_path,
-    polygon, rect_points, safe_link, shorten_end, steps,
+    polygon, rect_points, safe_link, shorten_end, steps, still_on,
 };
 use super::shapes::{shows_text, text_at};
 use crate::error::Result;
@@ -673,6 +673,9 @@ fn draw_as(
         if pts.len() < 2 {
             continue;
         }
+        let label_at = route
+            .label
+            .map(|at| if a == b { at } else { still_on(&pts, at) });
         if a != b {
             pts = steps(pts, cfg.curve, flow.around[a].horizontal());
         }
@@ -685,7 +688,7 @@ fn draw_as(
             items,
             ..Group::default()
         }));
-        if let (Some(at), false) = (route.label, edge_blocks[ei].is_empty()) {
+        if let (Some(at), false) = (label_at, edge_blocks[ei].is_empty()) {
             let b = &edge_blocks[ei];
             let bg = Rect::centered(at, b.width + 8.0, b.height);
             let mut items = vec![Item::Shape(Shape::rect(
