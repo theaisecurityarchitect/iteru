@@ -16,7 +16,9 @@ cp crates/iteru/tests/fixtures/*.mmd fuzz/corpus/diagram/
 cargo +nightly fuzz run diagram -- -max_total_time=600 -max_len=8192
 ```
 
-The other targets are `formula`, `picture`, `font`, `icon` and `scene`. The
+The other targets are `formula`, `picture`, `font`, `icon` and `scene`;
+`fuzz/seeds/` has something to begin with for some, and
+`.github/workflows/fuzz.yml` runs all of them once a week. The
 code in `fuzz/` stands apart from the workspace; libFuzzer, which is C++, is
 needed for nothing else. Its crates are checked apart, with the licence of
 libFuzzer (NCSA) allowed in `fuzz/deny.toml` and only there:

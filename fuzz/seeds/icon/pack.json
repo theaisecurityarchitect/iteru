@@ -1,0 +1,1 @@
+{"prefix":"p","width":24,"height":24,"icons":{"a":{"body":"<path fill=\"currentColor\" d=\"M2 2h20v20H2z\"/>","width":16},"c":{"body":"<circle cx=\"8\" cy=\"8\" r=\"4\"/>"}},"aliases":{"b":{"parent":"a","hFlip":true,"rotate":1}}}

@@ -19,7 +19,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] The hand-drawn look (`look: handDrawn`), for every kind
 - [x] Limits for input size, depth, counts, pictures and time, each with a test that reaches it; tests with hostile and mutated input
 - [x] Fuzzing with coverage feedback: six targets for all that is read ([how](../CONTRIBUTING.md))
-- [ ] Fuzzing that runs by itself, regularly
+- [x] Fuzzing that runs by itself, once a week
 - [x] [Threat model](THREAT-MODEL.md) for the whole of Iteru, each threat with its control, its test and what stays open
 - [x] Photos and other pictures lose what they say besides their pixels, such as where they were taken
 - [x] The same input gives the same bytes

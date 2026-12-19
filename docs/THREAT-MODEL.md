@@ -73,7 +73,7 @@ one output file. The library opens nothing.
 | T15 | A picture that lies: a chart with a cut axis, a button that is none | Not the job of this layer | | ☐ |
 | T16 | Different pictures from the same diagram, so that what was checked is not what is shown | The same input gives the same bytes; the clock and the fonts of the machine are never asked | fuzzing draws every SVG of a diagram twice, `the_hand_drawn_look_is_drawn_on_request_and_the_same_every_time` | ✅ only the time limit depends on the machine |
 | T17 | One diagram learns about another in the same process | Only the widths of words are remembered, for speed, up to 20 000; fonts handed over have a memory of their own | by construction | ◐ how long a drawing takes could tell whether a word was measured before |
-| T18 | A malicious or faulty crate | Few of them, all in Rust, a lock file, `cargo deny` for advisories, sources and licences, run by hand before a change is merged | `cargo deny check`, and the same for `fuzz/`, which is not shipped | ◐ some of them hold `unsafe` code; fuzzing runs them with an address sanitizer |
+| T18 | A malicious or faulty crate | Few of them, all in Rust, a lock file, `cargo deny` for advisories, sources and licences, run with every push | `cargo deny check`, and the same for `fuzz/`, which is not shipped | ◐ some of them hold `unsafe` code; fuzzing runs them with an address sanitizer |
 
 ## Assumptions
 
@@ -91,4 +91,5 @@ one output file. The library opens nothing.
 
 `fuzz/` holds targets for [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):
 `diagram`, `formula`, `picture`, `font`, `icon` and `scene`. See
-[CONTRIBUTING](../CONTRIBUTING.md). Whatever they find gets a test.
+[CONTRIBUTING](../CONTRIBUTING.md). GitHub
+runs them once a week. Whatever they find gets a test.

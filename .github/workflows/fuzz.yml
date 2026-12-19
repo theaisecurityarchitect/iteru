@@ -41,6 +41,12 @@ jobs:
           mkdir -p fuzz/corpus/{diagram,formula,picture,font,icon,scene}
           cp crates/iteru/tests/fixtures/*.mmd fuzz/corpus/diagram/
           cp crates/iteru/tests/pictures/* fuzz/corpus/picture/
+          cp -r fuzz/seeds/* fuzz/corpus/
+          cargo "+$NIGHTLY" build --locked
+          for diagram in crates/iteru/tests/fixtures/*.mmd; do
+            target/debug/iteru render "$diagram" \
+              -o "fuzz/corpus/scene/$(basename "$diagram" .mmd).json"
+          done
       - run: cargo "+$NIGHTLY" fuzz build
       - name: Look for faults
         env:
@@ -50,7 +56,7 @@ jobs:
           for target in diagram formula picture font icon scene; do
             echo "::group::$target"
             cargo "+$NIGHTLY" fuzz run "$target" -- "-max_total_time=$SECONDS_EACH" \
-              -max_len=16384 -timeout=20 -rss_limit_mb=3000 || failed=1
+              -max_len=32768 -timeout=20 -rss_limit_mb=3000 || failed=1
             echo "::endgroup::"
           done
           exit "$failed"
