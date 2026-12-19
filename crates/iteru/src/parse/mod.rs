@@ -917,7 +917,8 @@ fn in_words(path: &str, doc: &Document) -> String {
 }
 
 /// The words a Mermaid diagram can start with, and the kind they mean.
-/// `None` marks kinds this build does not draw yet.
+/// `None` marks the one that has nothing to draw: `info` only shows which
+/// version of Mermaid is running.
 const HEADERS: &[(&str, Option<&str>)] = &[
     ("flowchart", Some("flowchart")),
     ("flowchart-elk", Some("flowchart")),
@@ -1053,7 +1054,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("sankey"))) => sankey::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((name, _)) => {
             return Err(Error::input(
-                c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
+                c.problem(format!("\"{name}\" is not a diagram: it only shows the version of Mermaid, and there is no Mermaid in here"))
                     .hint(
                         "this build draws flowchart, sequenceDiagram, zenuml, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block, architecture, treeView, ishikawa, venn, cynefin, eventmodeling, wardley, railroad, swimlane, agentflow, json, usecase and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
                     ),

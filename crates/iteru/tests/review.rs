@@ -3761,3 +3761,9 @@ fn mind_maps_also_grow_all_around_the_root() {
     assert_eq!(boxes("cose-bilkent"), around);
     assert_eq!(boxes("tidy-tree"), boxes("dagre"));
 }
+
+#[test]
+fn info_says_that_there_is_nothing_to_draw() {
+    let e = input_error("info\n");
+    assert!(e.contains("is not a diagram"), "{e}");
+}

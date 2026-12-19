@@ -88,6 +88,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [ ] Any kind added to Mermaid since this list was checked (last check: Mermaid 13.0, December 2026)
 
 ## 4. Use in documents
-- [ ] Scene as vectors in Medu's PDFs
-- [ ] Scene as editable shapes for Kheru and Hieratic
+- [x] Scene as editable shapes in PowerPoint, done by Kheru
+- [x] SVG with a PNG for older programs in Word files: Hieratic takes the pictures of all kinds
+- [ ] Scene as editable shapes in Word files (work on Hieratic's side)
+- [ ] Scene as vectors in PDFs (work on Medu's side)
 - [x] Accessible title and description, in the scene and in the SVG
