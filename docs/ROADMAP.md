@@ -31,7 +31,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Edges that leave a rank straight, each at a place of its own on the side of its node, so that they do not run through neighbours or the frames beside them
 - [x] Several edges from a node to itself, each with a loop and a label of its own
 - [x] Curved edges (`basis`) and labels on edges with room of their own
-- [ ] The other curve styles checked by eye and tested: straight, rounded, right-angled, smooth
+- [x] The other curve styles checked by eye and tested: straight, rounded, right-angled, smooth
 - [ ] Labels that cover nothing in dense diagrams
 - [ ] Faster ranking for very large graphs (thousands of edges within the time limit)
 - [ ] Tree, radial, force-directed and grid layouts where a kind needs them

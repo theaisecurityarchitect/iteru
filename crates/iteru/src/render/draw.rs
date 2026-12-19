@@ -244,6 +244,64 @@ pub fn shorten_end(points: &mut [Point], d: f64) -> Point {
     dir
 }
 
+/// The points of a line with right angles, for the curves that are made of
+/// steps; others stay as they are. Steps leave and arrive along the way the
+/// diagram runs, so that no line runs along the side of a node and heads
+/// point at it straight.
+pub fn steps(points: Vec<Point>, curve: Curve, horizontal: bool) -> Vec<Point> {
+    /// Room for a turn at the start, and at the end with a head on it.
+    const TURN: (f64, f64) = (10.0, 20.0);
+    let share = match curve {
+        Curve::Step => None,
+        Curve::StepBefore => Some(false),
+        Curve::StepAfter => Some(true),
+        _ => return points,
+    };
+    let Some(first) = points.first().copied() else {
+        return points;
+    };
+    let mut out = vec![first];
+    let mut push = |p: Point| {
+        // A point on the way between two others says nothing.
+        if let [.., a, b] = out[..]
+            && ((a.x - b.x).abs() < 1e-6
+                && (b.x - p.x).abs() < 1e-6
+                && (p.y - b.y) * (b.y - a.y) >= 0.0
+                || (a.y - b.y).abs() < 1e-6
+                    && (b.y - p.y).abs() < 1e-6
+                    && (p.x - b.x) * (b.x - a.x) >= 0.0)
+        {
+            out.pop();
+        }
+        out.push(p);
+    };
+    for w in points.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (along, across) = if horizontal {
+            (b.x - a.x, b.y - a.y)
+        } else {
+            (b.y - a.y, b.x - a.x)
+        };
+        if along.abs() > 1e-6 && across.abs() > 1e-6 {
+            let half = along.abs() / 2.0;
+            let way = match share {
+                None => half,
+                Some(false) => half.min(TURN.0),
+                Some(true) => along.abs() - half.min(TURN.1),
+            } * along.signum();
+            if horizontal {
+                push(Point::new(a.x + way, a.y));
+                push(Point::new(a.x + way, b.y));
+            } else {
+                push(Point::new(a.x, a.y + way));
+                push(Point::new(b.x, a.y + way));
+            }
+        }
+        push(b);
+    }
+    out
+}
+
 /// A line through points, drawn the way `curve` says.
 pub fn line_path(points: &[Point], curve: Curve) -> Geom {
     let mut pb = PathBuilder::new();
@@ -259,7 +317,8 @@ pub fn line_path(points: &[Point], curve: Curve) -> Geom {
         return pb.build();
     }
     match curve {
-        Curve::Linear => {
+        // The steps are points of their own by now: see `steps`.
+        Curve::Linear | Curve::Step | Curve::StepBefore | Curve::StepAfter => {
             for p in &points[1..] {
                 pb.line_to(p.x, p.y);
             }
@@ -281,25 +340,6 @@ pub fn line_path(points: &[Point], curve: Curve) -> Geom {
             }
             let last = points[points.len() - 1];
             pb.line_to(last.x, last.y);
-        }
-        Curve::Step | Curve::StepBefore | Curve::StepAfter => {
-            for w in points.windows(2) {
-                let (a, b) = (w[0], w[1]);
-                match curve {
-                    Curve::StepBefore => {
-                        pb.line_to(a.x, b.y);
-                    }
-                    Curve::StepAfter => {
-                        pb.line_to(b.x, a.y);
-                    }
-                    _ => {
-                        let mx = (a.x + b.x) / 2.0;
-                        pb.line_to(mx, a.y);
-                        pb.line_to(mx, b.y);
-                    }
-                }
-                pb.line_to(b.x, b.y);
-            }
         }
         Curve::Smooth => {
             // A Catmull-Rom curve through the points, as cubic pieces.
@@ -622,6 +662,35 @@ pub fn fitted(text: &str, size: f64, ink: Color, w: f64, h: f64) -> crate::text:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steps_have_right_angles_and_run_along_the_flow_at_both_ends() {
+        let route = vec![
+            Point::new(0.0, 0.0),
+            Point::new(40.0, 60.0),
+            Point::new(40.0, 90.0),
+            Point::new(-20.0, 150.0),
+        ];
+        for curve in [Curve::Step, Curve::StepBefore, Curve::StepAfter] {
+            for horizontal in [false, true] {
+                let turn = |p: &Point| if horizontal { Point::new(p.y, p.x) } else { *p };
+                let pts = steps(route.iter().map(turn).collect(), curve, horizontal);
+                let pts: Vec<Point> = pts.iter().map(turn).collect();
+                for w in pts.windows(2) {
+                    let (dx, dy) = ((w[0].x - w[1].x).abs(), (w[0].y - w[1].y).abs());
+                    assert!(dx < 1e-6 || dy < 1e-6, "{curve:?} {w:?}");
+                    assert!(dx + dy > 1e-6, "{curve:?} {w:?}");
+                }
+                let n = pts.len();
+                assert_eq!((pts[0], pts[n - 1]), (route[0], route[3]));
+                assert!(pts[1].x == pts[0].x && pts[1].y > pts[0].y, "{pts:?}");
+                assert!(pts[n - 2].x == pts[n - 1].x && pts[n - 2].y < pts[n - 1].y);
+            }
+        }
+        // Other curves keep their points.
+        assert_eq!(steps(route.clone(), Curve::Smooth, false), route);
+        assert_eq!(steps(Vec::new(), Curve::Step, false), vec![]);
+    }
 
     #[test]
     fn lines_are_cut_at_the_outline() {

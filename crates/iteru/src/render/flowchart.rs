@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::draw::{
     Look, arrow_head, clip_end, clip_start, cross_head, ellipse_points, frame_title, line_path,
-    polygon, rect_points, safe_link, shorten_end,
+    polygon, rect_points, safe_link, shorten_end, steps,
 };
 use super::shapes::{shows_text, text_at};
 use crate::error::Result;
@@ -670,6 +670,9 @@ fn draw_as(
         }
         if pts.len() < 2 {
             continue;
+        }
+        if a != b {
+            pts = steps(pts, cfg.curve, g.dir.horizontal());
         }
         let items = edge_items(e, pts, &stroke, thick, cfg.curve);
         out.push(Item::Group(Group {

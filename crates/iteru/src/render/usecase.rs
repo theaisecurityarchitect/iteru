@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use super::architecture::picture;
 use super::draw::{
     Look, arrow_head, clip_end, clip_start, cross_head, ellipse_points, frame_title, line_path,
-    open_head, polygon, rect_points, shorten_end,
+    open_head, polygon, rect_points, shorten_end, steps,
 };
 use super::flowchart::dir_of;
 use crate::data::{Data, with_key};
@@ -737,6 +737,9 @@ pub(super) fn draw(
         }
         if pts.len() < 2 {
             continue;
+        }
+        if a != b {
+            pts = steps(pts, cfg.curve, g.dir.horizontal());
         }
         let Some(r) = d.relations.get(ei) else {
             // The line from a note to what it hangs on.
