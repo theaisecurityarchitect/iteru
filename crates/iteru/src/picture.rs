@@ -65,25 +65,33 @@ impl Picture {
         } else {
             return wrong("a picture is a PNG or a JPEG file");
         };
-        let data: Vec<u8> = match format {
-            Format::Png => bare_png(data),
-            Format::Jpeg => bare_jpeg(
-                data,
-                turn_at.map_or(1, |(at, low)| data[at + usize::from(!low)]),
-            ),
-        };
-        let turn_at = match format {
-            Format::Png => None,
-            Format::Jpeg => jpeg_size(&data).1,
-        };
-        let turn = turn_at.map_or(1, |(at, low_first)| data[at + usize::from(!low_first)]);
-        let turn = if (1..=8).contains(&turn) { turn } else { 1 };
         let Some((mut width, mut height)) = size else {
             return wrong("the picture file is damaged: it does not say how large it is");
         };
         if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
             return wrong("a picture is at most 16384 pixels wide and high");
         }
+        let turn_in = |data: &[u8], turn_at: Option<(usize, bool)>| {
+            let turn = turn_at.map_or(1, |(at, low_first)| data[at + usize::from(!low_first)]);
+            if (1..=8).contains(&turn) { turn } else { 1 }
+        };
+        let turn = turn_in(data, turn_at);
+        let (data, turn_at) = match format {
+            Format::Png => (bare_png(data), None),
+            Format::Jpeg => {
+                let bare = bare_jpeg(data, turn);
+                // A file whose parts are in such disorder that what is left
+                // reads differently would be shown differently by others.
+                let (again, turn_at) = jpeg_size(&bare);
+                if again != size
+                    || turn_in(&bare, turn_at) != turn
+                    || bare_jpeg(&bare, turn) != bare
+                {
+                    return wrong("the picture file is damaged: its parts are in disorder");
+                }
+                (bare, turn_at)
+            }
+        };
         if turn > 4 {
             std::mem::swap(&mut width, &mut height);
         }
@@ -352,6 +360,10 @@ fn jpeg_marks(data: &[u8], turn_at: &mut Option<(usize, bool)>) -> Option<(u8, u
         match mark {
             // The frames: all of 0xc0 to 0xcf but tables and arithmetic ones.
             0xc0..=0xcf if !matches!(mark, 0xc4 | 0xc8 | 0xcc) => {
+                // A shorter part would take its numbers from the next one.
+                if two(i + 2)? < 11 {
+                    return None;
+                }
                 return Some((mark, two(i + 7)?, two(i + 5)?));
             }
             0x01 | 0xd0..=0xd8 => i += 2,
@@ -408,8 +420,10 @@ fn bare_jpeg(data: &[u8], turn: u8) -> Vec<u8> {
     });
     let mut exif = exif.unwrap_or_default();
     let mut i = 2;
+    // Pixels follow the part that announces them. Anything else between two
+    // parts is not of the picture.
+    let mut pixels = false;
     while i < data.len() {
-        // Between the parts: pixels, and marks without a part.
         let start = i;
         while i < data.len()
             && !(data[i] == 0xff
@@ -419,10 +433,14 @@ fn bare_jpeg(data: &[u8], turn: u8) -> Vec<u8> {
         {
             i += 1;
         }
-        out.extend_from_slice(&data[start..i]);
+        if pixels {
+            let end = data[start..i].iter().rposition(|b| *b != 0xff);
+            out.extend_from_slice(&data[start..end.map_or(start, |k| start + k + 1)]);
+        }
         let Some(&mark) = data.get(i + 1) else {
             break;
         };
+        pixels = mark == 0xda;
         if mark == 0xd9 {
             out.extend([0xff, 0xd9]);
             break;

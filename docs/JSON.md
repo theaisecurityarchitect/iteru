@@ -117,7 +117,9 @@ outline, with its label under or over it:
   picture is stretched, or fitted if `keep_ratio` is true. Without both it has
   its own size, up to 300. A photo that its camera marked as turned stands
   upright, and its width and height are those of the upright photo. A file that
-  is damaged further in is an error when a PNG is made.
+  is damaged further in, or breaks off, is an error when a PNG is made. What
+  a file says besides its pixels is left out: where and with what a photo was
+  taken, comments, previews.
 - A field that would change nothing, such as `icon_size` without `icon`, is an
   error.
 - **Nothing is ever loaded.** An address such as `https://…/photo.png` is only a
@@ -453,7 +455,8 @@ placed in rows and columns instead of by the direction of its lines:
   a frame with something inside it; it does not end at a `start` and does not
   begin at an `end`. A plain state may have a transition to itself.
 - A note has its `text`, which is not empty, the state it is `for` and a
-  `position`: `right-of` or `left-of`.
+  `position`: `right-of` or `left-of`. The note of a state with states inside
+  stands above or below it where the diagram runs up or down, except on a grid.
 - `direction`, `classes`, and `classes` and `style` on states work as in a
   flowchart. `direction` on a state with states inside works as on a
   subgraph there.
@@ -1007,7 +1010,8 @@ placed in rows and columns instead of by the direction of its lines:
   they can be. Their children stand further out on the same side, under one
   another in their order. With `"layout": "radial"` in `config` (Mermaid's name
   `cose-bilkent` works too) the branches stand all around the root, clockwise
-  from the top; that is done for up to 400 nodes.
+  from the top; that is done for up to 400 nodes, as long as the circle fits into a
+  picture.
 - A node has a `label` and may have a `shape`: `default` (a soft box with a
   line under it), `square`, `rounded`, `circle`, `bang`, `cloud` or
   `hexagon`. With `"markdown": true` the label reads `**bold**` and

@@ -18,7 +18,10 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Themes (`default`, `neutral`, `dark`, `forest`, `base`) and theme variables, `classDef`, `style`, `linkStyle`, front matter and `init` settings
 - [x] The hand-drawn look (`look: handDrawn`), for every kind
 - [x] Limits for input size, depth, counts, pictures and time, each with a test that reaches it; tests with hostile and mutated input
-- [ ] Fuzzing with coverage feedback, run regularly
+- [x] Fuzzing with coverage feedback: six targets for all that is read ([how](../CONTRIBUTING.md))
+- [ ] Fuzzing that runs by itself, regularly
+- [x] [Threat model](THREAT-MODEL.md) for the whole of Iteru, each threat with its control, its test and what stays open
+- [x] Photos and other pictures lose what they say besides their pixels, such as where they were taken
 - [x] The same input gives the same bytes
 - [x] Links and scripts in diagrams are data: nothing is loaded, no script reaches the SVG
 - [x] Links as an option of the SVG output, for callers that want them (only `http`, `https`, `mailto`)
@@ -29,7 +32,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Layered layout with few crossings, in all four directions, with nested subgraphs, cycles and self-loops
 - [x] Subgraphs with their own direction; a subgraph that edges end at is laid out as one piece
 - [x] Titles of subgraphs, namespaces, states and boundaries that keep clear of the edges, or cover them where there is no room
-- [x] Edges that leave a rank straight, each at a place of its own on the side of its node, so that they do not run through neighbours or the frames beside them
+- [x] Edges that leave a rank straight, each at a place of its own on the side of its node, so that they do not run through neighbours or the frames beside them; in tangles one may still cut a corner
 - [x] Several edges from a node to itself, each with a loop and a label of its own
 - [x] Curved edges (`basis`) and labels on edges with room of their own
 - [x] The other curve styles checked by eye and tested: straight, rounded, right-angled, smooth

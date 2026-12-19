@@ -92,8 +92,8 @@ line 3, column 10: the text that starts with [ is not closed (end it with ])
 - [Limits](crates/iteru/src/limits.rs) bound the size of the input, the
   number of parts, the nesting, the points the layout places, the size of
   the picture and the time. They can be changed by the caller. The time limit
-  holds for each step on its own: reading and drawing a diagram is one step,
-  writing a PNG is another. A picture is at most 32000 units wide and high,
+  holds for each step on its own: drawing a diagram is one step, writing a PNG
+  is another. Reading has no clock, as the size of the input bounds it. A picture is at most 32000 units wide and high,
   and a PNG at most 32000 pixels, so a chain of several hundred nodes ends in
   that limit and not in a picture.
 - A comment is a whole line that starts with `%%`, as in Mermaid. After

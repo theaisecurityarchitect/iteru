@@ -7,6 +7,19 @@ cargo test --workspace --all-features
 cargo deny check
 ```
 
+To look for inputs that break something, with
+[cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) and a nightly compiler:
+
+```sh
+mkdir -p fuzz/corpus/diagram
+cp crates/iteru/tests/fixtures/*.mmd fuzz/corpus/diagram/
+cargo +nightly fuzz run diagram -- -max_total_time=600 -max_len=8192
+```
+
+The other targets are `formula`, `picture`, `font`, `icon` and `scene`. The
+code in `fuzz/` stands apart from the workspace; libFuzzer, which is C++, is
+needed for nothing else.
+
 - No C or C++ dependencies. A new dependency needs a reason.
 - Every feature has a test that looks at the result: the file is read
   back, and shown as a picture where that is possible.
@@ -14,4 +27,6 @@ cargo deny check
   gets a test with the input that showed it (`tests/review.rs`).
 - Code adapted from another project keeps its licence notice and is listed in
   `NOTICE`.
+- A new way in for input, or a new way out, has its place in the
+  [threat model](docs/THREAT-MODEL.md).
 - A roadmap item is ticked when it works, is tested and is documented.
