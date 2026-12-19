@@ -3760,6 +3760,10 @@ pub struct Gantt {
     /// Iteru does not ask the computer for the date.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub today: Option<String>,
+    /// Whether the chart does not want a mark for today, as `todayMarker off`
+    /// says in Mermaid. A program that knows the date then leaves `today` out.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hide_today: bool,
     /// The sections with their tasks.
     #[serde(default)]
     pub sections: Vec<GanttSection>,

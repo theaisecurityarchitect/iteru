@@ -49,6 +49,8 @@ pub enum Hops {
     /// One of them makes a small arc over the other.
     #[default]
     Arc,
+    /// One of them leaves a gap for the other.
+    Gap,
     /// They just cross.
     Plain,
 }
@@ -81,6 +83,8 @@ pub struct Grid {
 const MOST: i64 = (1 << 53) - 1;
 /// The radius of the arc at a crossing.
 const HOP: f64 = 5.0;
+/// With more lines than this, labels only keep clear of nodes and labels.
+const MOST_LINES: usize = 400;
 
 /// Reads the place of one node. `say` gets what is wrong with it.
 pub(crate) fn cell(v: &Value, path: &str, say: &mut dyn FnMut(Problem)) -> Cell {
@@ -178,9 +182,12 @@ impl Grid {
             };
             places.insert(id.clone(), cells);
         }
-        let plain = set
-            .and_then(|s| s.get("lineHops"))
-            .is_some_and(|v| v.as_bool() == Some(false));
+        let hops = match set.and_then(|s| s.get("lineHops")) {
+            Some(Value::Bool(false)) => Hops::Plain,
+            Some(Value::String(s)) if s == "gap" => Hops::Gap,
+            Some(Value::String(s)) if s == "none" => Hops::Plain,
+            _ => Hops::Arc,
+        };
         Some(Self {
             places,
             columns: crate::theme::num(set, "columns", 0.0, 0.0, 10_000.0) as usize,
@@ -191,7 +198,7 @@ impl Grid {
             title_gap: gap("titleGap", 8.0),
             across: align("horizontalAlign"),
             down: align("verticalAlign"),
-            hops: if plain { Hops::Plain } else { Hops::Arc },
+            hops,
         })
     }
 
@@ -199,6 +206,11 @@ impl Grid {
     pub(crate) fn without_hops(mut self) -> Self {
         self.hops = Hops::Plain;
         self
+    }
+
+    /// Whether lines are cut where others cross them.
+    pub(crate) fn leaves_gaps(&self) -> bool {
+        self.hops == Hops::Gap
     }
 
     /// The place asked for each node, by its name. A name that is there more
@@ -613,6 +625,15 @@ impl Grid {
             .filter(|i| !g.nodes[*i].cluster)
             .map(|i| nodes[i])
             .collect();
+        for (r, e) in out.iter().zip(&g.edges) {
+            taken.extend(r.label.map(|at| Rect::centered(at, e.label_w, e.label_h)));
+        }
+        // They also leave other lines alone if there is a place for that.
+        let lines: Vec<Piece> = if g.edges.len() <= MOST_LINES {
+            pieces(&out)
+        } else {
+            Vec::new()
+        };
         for (i, e) in g.edges.iter().enumerate() {
             if e.label_w <= 0.0 || out[i].points.len() < 2 || out[i].label.is_some() {
                 continue;
@@ -632,7 +653,17 @@ impl Grid {
                     edge_of(&nodes[e.to], pts[0]),
                 ]
             };
-            let at = crate::render::draw::free_place(&seen, e.label_w, e.label_h, &taken);
+            let thin: Vec<Rect> = (lines.iter().filter(|p| p.0 != i))
+                .map(|p| {
+                    if p.2 {
+                        Rect::new(p.4, p.3 - 1.0, p.5 - p.4, 2.0)
+                    } else {
+                        Rect::new(p.3 - 1.0, p.4, 2.0, p.5 - p.4)
+                    }
+                })
+                .collect();
+            let (w, h) = (e.label_w, e.label_h);
+            let at = crate::render::draw::place_on(&seen, w, h, &taken, &thin);
             taken.push(Rect::centered(at, e.label_w, e.label_h));
             out[i].label = Some(at);
         }

@@ -212,7 +212,7 @@ pub fn schedule(g: &Gantt, limits: &Limits, deadline: &Deadline) -> Result<Plan>
             "the weekend starts on friday or on saturday",
         ));
     }
-    let today = match &g.today {
+    let today = match g.today.as_ref().filter(|_| !g.hide_today) {
         Some(text) => {
             let t = date::parse_iso(text.trim());
             if t.is_none() {

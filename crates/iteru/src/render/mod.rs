@@ -22,6 +22,7 @@ mod eventmodeling;
 mod figure;
 mod flowchart;
 mod gantt;
+mod gaps;
 mod gitgraph;
 mod ishikawa;
 mod journey;
@@ -52,6 +53,9 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
     let deadline = Deadline::start(limits.max_time);
     let items = items_of(doc, &cfg, limits, &deadline)?;
     let mut scene = Scene::fit(items, cfg.padding);
+    if cfg.grid.as_ref().is_some_and(|g| g.leaves_gaps()) {
+        gaps::cut(&mut scene.items, &deadline)?;
+    }
     scene.background = Some(cfg.theme.background);
     if let Some(seed) = cfg.hand_drawn {
         sketch::sketch(&mut scene.items, seed, cfg.theme.background, &deadline)?;

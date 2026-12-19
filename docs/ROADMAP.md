@@ -36,7 +36,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [ ] Labels that cover nothing in dense diagrams
 - [ ] Faster ranking for very large graphs (thousands of edges within the time limit)
 - [x] Grid layout (`layout: grid`): rows and columns by hand or found, groups with a grid of their own, alignment, stacks in a cell, right-angled lines around the nodes with arcs where they cross
-- [ ] Grid layout: `lineHops: gap` leaves a gap (today it draws the arc), and lines that give way to labels
+- [x] Grid layout: `lineHops: gap` leaves a gap, and labels keep clear of other lines where there is room
 - [ ] Tree, radial and force-directed layouts where a kind needs them
 
 ## 3. Kinds of diagram
@@ -53,8 +53,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [ ] State diagram: notes to the left and right in diagrams that run sideways; a state with notes or loops on one side that does not keep the same room on the other
 - [ ] Class diagram: texts at the ends of many relations that meet on one side of a class keep clear of one another
 - [x] Gantt chart: sections, tasks with a start, an end, a length, "after" and "until", done, active, critical, milestones and lines down the chart; days that do not count; date and axis formats, distance between marks, the start of the week, an axis on top, the compact form, links, and the Gantt theme variables
-- [ ] Gantt chart: a line down the chart can run through the text of a task beside its bar
-- [ ] Gantt chart: a line for today from text (it needs the clock; today it is drawn only from a date in the JSON), `click` with a callback (never: nothing is executed)
+- [x] Gantt chart: lines down the chart leave the texts of the tasks free
+- [x] Gantt chart: a line for today, from a date in the JSON or with `--today`; `todayMarker off`. Iteru does not ask the clock, and a `click` with a callback is never executed
 - [x] Pie chart: slices with shares, legend, values in the legend, title, text position and the pie theme variables
 - [x] XY chart: bars and lines over names or numbers, several series side by side, texts at the points of lines, a legend, both directions, values on the bars, axis settings and colours
 - [x] Quadrant chart: the four quarters with their texts, texts at both ends of both axes, points with a radius, colours and classes, sizes and colours from the settings

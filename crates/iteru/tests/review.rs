@@ -3172,3 +3172,31 @@ fn the_hand_drawn_look_is_drawn_on_request_and_the_same_every_time() {
     );
     check_svg_is_harmless(&read_xml(&drawn).unwrap()).unwrap();
 }
+
+#[test]
+fn lines_down_a_gantt_chart_leave_the_texts_free() {
+    let mut doc = iteru::from_mermaid(
+        "gantt\n dateFormat YYYY-MM-DD\n section S\n A long text that stands beside its bar :a, 2024-01-01, 1d\n Other :b, 2024-01-01, 30d\n Stop :vert, v, 2024-01-04, 0d",
+        &Limits::default(),
+    )
+    .unwrap();
+    let limits = Limits::default();
+    let pieces = |doc: &iteru::Document| {
+        let svg = iteru::render(doc, &limits).unwrap().to_svg();
+        svg.split("<path d=\"")
+            .skip(1)
+            .map(|p| p.split('"').next().unwrap().matches('M').count())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pieces(&doc), [2]);
+    let iteru::Diagram::Gantt(g) = &mut doc.diagram else {
+        panic!("not a chart")
+    };
+    g.today = Some("2024-01-25".into());
+    assert_eq!(pieces(&doc), [2, 1]);
+    let iteru::Diagram::Gantt(g) = &mut doc.diagram else {
+        panic!("not a chart")
+    };
+    g.hide_today = true;
+    assert_eq!(pieces(&doc), [2]);
+}

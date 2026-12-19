@@ -15,7 +15,7 @@ Iteru draws Mermaid diagrams without a browser.
 Usage:
   iteru render <input> [-o <output>] [--format svg|png|scene] [--scale <n>] [--transparent] [--links]
                [--icons <file>]... [--picture <name>=<file>]...
-               [--font <file>]... [--main-font <file>]...
+               [--font <file>]... [--main-font <file>]... [--today <date>]
   iteru check <input>
   iteru convert <input> [-o <output>]
   iteru schema [diagram|scene]
@@ -33,6 +33,9 @@ Nothing is ever loaded from an address.
 lacks, such as Arabic or Chinese ones. --main-font gives one for all text.
 Name the normal and the bold file of a family, each with its own option.
 Fonts installed on the machine are not used by themselves.
+
+--today marks a day such as 2026-12-31 in a Gantt chart, unless the chart
+says todayMarker off.
 
 --links makes the links in a diagram work in an SVG (http, https and mailto).
 Use it only for diagrams whose author you trust to send your readers places.
@@ -115,6 +118,11 @@ fn hand_over(doc: &mut Document, a: &Args) -> Result<Vec<IconPack>, String> {
             Picture::new(&read_file(path, MAX_FILE)?).map_err(|e| format!("{path}: {e}"))?;
         doc.meta.pictures.insert(name.to_string(), picture);
     }
+    if let (Some(day), iteru::Diagram::Gantt(g)) = (&a.today, &mut doc.diagram)
+        && !g.hide_today
+    {
+        g.today = Some(day.clone());
+    }
     Ok(packs)
 }
 
@@ -163,6 +171,7 @@ struct Args {
     pictures: Vec<String>,
     fonts: Vec<String>,
     main_fonts: Vec<String>,
+    today: Option<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -177,6 +186,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         pictures: Vec::new(),
         fonts: Vec::new(),
         main_fonts: Vec::new(),
+        today: None,
     };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -199,6 +209,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             "--picture" => a.pictures.push(value("--picture")?),
             "--font" => a.fonts.push(value("--font")?),
             "--main-font" => a.main_fonts.push(value("--main-font")?),
+            "--today" => a.today = Some(value("--today")?),
             "--links" => a.links = true,
             "--transparent" => a.transparent = true,
             s if s.starts_with('-') && s != "-" => return Err(format!("unknown option {s}")),

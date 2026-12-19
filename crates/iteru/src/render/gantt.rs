@@ -6,7 +6,7 @@ use crate::gantt::{Plan, parse_interval, schedule};
 use crate::geom::{Color, Point, Rect};
 use crate::limits::{Deadline, Limits};
 use crate::model::{Gantt, GanttTask};
-use crate::scene::{Anchor, Geom, Group, Item, Role, Shape, Stroke};
+use crate::scene::{Anchor, Geom, Group, Item, PathBuilder, Role, Shape, Stroke};
 use crate::text::{RichText, TextBlock, TextStyle};
 use crate::theme::Config;
 
@@ -522,8 +522,10 @@ pub(super) fn draw(
         ..Group::default()
     }));
 
-    // The tasks.
+    // The tasks, and where their texts stand: lines down the chart leave
+    // them free.
     let mut verts = Vec::new();
+    let mut texts: Vec<Rect> = Vec::with_capacity(rows.len());
     for r in &mut rows {
         let t = r.task;
         let Some(mut text) = r.place.text.take() else {
@@ -580,6 +582,12 @@ pub(super) fn draw(
         };
         text.recolor(colour);
         let text_y = y + (high - text.height) / 2.0;
+        let text_left = match r.place.anchor {
+            Anchor::Start => r.place.text_x,
+            Anchor::Middle => r.place.text_x - text.width / 2.0,
+            Anchor::End => r.place.text_x - text.width,
+        };
+        texts.push(Rect::new(text_left, text_y, text.width, text.height));
         text.draw(
             &mut items,
             Point::new(r.place.text_x, text_y),
@@ -594,12 +602,40 @@ pub(super) fn draw(
         }));
     }
 
+    let down = |x: f64, colour: Color| -> Item {
+        let mut across: Vec<(f64, f64)> = texts
+            .iter()
+            .filter(|t| t.w > 0.0 && t.x - 2.0 < x && x < t.right() + 2.0)
+            .map(|t| (t.y, t.bottom()))
+            .collect();
+        across.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut line = PathBuilder::default();
+        let mut y = top;
+        for (from, to) in across {
+            if from > y {
+                line.move_to(x, y);
+                line.line_to(x, from);
+            }
+            y = y.max(to);
+        }
+        if y < bottom {
+            line.move_to(x, y);
+            line.line_to(x, bottom);
+        }
+        Item::Shape(Shape::new(
+            line.build(),
+            None,
+            Some(Stroke::new(colour, 2.0)),
+        ))
+    };
+
     // Lines down the chart, with their text under the axis.
     let under = bottom + 4.0 + sample.height + 2.0;
     // How far to the right each row of texts is taken.
     let mut taken: Vec<f64> = Vec::new();
     verts.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (x, task, mut label) in verts {
+        deadline.check()?;
         let (from, to) = (x - label.width / 2.0, x + label.width / 2.0);
         let row = taken
             .iter()
@@ -613,11 +649,7 @@ pub(super) fn draw(
         }
         let under = under + row as f64 * (sample.height + 2.0);
         label.recolor(look.vert);
-        let mut items = vec![Item::Shape(Shape::line(
-            Point::new(x, top),
-            Point::new(x, bottom),
-            Stroke::new(look.vert, 2.0),
-        ))];
+        let mut items = vec![down(x, look.vert)];
         label.draw(&mut items, Point::new(x, under), Anchor::Middle);
         out.push(Item::Group(Group {
             role: Role::Node,
@@ -630,11 +662,7 @@ pub(super) fn draw(
     // Today, if the chart says when that is.
     if let Some(t) = today.filter(|t| (min..=max).contains(t)) {
         let x = x_of(t);
-        out.push(Item::Shape(Shape::line(
-            Point::new(x, top),
-            Point::new(x, bottom),
-            Stroke::new(look.today, 2.0),
-        )));
+        out.push(down(x, look.today));
     }
     Ok(out)
 }

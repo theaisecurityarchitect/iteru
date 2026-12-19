@@ -171,6 +171,32 @@ fn crossings_get_an_arc() {
 }
 
 #[test]
+fn crossings_can_leave_a_gap() {
+    let s = scene(&format!(
+        "{GRID}  grid:\n    lineHops: gap\n---\nflowchart TB\n a@{{ row: 2, column: 1 }} --> b@{{ row: 2, column: 3 }}\n c@{{ row: 1, column: 2 }} --> d@{{ row: 3, column: 2 }}"
+    ));
+    let svg = s.to_svg();
+    let line = |from: &str| {
+        let at = svg.find(&format!("data-from=\"{from}\"")).unwrap();
+        svg[at..].split('"').nth(5).unwrap().to_string()
+    };
+    assert_eq!(line("a").matches('M').count(), 2, "{}", line("a"));
+    assert_eq!(line("c").matches('M').count(), 1);
+}
+
+#[test]
+fn labels_keep_clear_of_other_lines() {
+    let s = scene(&format!(
+        "{GRID}---\nflowchart TB\n a@{{ row: 2, column: 1 }} -->|label| b@{{ row: 2, column: 3 }}\n c@{{ row: 1, column: 2 }} --> d@{{ row: 3, column: 2 }}"
+    ));
+    let mut labels = Vec::new();
+    groups(&s.items, Role::EdgeLabel, &mut labels);
+    let cross = line(&s, "c", "d")[0].0;
+    let b = iteru::scene::bounds_of(&labels[0].items).unwrap();
+    assert!(b.x > cross || b.right() < cross, "{b:?} {cross}");
+}
+
+#[test]
 fn groups_have_a_grid_of_their_own() {
     let s = scene(&format!(
         "{GRID}---\nflowchart TB\n subgraph g[\"Group\"]@{{ row: 1, column: 2 }}\n  a@{{ row: 5, column: 5 }}\n  b@{{ row: 6, column: 5 }}\n end\n c@{{ row: 1, column: 1 }} --> a"

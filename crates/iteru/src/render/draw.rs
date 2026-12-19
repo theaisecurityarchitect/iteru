@@ -242,6 +242,38 @@ pub fn still_on(points: &[Point], at: Point) -> Point {
     if near { at } else { point_along(points, 0.5) }
 }
 
+/// How much of `taken` a text of size `w` by `h` around `p` covers.
+fn covered(p: Point, w: f64, h: f64, taken: &[Rect]) -> f64 {
+    let r = Rect::centered(p, w + 4.0, h + 4.0);
+    taken
+        .iter()
+        .map(|t| {
+            let x = r.right().min(t.right()) - r.x.max(t.x);
+            let y = r.bottom().min(t.bottom()) - r.y.max(t.y);
+            if x > 0.0 && y > 0.0 { x * y } else { 0.0 }
+        })
+        .sum()
+}
+
+/// Like [`free_place`], and of the free places on the line the one where the
+/// text covers the least of `lines`, which it may lie on if it has to.
+pub fn place_on(line: &[Point], w: f64, h: f64, taken: &[Rect], lines: &[Rect]) -> Point {
+    let mut best: Option<(f64, Point)> = None;
+    for step in 0..=44 {
+        // From the middle to both ends in turn.
+        let off = f64::from((step + 1) / 2) * 0.02;
+        let p = point_along(line, if step % 2 == 0 { 0.5 + off } else { 0.5 - off });
+        if best.is_some_and(|b| b.0 == 0.0) || covered(p, w, h, taken) > 0.0 {
+            continue;
+        }
+        let c = covered(p, w, h, lines);
+        if best.is_none_or(|b| c < b.0 - 1e-6) {
+            best = Some((c, p));
+        }
+    }
+    best.map_or_else(|| free_place(line, w, h, taken), |b| b.1)
+}
+
 /// The place for a text of size `w` by `h` on a line where it covers the
 /// least of `taken`, as near to the middle of the line as it can be. If there
 /// is no free place on the line, places beside it are tried too.
@@ -249,17 +281,7 @@ pub fn free_place(line: &[Point], w: f64, h: f64, taken: &[Rect]) -> Point {
     const SHARES: [f64; 13] = [
         0.5, 0.44, 0.56, 0.38, 0.62, 0.32, 0.68, 0.26, 0.74, 0.2, 0.8, 0.14, 0.86,
     ];
-    let covers = |p: Point| -> f64 {
-        let r = Rect::centered(p, w + 4.0, h + 4.0);
-        taken
-            .iter()
-            .map(|t| {
-                let x = r.right().min(t.right()) - r.x.max(t.x);
-                let y = r.bottom().min(t.bottom()) - r.y.max(t.y);
-                if x > 0.0 && y > 0.0 { x * y } else { 0.0 }
-            })
-            .sum()
-    };
+    let covers = |p: Point| covered(p, w, h, taken);
     let mut best = (f64::INFINITY, Point::default());
     let beside = [
         (0.0, 0.0),

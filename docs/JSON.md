@@ -217,8 +217,8 @@ placed in rows and columns instead of by the direction of its lines:
 - Settings in `grid`: `columns` (0: about as many as rows), `rowGap` and
   `columnGap` (50), `cellGap` (20), `containerPadding` (20), `titleGap` (8),
   `horizontalAlign` and `verticalAlign` (`center`), `curve` (`rounded`),
-  `edgeCornerRadius` (5), `lineHops` (`false` leaves out the arcs where lines
-  cross).
+  `edgeCornerRadius` (5), `lineHops` (`arc` where lines cross, `gap` for a gap in
+  one of them, `false` for neither).
 - In Mermaid's notation a flowchart can say it in the text, which wins over
   the settings: `a["Text"]@{ row: 1, column: 2 }`, also behind a subgraph.
 
@@ -554,8 +554,10 @@ placed in rows and columns instead of by the direction of its lines:
 - `compact` lets tasks of one section that do not meet share a row.
 - `today` is a date at which a line is drawn, if it lies within the chart.
   Without it no line is drawn: Iteru does not ask the clock, so the same
-  file always gives the same picture. For the same reason `todayMarker` in
-  Mermaid text is ignored.
+  file always gives the same picture. `iteru render --today 2026-12-31` sets
+  it for one drawing. `hide_today` (`todayMarker off` in Mermaid text) leaves
+  the line out even then; a style behind `todayMarker` is ignored. Lines down
+  the chart leave the texts free.
 - The settings in the group `gantt` are `barHeight`, `barGap`, `leftPadding`,
   `fontSize`, `sectionFontSize`, `axisFormat`, `tickInterval`, `topAxis` and
   `displayMode` (`compact`). As with all settings, one that cannot be read

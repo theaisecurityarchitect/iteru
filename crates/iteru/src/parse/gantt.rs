@@ -339,7 +339,10 @@ impl<'a> Parser<'a, '_> {
                 }
                 // Today is not marked from text: the chart would change
                 // from day to day.
-                "todaymarker" => return Ok(()),
+                "todaymarker" => {
+                    self.g.hide_today = rest.trim().eq_ignore_ascii_case("off");
+                    return Ok(());
+                }
                 "click" => {
                     if self.clicks.len() < self.limits.max_nodes {
                         self.clicks.push(rest.to_string());
@@ -449,6 +452,7 @@ mod tests {
         assert_eq!(g.includes, ["2024-12-28"]);
         assert!(g.inclusive_end_dates && g.top_axis);
         assert_eq!(g.today, None);
+        assert!(g.hide_today);
         assert_eq!(g.sections.len(), 3);
         assert_eq!(g.sections[0].label, "");
         assert_eq!(g.sections[1].label, "Writing");
