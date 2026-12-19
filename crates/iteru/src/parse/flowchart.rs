@@ -20,19 +20,19 @@ struct Frame {
     seen: HashSet<String>,
 }
 
-struct EdgeSpec {
-    line: EdgeLine,
-    start: ArrowHead,
-    end: ArrowHead,
-    length: u32,
-    label: Option<(String, bool)>,
+pub(super) struct EdgeSpec {
+    pub(super) line: EdgeLine,
+    pub(super) start: ArrowHead,
+    pub(super) end: ArrowHead,
+    pub(super) length: u32,
+    pub(super) label: Option<(String, bool)>,
 }
 
-struct Parser<'a, 'c> {
-    c: &'c mut Cursor<'a>,
+pub(super) struct Parser<'a, 'c> {
+    pub(super) c: &'c mut Cursor<'a>,
     limits: &'c Limits,
-    chart: Flowchart,
-    nodes: HashMap<String, usize>,
+    pub(super) chart: Flowchart,
+    pub(super) nodes: HashMap<String, usize>,
     subs: HashMap<String, usize>,
     edge_ids: HashMap<String, usize>,
     stack: Vec<Frame>,
@@ -66,9 +66,27 @@ fn is_id_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-impl<'a> Parser<'a, '_> {
+impl<'a, 'c> Parser<'a, 'c> {
+    pub(super) fn new(c: &'c mut Cursor<'a>, limits: &'c Limits, chart: Flowchart) -> Self {
+        Self {
+            c,
+            limits,
+            chart,
+            nodes: HashMap::new(),
+            subs: HashMap::new(),
+            edge_ids: HashMap::new(),
+            stack: Vec::new(),
+            assigned: HashSet::new(),
+            auto_sub: 0,
+            pending_class: Vec::new(),
+            pending_style: Vec::new(),
+            pending_link: Vec::new(),
+            pending_click: Vec::new(),
+        }
+    }
+
     /// Takes a node name: letters, digits and `_`, and `-` or `.` between them.
-    fn take_id(&mut self) -> &'a str {
+    pub(super) fn take_id(&mut self) -> &'a str {
         let rest = self.c.rest();
         let mut end = 0;
         let mut chars = rest.char_indices().peekable();
@@ -97,7 +115,7 @@ impl<'a> Parser<'a, '_> {
         }
     }
 
-    fn node_mut(&mut self, id: &str) -> Result<&mut Node> {
+    pub(super) fn node_mut(&mut self, id: &str) -> Result<&mut Node> {
         let i = match self.nodes.get(id) {
             Some(&i) => i,
             None => {
@@ -120,7 +138,7 @@ impl<'a> Parser<'a, '_> {
 
     /// Reads the text between brackets. `closes` are the endings that may
     /// follow; returns the text and which ending came.
-    fn bracket_text(
+    pub(super) fn bracket_text(
         &mut self,
         open_at: usize,
         open: &str,
@@ -236,7 +254,7 @@ impl<'a> Parser<'a, '_> {
     }
 
     /// Reads one node with its text, shape and classes.
-    fn node(&mut self) -> Result<String> {
+    pub(super) fn node(&mut self) -> Result<String> {
         let at = self.c.pos();
         let id = self.take_id().to_string();
         if id.is_empty() {
@@ -416,7 +434,7 @@ impl<'a> Parser<'a, '_> {
     }
 
     /// Reads an edge if one starts here.
-    fn edge(&mut self) -> Result<Option<EdgeSpec>> {
+    pub(super) fn edge(&mut self) -> Result<Option<EdgeSpec>> {
         let save = self.c.pos();
         let rest = self.c.rest();
         let mut start = ArrowHead::None;
@@ -617,7 +635,7 @@ impl<'a> Parser<'a, '_> {
         self.end_of_statement()
     }
 
-    fn end_of_statement(&mut self) -> Result<()> {
+    pub(super) fn end_of_statement(&mut self) -> Result<()> {
         self.c.skip_space();
         if self.c.at_line_end() || self.c.starts_with(";") {
             return Ok(());
@@ -778,7 +796,7 @@ impl<'a> Parser<'a, '_> {
         Ok(())
     }
 
-    fn statement(&mut self, meta: &mut Meta) -> Result<()> {
+    pub(super) fn statement(&mut self, meta: &mut Meta) -> Result<()> {
         if accessibility(self.c, meta)? {
             return Ok(());
         }
@@ -925,7 +943,7 @@ impl<'a> Parser<'a, '_> {
         self.chain()
     }
 
-    fn finish(mut self) -> Result<Flowchart> {
+    pub(super) fn finish(mut self) -> Result<Flowchart> {
         if let Some(f) = self.stack.last() {
             return Err(Error::input(
                 self.c
@@ -1015,21 +1033,7 @@ pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Res
         // Nodes and edges may follow on the same line.
         c.skip_space();
     }
-    let mut p = Parser {
-        c,
-        limits,
-        chart,
-        nodes: HashMap::new(),
-        subs: HashMap::new(),
-        edge_ids: HashMap::new(),
-        stack: Vec::new(),
-        assigned: HashSet::new(),
-        auto_sub: 0,
-        pending_class: Vec::new(),
-        pending_style: Vec::new(),
-        pending_link: Vec::new(),
-        pending_click: Vec::new(),
-    };
+    let mut p = Parser::new(c, limits, chart);
     loop {
         // Statements end at line ends and semicolons.
         loop {

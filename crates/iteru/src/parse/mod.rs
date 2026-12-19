@@ -11,6 +11,7 @@ use crate::limits::Limits;
 use crate::model::{Document, Meta};
 use crate::validate;
 
+mod block;
 mod c4;
 mod class;
 mod er;
@@ -198,6 +199,13 @@ impl Marks {
     pub(crate) fn at(&mut self, path: String, pos: usize) {
         if self.0.len() < 100_000 {
             self.0.entry(path).or_insert(pos);
+        }
+    }
+
+    /// Gives a place that was noted under another path its final one.
+    pub(crate) fn rename(&mut self, from: &str, to: &str) {
+        if let Some(pos) = self.0.remove(from) {
+            self.0.insert(to.to_string(), pos);
         }
     }
 
@@ -741,8 +749,8 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("C4Deployment", Some("c4")),
     ("sankey", Some("sankey")),
     ("sankey-beta", Some("sankey")),
-    ("block", None),
-    ("block-beta", None),
+    ("block", Some("block")),
+    ("block-beta", Some("block")),
     ("packet", Some("packet")),
     ("packet-beta", Some("packet")),
     ("architecture", None),
@@ -803,6 +811,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("packet"))) => packet::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("kanban"))) => kanban::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("c4"))) => c4::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("block"))) => block::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("requirement"))) => {
             requirement::parse(&mut c, &mut meta, limits, &mut marks)?
         }
@@ -814,7 +823,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
+                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
                     ),
             ));
         }

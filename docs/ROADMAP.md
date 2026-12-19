@@ -61,7 +61,8 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Requirement diagram: the six types of requirement, elements, the seven relations, directions, classes and styles
 - [x] C4 diagrams: the five levels, people, systems, containers and components as boxes, databases and queues, nested boundaries, deployment nodes, relations with technology, numbered relations in dynamic diagrams, styles
 - [x] Sankey diagram: flows as bands as wide as their amounts, things in columns by the order of the flows, four ways to align them, names with amounts that keep clear of each other
-- [ ] Block diagram
+- [x] Block diagram: columns, blocks over several columns, spaces, block arrows to all sides, groups in groups, all shapes of the flowchart, edges with texts, classes and styles
+- [ ] Block diagram: edges that run around the blocks in their way
 - [x] Packet diagram: fields by their bits or by their length, rows of bits with their numbers, texts fitted to their field, sizes and colours from the settings
 - [ ] Architecture diagram
 - [x] Kanban board: columns with tasks, ticket, person and priority of a task, links to tickets as data

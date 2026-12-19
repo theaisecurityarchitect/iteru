@@ -10,7 +10,7 @@ The rules are the same everywhere:
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
   `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
   `kanban`, `treemap`, `sankey`, `mindmap`,
-  `gitgraph`, `requirement` or `c4`.
+  `gitgraph`, `requirement`, `c4` or `block`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -36,7 +36,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph` and `c4`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4` and `block`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -948,6 +948,48 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   `Rel_Back` put the end above the start, but `Rel_L`, `Rel_R`, `Rel_D`,
   the offsets of `UpdateRelStyle` and `UpdateLayoutConfig` change nothing.
   Sprites and tags are left out.
+
+## Block diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "block",
+  "columns": 3,
+  "blocks": [
+    {"id": "web", "label": "Web shop"},
+    {"id": "to", "type": "arrow", "label": "orders", "arrows": ["right"]},
+    {"id": "store", "label": "Store", "shape": "database"},
+    {
+      "id": "shared",
+      "type": "group",
+      "span": 3,
+      "columns": 2,
+      "blocks": [{"id": "log", "label": "Logs"}, {"id": "mail", "label": "Mail"}]
+    }
+  ],
+  "edges": [{"from": "web", "to": "log", "label": "writes"}]
+}
+```
+
+- The `blocks` fill the `columns` row by row, in their order. Without
+  `columns` they stand in one row. All columns are equally wide, each row is
+  as high as its highest block. There are 1 to 1000 columns.
+- A block has an `id` and may have a `label`, a `shape` with the names of the
+  flowchart, a `span` (how many columns it is wide), `classes` and a `style`.
+- `"type": "space"` leaves a place empty. `"type": "arrow"` is a thick arrow
+  that points to the sides in `arrows` (`right`, `left`, `up`, `down`).
+  `"type": "group"` is a frame with `columns` and `blocks` of its own; it
+  shows its `label` if it has one.
+- `edges`, `classes` and `edge_style` work as in a flowchart. An edge is a
+  straight line and runs over what stands in its way, so leave a space
+  between blocks that are joined. No edge joins a group with a block in it.
+- The setting `padding` (8) in the group `block` is the gap between blocks.
+- From Mermaid text, `block` or `block-beta` starts the diagram. Blocks are
+  written as in a flowchart, several on one line; `a:2` is two columns wide,
+  `columns 3`, `space:2`, `block:name:2 ... end` and
+  `a<["Text"]>(right, down)` are the other forms. `x` stands for left and
+  right, `y` for up and down.
 
 ## The scene
 

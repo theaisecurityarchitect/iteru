@@ -4,6 +4,7 @@
 mod common;
 
 use common::{check_svg_is_harmless, read_png, read_xml};
+use iteru::geom::Rect;
 use iteru::scene::{Item, Role, Scene};
 use iteru::{Diagram, Limits};
 
@@ -26,6 +27,7 @@ const TREEMAP: &str = include_str!("fixtures/treemap.mmd");
 const SANKEY: &str = include_str!("fixtures/sankey.mmd");
 const MINDMAP: &str = include_str!("fixtures/mindmap.mmd");
 const REQUIREMENT: &str = include_str!("fixtures/requirement.mmd");
+const BLOCK: &str = include_str!("fixtures/block.mmd");
 const C4: &str = include_str!("fixtures/c4.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
@@ -51,6 +53,7 @@ const ALL: &[(&str, &str)] = &[
     ("gitgraph", GITGRAPH),
     ("requirement", REQUIREMENT),
     ("c4", C4),
+    ("block", BLOCK),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -2235,5 +2238,88 @@ fn c4_diagram_shows_what_was_written() {
         check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
         assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
         read_png(&scene.to_png(1.0, &limits).unwrap());
+    }
+}
+
+/// Draws a diagram and checks what holds for every kind: the texts are
+/// there, the JSON form gives the same picture, SVG and PNG are sound.
+fn sound(src: &str, texts: &[&str]) -> Scene {
+    let scene = scene_of(src);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in texts {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    check_svg_is_harmless(&xml).unwrap();
+    assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
+    let limits = Limits::default();
+    let doc = iteru::read(src, &limits).unwrap();
+    let again = iteru::read(&doc.to_json(), &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+    read_png(&scene.to_png(1.0, &limits).unwrap());
+    scene
+}
+
+fn apart(p: Rect, q: Rect) -> bool {
+    p.x + p.w <= q.x || q.x + q.w <= p.x || p.y + p.h <= q.y || q.y + q.h <= p.y
+}
+
+/// The box of the thing with a name.
+fn box_of(scene: &Scene, role: Role, name: &str) -> Rect {
+    boxes_of(scene, role)
+        .into_iter()
+        .find(|(n, _)| n == name)
+        .unwrap_or_else(|| panic!("nothing is named {name}"))
+        .1
+}
+
+#[test]
+fn block_diagram_shows_what_was_written() {
+    let scene = sound(
+        BLOCK,
+        &[
+            "Frontend",
+            "Backend",
+            "Database",
+            "both ways",
+            "x, down",
+            "Stadium",
+            "Why?",
+            "Flag",
+            "A group with a title",
+            "asks",
+            "answers",
+        ],
+    );
+    let at = |name: &str| box_of(&scene, Role::Node, name);
+    // In the order they are written, row by row, in columns of one width.
+    let (f, b, d, db) = (at("Frontend"), at("Backend"), at("Disk"), at("Database"));
+    assert!(f.x + f.w < b.x && f.y + f.h < d.y);
+    assert!((f.w - b.w).abs() < 0.01 && (f.y - b.y).abs() < 0.01);
+    assert!((f.x - d.x).abs() < 0.01 && (b.x - db.x).abs() < 0.01);
+    // An entry over two columns is twice as wide and the gap between.
+    assert!((at("e").w - 2.0 * at("a").w - 8.0).abs() < 0.01);
+    let g = box_of(&scene, Role::Cluster, "g");
+    for name in ["a", "b", "c", "d", "e", "f", "g2"] {
+        let p = at(name);
+        assert!(p.x > g.x && p.x + p.w < g.x + g.w && p.y > g.y && p.y + p.h < g.y + g.h);
+    }
+    let boxes = boxes_of(&scene, Role::Node);
+    for (i, a) in boxes.iter().enumerate() {
+        for b in &boxes[i + 1..] {
+            assert!(apart(a.1, b.1), "{} and {} overlap", a.0, b.0);
+        }
+    }
+    for body in [
+        "",
+        r#""columns":1000,"blocks":[{"id":"a","span":1000}]"#,
+        r#""blocks":[{"type":"space"},{"type":"group"},{"type":"group","id":"g","columns":1,"blocks":[{"id":"a"}]}],"edges":[{"from":"g","to":"g"}]"#,
+        r#""columns":2,"blocks":[{"id":"a","type":"arrow","arrows":["up","down","left","right"]},{"id":"b","shape":"fork"}],"edges":[{"from":"a","to":"b"},{"from":"b","to":"a"},{"from":"a","to":"b","line":"invisible"}]"#,
+    ] {
+        sound(
+            &format!(r#"{{"iteru":1,"kind":"block",{body}}}"#).replace(",}", "}"),
+            &[],
+        );
     }
 }

@@ -30,6 +30,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/gitgraph.mmd"),
     include_str!("fixtures/requirement.mmd"),
     include_str!("fixtures/c4.mmd"),
+    include_str!("fixtures/block.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -674,6 +675,13 @@ fn mutated_diagrams_do_no_harm() {
         "mindmap\n",
         "gitGraph\n",
         "requirementDiagram\n",
+        "block\n",
+        "block:a:3\n",
+        "columns 3\n",
+        "space:2 ",
+        "a<[\"x\"]>(right)",
+        "<[",
+        "end\n",
         "C4Context\n",
         "C4Deployment\n",
         "Person(a, \"A\")\n",
@@ -2447,4 +2455,74 @@ fn c4_diagrams_keep_to_the_limits() {
     }
     // A picture, or an honest limit on its width.
     let _ = survive(&src, &limits);
+}
+
+/// Every input is refused with a message that holds the word.
+fn all_refused(kind: &str, cases: &[(&str, &str)]) {
+    for (body, word) in cases {
+        let src = format!(r#"{{"iteru":1,"kind":"{kind}",{body}}}"#);
+        let e = iteru::read(&src, &Limits::default())
+            .map(|_| ())
+            .expect_err(&src);
+        assert!(e.to_string().contains(word), "{src}: {e}");
+    }
+}
+
+#[test]
+fn block_diagrams_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 3,
+        max_edges: 1,
+        max_label_chars: 10,
+        max_depth: 2,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("block\n{body}"), &few);
+    is_limit(read("a b c d"), "number of");
+    is_limit(read("space space space space"), "blocks");
+    is_limit(read("a --> b --> a"), "edges");
+    is_limit(read("a[\"12345678901\"]"), "length of");
+    is_limit(read("a<[\"12345678901\"]>(up)"), "length of");
+    is_limit(read("block\nblock\nblock\nend\nend\nend"), "nesting");
+    all_refused(
+        "block",
+        &[
+            (r#""columns":0"#, "/columns"),
+            (r#""columns":5000"#, "/columns"),
+            (r#""blocks":[{"id":"a","span":0}]"#, "/blocks/0/span"),
+            (r#""blocks":[{"label":"x"}]"#, "needs a name"),
+            (r#""blocks":[{"id":"a"},{"id":"a"}]"#, "used twice"),
+            (
+                r#""blocks":[{"id":"a","type":"arrow"}]"#,
+                "at least one side",
+            ),
+            (
+                r#""blocks":[{"id":"a","arrows":["up"]}]"#,
+                "/blocks/0/arrows",
+            ),
+            (
+                r#""blocks":[{"id":"a","blocks":[{"id":"b"}]}]"#,
+                "only a group",
+            ),
+            (
+                r#""blocks":[{"id":"a"}],"edges":[{"from":"a","to":"x"}]"#,
+                "/edges/0/to",
+            ),
+            (
+                r#""blocks":[{"type":"group","id":"g","blocks":[{"id":"a"}]}],"edges":[{"from":"a","to":"g"}]"#,
+                "inside the other",
+            ),
+        ],
+    );
+    // Wide grids and deep nesting end in a picture or a limit.
+    let limits = Limits::default();
+    let mut src = String::from("block\n");
+    src.push_str(&"block\n".repeat(32));
+    src.push_str("a\n");
+    src.push_str(&"end\n".repeat(32));
+    assert!(survive(&src, &limits).is_some());
+    let _ = survive(
+        &format!("block\ncolumns 1000\n{}", "space:1000 ".repeat(1999)),
+        &limits,
+    );
 }

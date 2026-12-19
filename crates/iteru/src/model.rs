@@ -2057,6 +2057,102 @@ pub struct C4 {
 }
 
 // ---------------------------------------------------------------------------
+// Block diagram
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// What an entry of a block diagram is.
+    #[derive(Default)]
+    pub enum BlockType {
+        /// A block with a text.
+        #[default]
+        Block = "block",
+        /// An empty place.
+        Space = "space",
+        /// A thick arrow with a text.
+        Arrow = "arrow",
+        /// A frame with blocks of its own.
+        Group = "group",
+    }
+}
+
+string_enum! {
+    /// Where a block arrow points.
+    pub enum BlockSide {
+        /// To the right.
+        Right = "right",
+        /// To the left.
+        Left = "left",
+        /// Up.
+        Up = "up",
+        /// Down.
+        Down = "down",
+    }
+}
+
+/// An entry of a block diagram. The entries fill the columns row by row.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Block {
+    /// The name edges use. Every block and arrow has one; a space has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    /// What it is.
+    #[serde(default, rename = "type", skip_serializing_if = "is_default")]
+    pub ty: BlockType,
+    /// The text. A block without one shows its name, a group shows nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the label is Markdown.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub markdown: bool,
+    /// The outline of a block.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub shape: NodeShape,
+    /// How many columns it is wide. 1 by default.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub span: u32,
+    /// Where an arrow points: one side or more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arrows: Vec<BlockSide>,
+    /// For a group: in how many columns its blocks stand. Without a number
+    /// they stand in one row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u32>,
+    /// For a group: the blocks in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<Block>,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Its own style.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// A block diagram: blocks in columns, where the author puts them.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Blocks {
+    /// In how many columns the blocks stand. Without a number they stand in
+    /// one row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u32>,
+    /// The blocks in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<Block>,
+    /// The edges. Their length counts for nothing here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edges: Vec<Edge>,
+    /// Styles by class name. The class "default" applies to every block.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Style>,
+    /// Style of every edge.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub edge_style: Style,
+}
+
+// ---------------------------------------------------------------------------
 // Sankey diagram
 // ---------------------------------------------------------------------------
 
@@ -2346,6 +2442,8 @@ pub enum Diagram {
     Requirement(Requirements),
     /// A C4 diagram.
     C4(C4),
+    /// A block diagram.
+    Blocks(Blocks),
 }
 
 /// The kinds of diagram as named in JSON.
@@ -2370,6 +2468,7 @@ pub const KINDS: &[&str] = &[
     "gitgraph",
     "requirement",
     "c4",
+    "block",
 ];
 
 impl Diagram {
@@ -2396,6 +2495,7 @@ impl Diagram {
             Self::GitGraph(_) => "gitgraph",
             Self::Requirement(_) => "requirement",
             Self::C4(_) => "c4",
+            Self::Blocks(_) => "block",
         }
     }
 }

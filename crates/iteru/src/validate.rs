@@ -322,6 +322,157 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn block(&mut self, d: &crate::model::Blocks) -> Result<()> {
+        use crate::model::{Block, BlockType};
+        /// The most columns of a diagram and the widest block.
+        const MAX_COLUMNS: u32 = 1000;
+        let l = self.limits;
+        Limits::check("the number of edges", d.edges.len(), l.max_edges)?;
+        Limits::check("the number of classes", d.classes.len(), l.max_nodes)?;
+        let columns = |c: &mut Self, path: String, n: Option<u32>| {
+            if n.is_some_and(|n| !(1..=MAX_COLUMNS).contains(&n)) {
+                c.problem(
+                    path,
+                    format!("the number of columns is from 1 to {MAX_COLUMNS}"),
+                    None,
+                );
+            }
+        };
+        columns(self, "/columns".into(), d.columns);
+        let mut names: HashSet<&str> = HashSet::new();
+        // Every group with what is right inside it.
+        let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+        let mut todo: Vec<(&Block, String, usize)> = Vec::new();
+        for (i, b) in d.blocks.iter().enumerate().rev() {
+            todo.push((b, format!("/blocks/{i}"), 1));
+        }
+        let mut count = 0usize;
+        while let Some((b, path, depth)) = todo.pop() {
+            count += 1;
+            Limits::check("the number of blocks", count, l.max_nodes)?;
+            if b.ty == BlockType::Group || !b.blocks.is_empty() {
+                Limits::check("the nesting of blocks", depth, l.max_depth)?;
+            }
+            if b.id.is_empty() {
+                if matches!(b.ty, BlockType::Block | BlockType::Arrow) {
+                    self.problem(
+                        format!("{path}/id"),
+                        "a block needs a name".into(),
+                        Some("give it an \"id\", or the type \"space\" for an empty place".into()),
+                    );
+                }
+            } else {
+                self.id(&format!("{path}/id"), &b.id);
+                if !names.insert(&b.id) {
+                    self.problem(
+                        format!("{path}/id"),
+                        format!("the name \"{}\" is used twice", short(&b.id)),
+                        None,
+                    );
+                }
+            }
+            self.opt_label(&format!("{path}/label"), b.label.as_ref())?;
+            self.style(&format!("{path}/style"), &b.style);
+            Limits::check("the number of classes of a block", b.classes.len(), 32)?;
+            if !(1..=MAX_COLUMNS).contains(&b.span) {
+                self.problem(
+                    format!("{path}/span"),
+                    format!("a block is 1 to {MAX_COLUMNS} columns wide"),
+                    None,
+                );
+            }
+            if b.ty == BlockType::Arrow && b.arrows.is_empty() {
+                self.problem(
+                    format!("{path}/arrows"),
+                    "an arrow points to at least one side".into(),
+                    Some("such as \"arrows\": [\"right\"]".into()),
+                );
+            }
+            if b.ty != BlockType::Arrow && !b.arrows.is_empty() {
+                self.problem(
+                    format!("{path}/arrows"),
+                    "only an entry of the type \"arrow\" points to a side".into(),
+                    None,
+                );
+            }
+            Limits::check("the number of sides of an arrow", b.arrows.len(), 4)?;
+            if b.ty == BlockType::Group {
+                columns(self, format!("{path}/columns"), b.columns);
+                groups.push((
+                    &b.id,
+                    b.blocks
+                        .iter()
+                        .filter(|c| !c.id.is_empty())
+                        .map(|c| c.id.clone())
+                        .collect(),
+                ));
+            } else if b.columns.is_some() || !b.blocks.is_empty() {
+                self.problem(
+                    path.clone(),
+                    "only a group has blocks and columns of its own".into(),
+                    Some("add \"type\": \"group\"".into()),
+                );
+            }
+            for (i, c) in b.blocks.iter().enumerate().rev() {
+                todo.push((c, format!("{path}/blocks/{i}"), depth + 1));
+            }
+        }
+        for (i, e) in d.edges.iter().enumerate() {
+            for (field, name) in [("from", &e.from), ("to", &e.to)] {
+                if !names.contains(name.as_str()) {
+                    self.unknown(format!("/edges/{i}/{field}"), "block", name, &names);
+                }
+            }
+            if let Some(id) = &e.id {
+                self.id(&format!("/edges/{i}/id"), id);
+            }
+            self.opt_label(&format!("/edges/{i}/label"), e.label.as_ref())?;
+            self.style(&format!("/edges/{i}/style"), &e.style);
+        }
+        for (name, st) in &d.classes {
+            self.id(&format!("/classes/{name}"), name);
+            self.style(&format!("/classes/{name}"), st);
+        }
+        self.style("/edge_style", &d.edge_style);
+        if !self.problems.is_empty() {
+            return Ok(());
+        }
+        // No edge joins a group with what is in it.
+        let mut parent: HashMap<&str, &str> = HashMap::new();
+        for (id, members) in &groups {
+            for m in members {
+                if let Some(m) = names.get(m.as_str()) {
+                    parent.insert(m, id);
+                }
+            }
+        }
+        let inside = |inner: &str, outer: &str| {
+            let mut cur = inner;
+            for _ in 0..=l.max_depth {
+                match parent.get(cur) {
+                    Some(p) if *p == outer => return true,
+                    Some(p) => cur = p,
+                    None => return false,
+                }
+            }
+            false
+        };
+        for (i, e) in d.edges.iter().enumerate() {
+            if inside(&e.from, &e.to) || inside(&e.to, &e.from) {
+                self.problem(
+                    format!("/edges/{i}"),
+                    format!(
+                        "an edge cannot join \"{}\" and \"{}\": one is inside the other",
+                        short(&e.from),
+                        short(&e.to)
+                    ),
+                    None,
+                );
+            }
+        }
+        Ok(())
+    }
+
     fn c4(&mut self, d: &crate::model::C4) -> Result<()> {
         let l = self.limits;
         Limits::check(
@@ -1809,6 +1960,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::GitGraph(g) => c.gitgraph(g, &doc.meta.config)?,
         Diagram::Requirement(r) => c.requirement(r)?,
         Diagram::C4(d) => c.c4(d)?,
+        Diagram::Blocks(d) => c.block(d)?,
         Diagram::Gantt(g) => {
             let deadline = crate::limits::Deadline::start(limits.max_time);
             match crate::gantt::schedule(g, limits, &deadline) {

@@ -10,10 +10,10 @@ use crate::error::Result;
 use crate::geom::{Point, Rect};
 use crate::layout::layered::{self, Dir, Graph};
 use crate::limits::{Deadline, Limits};
-use crate::model::{ArrowHead, Direction, EdgeLine, Flowchart, NodeShape, Style};
+use crate::model::{ArrowHead, Direction, Edge, EdgeLine, Flowchart, NodeShape, Style};
 use crate::scene::{Geom, Group, Item, PathBuilder, Role, Shape, Stroke};
 use crate::text::{RichText, TextBlock, TextStyle};
-use crate::theme::Config;
+use crate::theme::{Config, Curve, Theme};
 
 pub(crate) fn dir_of(d: Direction) -> Dir {
     match d {
@@ -345,6 +345,62 @@ fn draw_mark(
     }
 }
 
+/// How an edge looks, and whether it is thick. Nothing if it is not drawn.
+pub(super) fn edge_look(e: &Edge, all: &Style, theme: &Theme) -> Option<(Look, bool)> {
+    if e.line == EdgeLine::Invisible {
+        return None;
+    }
+    let mut st = Style::default();
+    st.apply(all);
+    st.apply(&e.style);
+    let thick = e.line == EdgeLine::Thick;
+    let mut stroke = Stroke::new(theme.line, if thick { 3.5 } else { 1.5 });
+    if e.line == EdgeLine::Dotted {
+        stroke.dash = vec![3.0, 3.0];
+    }
+    let look = Look {
+        fill: None,
+        stroke: Some(stroke),
+        text: theme.text,
+        size: theme.font_size,
+        bold: false,
+        italic: false,
+    };
+    Some((look.with(&st), thick))
+}
+
+/// The line of an edge and what is at its ends. `pts` runs from outline to
+/// outline and has at least two points.
+pub(super) fn edge_items(
+    e: &Edge,
+    mut pts: Vec<Point>,
+    stroke: &Stroke,
+    thick: bool,
+    curve: Curve,
+) -> Vec<Item> {
+    let tip_end = pts[pts.len() - 1];
+    let dir_end = shorten_end(&mut pts, mark_of(e.arrow_end, thick).gap);
+    pts.reverse();
+    let tip_start = pts[pts.len() - 1];
+    let dir_start = shorten_end(&mut pts, mark_of(e.arrow_start, thick).gap);
+    pts.reverse();
+    let mut items = vec![Item::Shape(Shape::new(
+        line_path(&pts, curve),
+        None,
+        Some(stroke.clone()),
+    ))];
+    draw_mark(e.arrow_end, tip_end, dir_end, stroke, thick, &mut items);
+    draw_mark(
+        e.arrow_start,
+        tip_start,
+        dir_start,
+        stroke,
+        thick,
+        &mut items,
+    );
+    items
+}
+
 /// Draws a flowchart as items anywhere on the plane.
 pub(crate) fn draw(
     f: &Flowchart,
@@ -566,23 +622,9 @@ pub(crate) fn draw(
         let (Some(&a), Some(&b)) = (index.get(e.from.as_str()), index.get(e.to.as_str())) else {
             continue;
         };
-        let mut st = Style::default();
-        st.apply(&f.edge_style);
-        st.apply(&e.style);
-        let thick = e.line == EdgeLine::Thick;
-        let mut stroke = Stroke::new(theme.line, if thick { 3.5 } else { 1.5 });
-        if e.line == EdgeLine::Dotted {
-            stroke.dash = vec![3.0, 3.0];
-        }
-        let look = Look {
-            fill: None,
-            stroke: Some(stroke),
-            text: theme.text,
-            size: theme.font_size,
-            bold: false,
-            italic: false,
-        }
-        .with(&st);
+        let Some((look, thick)) = edge_look(e, &f.edge_style, theme) else {
+            continue;
+        };
         let Some(stroke) = look.stroke else { continue };
         let mut pts = route.points.clone();
         if a != b {
@@ -596,26 +638,7 @@ pub(crate) fn draw(
         if pts.len() < 2 {
             continue;
         }
-        let tip_end = pts[pts.len() - 1];
-        let dir_end = shorten_end(&mut pts, mark_of(e.arrow_end, thick).gap);
-        pts.reverse();
-        let tip_start = pts[pts.len() - 1];
-        let dir_start = shorten_end(&mut pts, mark_of(e.arrow_start, thick).gap);
-        pts.reverse();
-        let mut items = vec![Item::Shape(Shape::new(
-            line_path(&pts, cfg.curve),
-            None,
-            Some(stroke.clone()),
-        ))];
-        draw_mark(e.arrow_end, tip_end, dir_end, &stroke, thick, &mut items);
-        draw_mark(
-            e.arrow_start,
-            tip_start,
-            dir_start,
-            &stroke,
-            thick,
-            &mut items,
-        );
+        let items = edge_items(e, pts, &stroke, thick, cfg.curve);
         out.push(Item::Group(Group {
             role: Role::Edge,
             id: e.id.clone(),
