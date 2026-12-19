@@ -8,13 +8,14 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
+use crate::data::{Data, TWICE};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    AgentFlow, Architecture, Blocks, C4, ClassDiagram, Cynefin, Diagram, Document, Er, EventModel,
-    FORMAT_VERSION, Flowchart, Gantt, GitGraph, Ishikawa, Journey, KINDS, Kanban, Meta, Mindmap,
-    Packet, Pie, Quadrant, Radar, Railroad, Requirements, Sankey, Sequence, StateDiagram, Timeline,
-    TreeView, Treemap, Venn, Wardley, XyChart,
+    AgentFlow, Architecture, Blocks, C4, ClassDiagram, Cynefin, DataTree, Diagram, Document, Er,
+    EventModel, FORMAT_VERSION, Flowchart, Gantt, GitGraph, Ishikawa, Journey, KINDS, Kanban, Meta,
+    Mindmap, Packet, Pie, Quadrant, Radar, Railroad, Requirements, Sankey, Sequence, StateDiagram,
+    Timeline, TreeView, Treemap, Venn, Wardley, XyChart,
 };
 use crate::validate;
 
@@ -114,92 +115,11 @@ fn pointer(path: &serde_path_to_error::Path) -> String {
     out
 }
 
-fn decode<T: DeserializeOwned>(value: Value) -> Result<T> {
+fn decode<T: DeserializeOwned>(value: Data) -> Result<T> {
     serde_path_to_error::deserialize::<_, T>(value).map_err(|e| {
         let path = pointer(e.path());
         Error::input(problem_from(&path, &e.inner().to_string()))
     })
-}
-
-/// How the message about a key that is written twice starts.
-const TWICE: &str = "the key ";
-
-/// A JSON value read strictly: an object that holds a key twice is an error.
-/// The plain reader would silently keep the last one, and two readers of the
-/// same text could then see two different diagrams.
-struct Tree(Value);
-
-impl<'de> serde::Deserialize<'de> for Tree {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        struct V;
-        impl<'de> serde::de::Visitor<'de> for V {
-            type Value = Tree;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a JSON value")
-            }
-            fn visit_bool<E>(self, v: bool) -> std::result::Result<Tree, E> {
-                Ok(Tree(Value::Bool(v)))
-            }
-            fn visit_i64<E>(self, v: i64) -> std::result::Result<Tree, E> {
-                Ok(Tree(Value::from(v)))
-            }
-            fn visit_u64<E>(self, v: u64) -> std::result::Result<Tree, E> {
-                Ok(Tree(Value::from(v)))
-            }
-            fn visit_f64<E>(self, v: f64) -> std::result::Result<Tree, E> {
-                Ok(Tree(Value::from(v)))
-            }
-            fn visit_str<E>(self, v: &str) -> std::result::Result<Tree, E> {
-                Ok(Tree(Value::String(v.to_string())))
-            }
-            fn visit_string<E>(self, v: String) -> std::result::Result<Tree, E> {
-                Ok(Tree(Value::String(v)))
-            }
-            fn visit_unit<E>(self) -> std::result::Result<Tree, E> {
-                Ok(Tree(Value::Null))
-            }
-            fn visit_seq<A: serde::de::SeqAccess<'de>>(
-                self,
-                mut a: A,
-            ) -> std::result::Result<Tree, A::Error> {
-                let mut out = Vec::new();
-                while let Some(Tree(v)) = a.next_element()? {
-                    out.push(v);
-                }
-                Ok(Tree(Value::Array(out)))
-            }
-            fn visit_map<A: serde::de::MapAccess<'de>>(
-                self,
-                mut a: A,
-            ) -> std::result::Result<Tree, A::Error> {
-                let mut out = Map::new();
-                while let Some(key) = a.next_key::<String>()? {
-                    if out.contains_key(&key) {
-                        let shown: String = key.chars().take(40).collect();
-                        return Err(serde::de::Error::custom(format!(
-                            "{TWICE}\"{shown}\" is written twice in one object"
-                        )));
-                    }
-                    let Tree(v) = a.next_value()?;
-                    out.insert(key, v);
-                }
-                Ok(Tree(Value::Object(out)))
-            }
-        }
-        d.deserialize_any(V)
-    }
-}
-
-/// How deep arrays and objects are nested.
-fn depth(v: &Value) -> usize {
-    // serde_json itself refuses text nested deeper than 128, so this cannot
-    // run away.
-    match v {
-        Value::Array(a) => 1 + a.iter().map(depth).max().unwrap_or(0),
-        Value::Object(o) => 1 + o.values().map(depth).max().unwrap_or(0),
-        _ => 0,
-    }
 }
 
 /// Reads a diagram from JSON and checks it.
@@ -211,50 +131,55 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
     )?;
     // A byte order mark in front of the text is not part of it.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let value = serde_json::from_str::<Tree>(text)
-        .map_err(|e| {
-            // The JSON reader has a nesting limit of its own, far above ours.
-            let said = e.to_string();
-            if said.starts_with("recursion limit exceeded") {
-                return Error::limit("the nesting of the input", limits.max_depth * 3 + 8);
-            }
-            // The reader ends its message with the place, which is given
-            // apart here. Exactly that ending is cut, nothing that only
-            // looks like it.
-            let place = format!(" at line {} column {}", e.line(), e.column());
-            let said = shown(said.strip_suffix(place.as_str()).unwrap_or(&said), 300);
-            let said = said.as_str();
-            let message = if said.starts_with(TWICE) {
-                said.to_string()
-            } else {
-                format!("this is not valid JSON: {said}")
-            };
-            let mut p = Problem::at(e.line(), e.column(), message);
-            if said.starts_with(TWICE) {
-                p = p.hint("write every key of an object once");
-            }
-            Error::input(p)
-        })?
-        .0;
+    let value = serde_json::from_str::<Data>(text).map_err(|e| {
+        // The JSON reader has a nesting limit of its own, far above ours.
+        let said = e.to_string();
+        if said.starts_with("recursion limit exceeded") {
+            return Error::limit("the nesting of the input", limits.max_depth * 3 + 8);
+        }
+        // The reader ends its message with the place, which is given
+        // apart here. Exactly that ending is cut, nothing that only
+        // looks like it.
+        let place = format!(" at line {} column {}", e.line(), e.column());
+        let said = shown(said.strip_suffix(place.as_str()).unwrap_or(&said), 300);
+        let said = said.as_str();
+        let message = if said.starts_with(TWICE) {
+            said.to_string()
+        } else {
+            format!("this is not valid JSON: {said}")
+        };
+        let mut p = Problem::at(e.line(), e.column(), message);
+        if said.starts_with(TWICE) {
+            p = p.hint("write every key of an object once");
+        }
+        Error::input(p)
+    })?;
     // Sequence blocks nest three JSON levels for each level of the diagram.
     Limits::check(
         "the nesting of the input",
-        depth(&value),
+        value.depth(),
         limits.max_depth * 3 + 8,
     )?;
-    let Value::Object(mut map) = value else {
+    let Data::Object(mut map) = value else {
         return Err(Error::input(
             Problem::at_path("", "a diagram is a JSON object")
                 .hint("start with {\"iteru\": 1, \"kind\": \"flowchart\", ...}"),
         ));
     };
-    match map.remove("iteru") {
-        Some(Value::Number(n)) if n.as_u64() == Some(u64::from(FORMAT_VERSION)) => {}
+    let mut take = |key: &str| {
+        let at = map.iter().position(|(k, _)| k == key)?;
+        Some(map.remove(at).1)
+    };
+    match take("iteru") {
+        Some(Data::Number(n)) if n.as_u64() == Some(u64::from(FORMAT_VERSION)) => {}
         Some(other) => {
             return Err(Error::input(
                 Problem::at_path(
                     "/iteru",
-                    format!("this build reads format version {FORMAT_VERSION}, not {other}"),
+                    format!(
+                        "this build reads format version {FORMAT_VERSION}, not {}",
+                        shown(&Value::from(other).to_string(), 40)
+                    ),
                 )
                 .hint(format!("write \"iteru\": {FORMAT_VERSION}")),
             ));
@@ -266,8 +191,8 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
             ));
         }
     }
-    let kind = match map.remove("kind") {
-        Some(Value::String(s)) => s,
+    let kind = match take("kind") {
+        Some(Data::Text(s)) => s,
         Some(_) => {
             return Err(Error::input(Problem::at_path(
                 "/kind",
@@ -281,14 +206,14 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
             ));
         }
     };
-    let mut meta_map = Map::new();
+    let mut about = Vec::new();
     for key in &ENVELOPE[2..] {
-        if let Some(v) = map.remove(*key) {
-            meta_map.insert((*key).to_string(), v);
+        if let Some(v) = take(key) {
+            about.push(((*key).to_string(), v));
         }
     }
-    let meta: Meta = decode(Value::Object(meta_map))?;
-    let rest = Value::Object(map);
+    let meta: Meta = decode(Data::Object(about))?;
+    let rest = Data::Object(map);
     let diagram = match kind.as_str() {
         "flowchart" => Diagram::Flowchart(decode::<Flowchart>(rest)?),
         "sequence" => Diagram::Sequence(decode::<Sequence>(rest)?),
@@ -310,6 +235,7 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         "gitgraph" => Diagram::GitGraph(decode::<GitGraph>(rest)?),
         "requirement" => Diagram::Requirement(decode::<Requirements>(rest)?),
         "c4" => Diagram::C4(decode::<C4>(rest)?),
+        "data" => Diagram::Data(decode::<DataTree>(rest)?),
         "agentflow" => Diagram::AgentFlow(decode::<AgentFlow>(rest)?),
         "swimlane" => Diagram::Swimlane(decode::<Flowchart>(rest)?),
         "railroad" => Diagram::Railroad(decode::<Railroad>(rest)?),
@@ -382,6 +308,7 @@ pub fn to_json(doc: &Document) -> String {
         Diagram::GitGraph(d) => write(doc, d),
         Diagram::Requirement(d) => write(doc, d),
         Diagram::C4(d) => write(doc, d),
+        Diagram::Data(d) => write(doc, d),
         Diagram::AgentFlow(d) => write(doc, d),
         Diagram::Swimlane(d) => write(doc, d),
         Diagram::Railroad(d) => write(doc, d),
@@ -460,6 +387,7 @@ pub fn schema() -> String {
         kind_schema::<GitGraph>("gitgraph", &mut defs),
         kind_schema::<Requirements>("requirement", &mut defs),
         kind_schema::<C4>("c4", &mut defs),
+        kind_schema::<DataTree>("data", &mut defs),
         kind_schema::<AgentFlow>("agentflow", &mut defs),
         kind_schema::<Flowchart>("swimlane", &mut defs),
         kind_schema::<Railroad>("railroad", &mut defs),

@@ -74,7 +74,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Cynefin: the five domains with their entries, transitions with texts
 - [x] Event modeling: frames in lanes, namespaces, data in frames and in blocks, edges as written or by what can be the cause
 - [x] Ishikawa (fishbone): causes of causes to any depth, bones above and below the spine
-- [ ] JSON and YAML as a diagram
+- [x] Data from JSON and YAML as linked cards: paths, folding, styles, four directions
 - [x] Railroad diagram: EBNF (W3C and ISO), ABNF, PEG and calls, long rules in several rows
 - [x] Swimlanes: a flowchart in lanes, level or upright, with frames in lanes
 - [x] Tree view: set in or drawn with lines, descriptions, highlights, icons for files and folders

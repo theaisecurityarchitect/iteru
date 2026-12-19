@@ -14,6 +14,7 @@ mod block;
 mod c4;
 mod class;
 mod cynefin;
+mod data;
 pub mod draw;
 mod er;
 mod eventmodeling;
@@ -74,6 +75,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Railroad(d) => railroad::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Swimlane(d) => flowchart::draw_lanes(d, &cfg, limits, &deadline)?,
         Diagram::AgentFlow(d) => agentflow::draw(d, &cfg, limits, &deadline)?,
+        Diagram::Data(d) => data::draw(d, &cfg, &doc.meta.config, limits, &deadline)?,
         Diagram::C4(d) => c4::draw(d, &cfg, &doc.meta.config, limits, &deadline)?,
         Diagram::Requirement(r) => requirement::draw(r, &cfg, limits, &deadline)?,
         Diagram::GitGraph(g) => gitgraph::draw(g, &cfg, &doc.meta.config, &deadline)?,

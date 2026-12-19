@@ -39,6 +39,7 @@ const RAILROAD: &str = include_str!("fixtures/railroad.mmd");
 const SWIMLANE: &str = include_str!("fixtures/swimlane.mmd");
 const AGENTFLOW: &str = include_str!("fixtures/agentflow.mmd");
 const ZENUML: &str = include_str!("fixtures/zenuml.mmd");
+const DATA: &str = include_str!("fixtures/data.mmd");
 const C4: &str = include_str!("fixtures/c4.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
@@ -64,6 +65,7 @@ const ALL: &[(&str, &str)] = &[
     ("gitgraph", GITGRAPH),
     ("requirement", REQUIREMENT),
     ("c4", C4),
+    ("data", DATA),
     ("zenuml", ZENUML),
     ("agentflow", AGENTFLOW),
     ("swimlane", SWIMLANE),
@@ -2960,4 +2962,102 @@ fn zenuml_gives_a_sequence_diagram() {
     );
     assert_eq!(a.to_svg(), b.to_svg());
     assert!(a.to_png(1.0, &limits).is_ok());
+}
+
+#[test]
+fn data_shows_what_was_written() {
+    let scene = sound(
+        DATA,
+        &[
+            "The settings of a shop",
+            "database",
+            "5432",
+            "regions[0]",
+            "25.5",
+            "null",
+            "{}",
+            "[]",
+            "\"\"",
+        ],
+    );
+    let boxes = boxes_of(&scene, Role::Node);
+    let names: Vec<&str> = boxes.iter().map(|(n, _)| n.as_str()).collect();
+    // One card for each list and object, in the order of the text; what is
+    // collapsed has none.
+    assert_eq!(
+        names,
+        [
+            "$",
+            "database",
+            "database.pool",
+            "retry",
+            "retry.waits",
+            "regions",
+            "regions[0]",
+            "regions[0].zones"
+        ]
+    );
+    for (i, (a, p)) in boxes.iter().enumerate() {
+        for (b, q) in &boxes[i + 1..] {
+            assert!(apart(*p, *q), "{a} {b}");
+        }
+    }
+    let mut edges = Vec::new();
+    groups(&scene.items, Role::Edge, &mut edges);
+    assert_eq!(edges.len(), boxes.len() - 1);
+    // The same data as YAML gives the same picture, but for the path.
+    let yaml = "yaml\nb: {z: 1, a: [x, true]}\na:\n  - k: 1.5\n  - ~";
+    let json = "json\n{\"b\":{\"z\":1,\"a\":[\"x\",true]},\"a\":[{\"k\":1.5},null]}";
+    assert_eq!(scene_of(yaml).to_svg(), scene_of(json).to_svg());
+    // All directions keep the cards apart and start at the data.
+    for (dir, first) in [("LR", 0), ("RL", 1), ("TB", 2), ("BT", 3)] {
+        let scene = scene_of(&DATA.replace("direction LR", &format!("direction {dir}")));
+        let boxes = boxes_of(&scene, Role::Node);
+        for (i, (a, p)) in boxes.iter().enumerate() {
+            for (b, q) in &boxes[i + 1..] {
+                assert!(apart(*p, *q), "{dir} {a} {b}");
+            }
+        }
+        let (root, next) = (boxes[0].1, boxes[1].1);
+        assert!(match first {
+            0 => root.x + root.w < next.x,
+            1 => next.x + next.w < root.x,
+            2 => root.y + root.h < next.y,
+            _ => next.y + next.h < root.y,
+        });
+    }
+}
+
+#[test]
+fn data_folds_to_a_depth() {
+    let names = |src: &str| -> Vec<String> {
+        boxes_of(&scene_of(src), Role::Node)
+            .into_iter()
+            .map(|b| b.0)
+            .collect()
+    };
+    let body = "{\"a\":{\"b\":{\"c\":{\"d\":1}}},\"e f\":[[2]]}";
+    let deep = |config: &str, lines: &str| names(&format!("{config}json\n{lines}{body}"));
+    assert_eq!(
+        deep("", ""),
+        ["$", "a", "a.b", "a.b.c", "[\"e f\"]", "[\"e f\"][0]"]
+    );
+    let two = "---\nconfig:\n  json:\n    collapseDepth: 2\n---\n";
+    assert_eq!(deep(two, ""), ["$", "a", "[\"e f\"]"]);
+    assert_eq!(
+        deep(two, "a.b@{ view: expanded }\n"),
+        ["$", "a", "a.b", "[\"e f\"]"]
+    );
+    assert_eq!(deep("", "$@{ view: collapsed }\n"), ["$"]);
+    assert_eq!(names("json\n\"only\""), ["$"]);
+    assert_eq!(names("yaml\n[]"), ["$"]);
+}
+
+#[test]
+fn data_keeps_the_order_of_its_keys_in_json() {
+    let text = r#"{"iteru":1,"kind":"data","data":{"z":1,"b":{"y":0,"a":2},"c":[]}}"#;
+    let doc = iteru::from_json(text, &Limits::default()).unwrap();
+    let out = doc.to_json();
+    let at = |k: &str| out.find(k).unwrap();
+    assert!(at("\"z\"") < at("\"b\"") && at("\"y\"") < at("\"a\"") && at("\"a\"") < at("\"c\""));
 }

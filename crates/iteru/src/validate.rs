@@ -985,6 +985,66 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn data(&mut self, d: &crate::model::DataTree) -> Result<()> {
+        use crate::data::{Data, read_path};
+        let l = self.limits;
+        Limits::check("the nesting of the data", d.data.depth(), l.max_depth)?;
+        Limits::check("the number of entries", d.entries.len(), l.max_nodes)?;
+        Limits::check("the number of classes", d.classes.len(), l.max_nodes)?;
+        let (mut lists, mut values) = (0, 0);
+        let mut todo = vec![&d.data];
+        while let Some(v) = todo.pop() {
+            values += 1;
+            Limits::check(
+                "the number of values",
+                values,
+                l.max_nodes.saturating_mul(10),
+            )?;
+            match v {
+                Data::Text(t) => self.label("/data", t)?,
+                Data::List(a) => todo.extend(a),
+                Data::Object(o) => {
+                    for (k, v) in o {
+                        self.label("/data", k)?;
+                        todo.push(v);
+                    }
+                }
+                _ => {}
+            }
+            lists += usize::from(v.parts().is_some_and(|n| n > 0));
+            Limits::check("the number of lists and objects", lists, l.max_nodes)?;
+        }
+        for (i, e) in d.entries.iter().enumerate() {
+            let path = format!("/entries/{i}");
+            self.label(&format!("{path}/path"), &e.path)?;
+            let steps = read_path(&e.path).filter(|(_, rest)| rest.trim().is_empty());
+            let at = steps.as_ref().and_then(|(s, _)| d.data.find(s));
+            if steps.is_none() {
+                self.problem(
+                    format!("{path}/path"),
+                    format!("cannot read the path \"{}\"", short(&e.path)),
+                    Some("write it like jobs.build, regions[0], [\"a key\"] or $".into()),
+                );
+            } else if at.is_none() {
+                self.problem(
+                    format!("{path}/path"),
+                    format!("there is nothing at \"{}\" in the data", short(&e.path)),
+                    Some("a path names the keys from the outside in: jobs.build.steps[0]".into()),
+                );
+            }
+            Limits::check("the number of classes of one entry", e.classes.len(), 32)?;
+            for (j, class) in e.classes.iter().enumerate() {
+                self.id(&format!("{path}/classes/{j}"), class);
+            }
+            self.style(&format!("{path}/style"), &e.style);
+        }
+        for (name, st) in &d.classes {
+            self.id(&format!("/classes/{name}"), name);
+            self.style(&format!("/classes/{name}"), st);
+        }
+        Ok(())
+    }
+
     fn c4(&mut self, d: &crate::model::C4) -> Result<()> {
         let l = self.limits;
         Limits::check(
@@ -2475,6 +2535,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::GitGraph(g) => c.gitgraph(g, &doc.meta.config)?,
         Diagram::Requirement(r) => c.requirement(r)?,
         Diagram::C4(d) => c.c4(d)?,
+        Diagram::Data(d) => c.data(d)?,
         Diagram::AgentFlow(d) => c.agentflow(d)?,
         Diagram::Swimlane(d) => c.swimlane(d)?,
         Diagram::Railroad(d) => c.railroad(d)?,

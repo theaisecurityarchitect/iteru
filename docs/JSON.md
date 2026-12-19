@@ -10,7 +10,7 @@ The rules are the same everywhere:
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
   `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
   `kanban`, `treemap`, `sankey`, `mindmap`,
-  `gitgraph`, `requirement`, `c4`, `block`, `architecture`, `treeview`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley`, `railroad`, `swimlane` or `agentflow`.
+  `gitgraph`, `requirement`, `c4`, `block`, `architecture`, `treeview`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley`, `railroad`, `swimlane`, `agentflow` or `data`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -36,7 +36,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block`, `architecture`, `treeView`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley` and `railroad`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block`, `architecture`, `treeView`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley`, `railroad` and `json`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -1323,6 +1323,37 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - From Mermaid text, `agentflow` or `agentflow-beta` starts the diagram, with
   `id["Text"]@{ shape: tool }`, `flow id["Text"]` … `end`, `global` … `end`,
   `connector id["Text"]` and `id@{ view: "collapsed" }`.
+
+## Data
+
+```json
+{
+  "iteru": 1,
+  "kind": "data",
+  "data": {
+    "name": "shop",
+    "database": {"host": "db", "port": 5432},
+    "regions": [{"id": "eu"}, {"id": "us"}]
+  },
+  "entries": [
+    {"path": "database.port", "style": {"fill": "lightyellow"}},
+    {"path": "regions[1]", "view": "collapsed"}
+  ]
+}
+```
+
+- `data` is any JSON value. Each list and object that holds something is a
+  card, with a link from the line it belongs to. Keys keep their order.
+- `entries` say how parts are shown. `path` names the keys from the outside
+  in: `database.port`, `regions[0]`, `["a key with spaces"]`, or `$` for all.
+  `view` is `collapsed` or `expanded`; `classes` and `style` colour a card or
+  a line.
+- `collapse_depth` collapses what lies deeper, unless an entry expands it.
+- `direction` is `LR` (default), `RL`, `TB` or `BT`.
+- From Mermaid text, `json` or `yaml` starts the diagram. Lines with
+  `direction`, `classDef`, `class`, `style` and `path@{ view: collapsed }`
+  come before the data. YAML tags (`!!str`) and keys that start with `?` are
+  refused; anchors, aliases and `<<` are followed.
 
 ## The scene
 

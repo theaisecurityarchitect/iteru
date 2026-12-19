@@ -30,6 +30,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/gitgraph.mmd"),
     include_str!("fixtures/requirement.mmd"),
     include_str!("fixtures/c4.mmd"),
+    include_str!("fixtures/data.mmd"),
     include_str!("fixtures/zenuml.mmd"),
     include_str!("fixtures/agentflow.mmd"),
     include_str!("fixtures/swimlane.mmd"),
@@ -742,6 +743,13 @@ fn mutated_diagrams_do_no_harm() {
         "try {\n",
         "@return A->B: x\n",
         "// note\n",
+        "json\n",
+        "yaml\n",
+        "a.b[0]@{ view: collapsed }\n",
+        "a: &x {b: [1, 2]}\n",
+        "- *x\n",
+        "{\"a\": [1, {\"b\": null}]}\n",
+        "k: |\n  text\n",
         "C4Context\n",
         "C4Deployment\n",
         "Person(a, \"A\")\n",
@@ -3060,5 +3068,77 @@ fn zenuml_keeps_to_the_limits() {
             &format!("zenuml\nA.b{}", piece.repeat(20_000)),
             &Limits::default(),
         );
+    }
+}
+
+#[test]
+fn data_keeps_to_the_limits() {
+    let few = Limits {
+        max_nodes: 3,
+        max_depth: 3,
+        ..Limits::default()
+    };
+    is_limit(draw("json\n[[1],[1],[1]]", &few), "lists and objects");
+    is_limit(
+        draw(&format!("json\n[{}1]", "1,".repeat(40)), &few),
+        "values",
+    );
+    is_limit(
+        draw(&format!("yaml\n[{}1]", "1,".repeat(40)), &few),
+        "values",
+    );
+    for kind in ["json", "yaml"] {
+        is_limit(draw(&format!("{kind}\n[[[[1]]]]"), &few), "nesting");
+        is_limit(
+            draw(
+                &format!("{kind}\n{}", "[".repeat(100_000)),
+                &Limits::default(),
+            ),
+            "nesting",
+        );
+    }
+    is_limit(draw("yaml\n- - - - 1", &few), "nesting");
+    all_refused(
+        "data",
+        &[
+            (
+                r#""data":{"a":1},"entries":[{"path":"b"}]"#,
+                "/entries/0/path",
+            ),
+            (
+                r#""data":{"a":1},"entries":[{"path":"a..b"}]"#,
+                "/entries/0/path",
+            ),
+            (
+                r#""data":{"a":1},"entries":[{"path":"a","view":"x"}]"#,
+                "/entries/0/view",
+            ),
+            (r#""direction":"LR""#, "data"),
+        ],
+    );
+    // Mistakes are placed where they were written.
+    for (src, line, column) in [
+        ("json\n{\n \"a\": }", 3, 7),
+        ("json\n{\"a\":1,\n\"a\":2}", 3, 3),
+        ("json\nstyle b fill:red\n{\"a\":1}", 2, 1),
+        ("json\na@{ view: x }\n{\"a\":1}", 2, 1),
+        ("json\n", 2, 1),
+        ("yaml\na: 1\n b: 2", 3, 2),
+    ] {
+        let e = iteru::from_mermaid(src, &Limits::default()).unwrap_err();
+        let p = &e.problems()[0];
+        assert_eq!((p.line, p.column), (line, column), "{src}: {e}");
+    }
+    // Long runs of one sign end in an answer, and soon.
+    for piece in [
+        "- ", "a: ", "{", "\"", "a:\n", "? ", "&a ", "*a ", "|", "|\n", "- |\n", "#", "[a, ", "a,",
+        "'", "\\", " ", "- a\n", "a\n", "\n ",
+    ] {
+        for head in ["yaml\n", "yaml\na: ", "yaml\n[", "yaml\n\"", "json\n"] {
+            let _ = survive(
+                &format!("{head}{}", piece.repeat(30_000)),
+                &Limits::default(),
+            );
+        }
     }
 }

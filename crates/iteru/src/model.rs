@@ -10,6 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::data::Data;
 use crate::error::suggest;
 use crate::geom::Color;
 
@@ -3069,6 +3070,57 @@ impl AgentFlow {
 }
 
 // ---------------------------------------------------------------------------
+// Data as a diagram
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// Whether what is in a part of the data is shown.
+    pub enum DataView {
+        /// Only how much is in it.
+        Collapsed = "collapsed",
+        /// Everything in it.
+        Expanded = "expanded",
+    }
+}
+
+/// How one part of the data is shown.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DataEntry {
+    /// Which part: `jobs.build`, `regions[0]`, `["a key"]`, or `$` for all.
+    pub path: String,
+    /// Whether what is in it is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<DataView>,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// Its own style, on top of its classes.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// Data drawn as cards: one for each list and object.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DataTree {
+    /// The way from the outside in. Left to right unless given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    /// The data itself.
+    pub data: Data,
+    /// How deep lists and objects are shown; deeper ones are collapsed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapse_depth: Option<usize>,
+    /// Views and styles of parts of the data.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<DataEntry>,
+    /// Styles by class name. The class "default" applies to every card.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Style>,
+}
+
+// ---------------------------------------------------------------------------
 // Sankey diagram
 // ---------------------------------------------------------------------------
 
@@ -3358,6 +3410,8 @@ pub enum Diagram {
     Requirement(Requirements),
     /// A C4 diagram.
     C4(C4),
+    /// Data, from JSON or YAML, as cards.
+    Data(DataTree),
     /// An agent flow.
     AgentFlow(AgentFlow),
     /// A flowchart in lanes: the outermost subgraphs lie side by side.
@@ -3404,6 +3458,7 @@ pub const KINDS: &[&str] = &[
     "gitgraph",
     "requirement",
     "c4",
+    "data",
     "agentflow",
     "swimlane",
     "railroad",
@@ -3441,6 +3496,7 @@ impl Diagram {
             Self::GitGraph(_) => "gitgraph",
             Self::Requirement(_) => "requirement",
             Self::C4(_) => "c4",
+            Self::Data(_) => "data",
             Self::AgentFlow(_) => "agentflow",
             Self::Swimlane(_) => "swimlane",
             Self::Railroad(_) => "railroad",
