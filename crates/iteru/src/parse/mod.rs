@@ -15,10 +15,12 @@ mod architecture;
 mod block;
 mod c4;
 mod class;
+mod cynefin;
 mod er;
 mod flowchart;
 mod gantt;
 mod gitgraph;
+mod ishikawa;
 mod journey;
 mod kanban;
 mod mindmap;
@@ -32,6 +34,8 @@ mod sequence;
 mod state;
 mod timeline;
 mod treemap;
+mod treeview;
+mod venn;
 mod xychart;
 
 pub(crate) use state::MAX_REGIONS;
@@ -661,6 +665,8 @@ fn in_words(path: &str, doc: &Document) -> String {
                     && matches!(doc.diagram, crate::model::Diagram::Mindmap(_))
                 {
                     "branch".to_string()
+                } else if matches!(doc.diagram, crate::model::Diagram::TreeView(_)) {
+                    "line".to_string()
                 } else if name == "children"
                     || (name == "nodes" && matches!(doc.diagram, crate::model::Diagram::Treemap(_)))
                 {
@@ -674,7 +680,8 @@ fn in_words(path: &str, doc: &Document) -> String {
                 }
                 .replace('_', " ");
                 // The parts of a tree are found by their text.
-                let keys: &[&str] = if matches!(one.as_str(), "part" | "branch") {
+                let keys: &[&str] = if matches!(one.as_str(), "part" | "branch" | "line" | "cause")
+                {
                     &["label"]
                 } else {
                     &["id", "name"]
@@ -743,6 +750,9 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("journey", Some("journey")),
     ("gitGraph", Some("gitgraph")),
     ("requirementDiagram", Some("requirement")),
+    ("treeView", Some("treeview")),
+    ("venn", Some("venn")),
+    ("cynefin", Some("cynefin")),
     ("C4Context", Some("c4")),
     ("C4Container", Some("c4")),
     ("C4Component", Some("c4")),
@@ -761,15 +771,15 @@ const HEADERS: &[(&str, Option<&str>)] = &[
     ("treemap", Some("treemap")),
     ("treemap-beta", Some("treemap")),
     ("zenuml", None),
-    ("venn-beta", None),
-    ("ishikawa", None),
-    ("ishikawa-beta", None),
-    ("treeView-beta", None),
+    ("venn-beta", Some("venn")),
+    ("ishikawa", Some("ishikawa")),
+    ("ishikawa-beta", Some("ishikawa")),
+    ("treeView-beta", Some("treeview")),
     ("wardley-beta", None),
     ("railroad-beta", None),
     ("usecase", None),
     ("swimlane", None),
-    ("cynefin-beta", None),
+    ("cynefin-beta", Some("cynefin")),
     ("eventmodeling", None),
     ("agentflow", None),
     ("info", None),
@@ -812,6 +822,10 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
         Some((_, Some("packet"))) => packet::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("kanban"))) => kanban::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("c4"))) => c4::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("cynefin"))) => cynefin::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("venn"))) => venn::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("ishikawa"))) => ishikawa::parse(&mut c, &mut meta, limits, &mut marks)?,
+        Some((_, Some("treeview"))) => treeview::parse(&mut c, &mut meta, limits, &mut marks)?,
         Some((_, Some("architecture"))) => {
             architecture::parse(&mut c, &mut meta, limits, &mut marks)?
         }
@@ -827,7 +841,7 @@ pub fn parse(src: &str, limits: &Limits) -> Result<Document> {
             return Err(Error::input(
                 c.problem(format!("Iteru does not draw \"{name}\" diagrams yet"))
                     .hint(
-                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block, architecture and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
+                        "this build draws flowchart, sequenceDiagram, erDiagram, classDiagram, stateDiagram, pie, gantt, xychart, quadrantChart, radar-beta, timeline, journey, packet, kanban, treemap, sankey, mindmap, gitGraph, requirementDiagram, block, architecture, treeView, ishikawa, venn, cynefin and the C4 kinds (C4Context, C4Container, C4Component, C4Dynamic, C4Deployment)",
                     ),
             ));
         }

@@ -591,6 +591,161 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn treeview(&mut self, d: &crate::model::TreeView) -> Result<()> {
+        let mut count = 0usize;
+        let mut todo: Vec<(&crate::model::TreeEntry, String, usize)> = Vec::new();
+        for (i, n) in d.nodes.iter().enumerate().rev() {
+            todo.push((n, format!("/nodes/{i}"), 1));
+        }
+        while let Some((n, path, depth)) = todo.pop() {
+            count += 1;
+            Limits::check("the number of lines", count, self.limits.max_nodes)?;
+            Limits::check("the nesting of lines", depth, self.limits.max_depth)?;
+            self.label(&format!("{path}/label"), &n.label)?;
+            self.opt_label(&format!("{path}/description"), n.description.as_ref())?;
+            self.opt_label(&format!("{path}/icon"), n.icon.as_ref())?;
+            Limits::check("the number of classes of a line", n.classes.len(), 32)?;
+            for (j, class) in n.classes.iter().enumerate() {
+                self.id(&format!("{path}/classes/{j}"), class);
+            }
+            for (i, c) in n.children.iter().enumerate().rev() {
+                todo.push((c, format!("{path}/children/{i}"), depth + 1));
+            }
+        }
+        Ok(())
+    }
+
+    fn ishikawa(&mut self, d: &crate::model::Ishikawa) -> Result<()> {
+        self.label("/problem", &d.problem)?;
+        let mut count = 0usize;
+        let mut todo: Vec<(&crate::model::Cause, String, usize)> = Vec::new();
+        for (i, n) in d.causes.iter().enumerate().rev() {
+            todo.push((n, format!("/causes/{i}"), 1));
+        }
+        while let Some((n, path, depth)) = todo.pop() {
+            count += 1;
+            Limits::check("the number of causes", count, self.limits.max_nodes)?;
+            Limits::check("the nesting of causes", depth, self.limits.max_depth)?;
+            self.label(&format!("{path}/label"), &n.label)?;
+            for (i, c) in n.causes.iter().enumerate().rev() {
+                todo.push((c, format!("{path}/causes/{i}"), depth + 1));
+            }
+        }
+        Ok(())
+    }
+
+    fn venn(&mut self, d: &crate::model::Venn) -> Result<()> {
+        let l = self.limits;
+        Limits::check(
+            "the number of sets",
+            d.sets.len(),
+            MAX_VENN_SETS.min(l.max_nodes),
+        )?;
+        Limits::check(
+            "the number of unions",
+            d.unions.len(),
+            l.max_nodes.min(1000),
+        )?;
+        let mut names: HashSet<&str> = HashSet::new();
+        let mut texts = 0usize;
+        let sizes = |c: &mut Self, path: &str, size: Option<f64>| {
+            if size.is_some_and(|s| !(s > 0.0 && s <= MAX_SLICE_VALUE)) {
+                c.problem(
+                    format!("{path}/size"),
+                    "a size is a number above 0".into(),
+                    None,
+                );
+            }
+        };
+        for (i, s) in d.sets.iter().enumerate() {
+            let path = format!("/sets/{i}");
+            self.id(&format!("{path}/id"), &s.id);
+            if !names.insert(&s.id) {
+                self.problem(
+                    format!("{path}/id"),
+                    format!("the name \"{}\" is used twice", short(&s.id)),
+                    None,
+                );
+            }
+            self.opt_label(&format!("{path}/label"), s.label.as_ref())?;
+            self.style(&format!("{path}/style"), &s.style);
+            sizes(self, &path, s.size);
+        }
+        for (i, u) in d.unions.iter().enumerate() {
+            let path = format!("/unions/{i}");
+            Limits::check("the number of sets of a union", u.sets.len(), MAX_VENN_SETS)?;
+            if u.sets.len() < 2 {
+                self.problem(
+                    format!("{path}/sets"),
+                    "a union names at least two sets".into(),
+                    None,
+                );
+            }
+            let mut seen: HashSet<&str> = HashSet::new();
+            for (j, s) in u.sets.iter().enumerate() {
+                let path = format!("{path}/sets/{j}");
+                if !names.contains(s.as_str()) {
+                    self.unknown(path, "set", s, &names);
+                } else if !seen.insert(s) {
+                    self.problem(path, format!("\"{}\" is there twice", short(s)), None);
+                }
+            }
+            self.opt_label(&format!("{path}/label"), u.label.as_ref())?;
+            self.style(&format!("{path}/style"), &u.style);
+            sizes(self, &path, u.size);
+        }
+        let all = (d.sets.iter().enumerate())
+            .map(|(i, s)| (format!("/sets/{i}"), &s.texts))
+            .chain((d.unions.iter().enumerate()).map(|(i, u)| (format!("/unions/{i}"), &u.texts)));
+        for (path, list) in all {
+            texts += list.len();
+            Limits::check("the number of texts", texts, l.max_nodes)?;
+            for (i, t) in list.iter().enumerate() {
+                self.id(&format!("{path}/texts/{i}/id"), &t.id);
+                self.opt_label(&format!("{path}/texts/{i}/label"), t.label.as_ref())?;
+                self.style(&format!("{path}/texts/{i}/style"), &t.style);
+            }
+        }
+        Ok(())
+    }
+
+    fn cynefin(&mut self, d: &crate::model::Cynefin) -> Result<()> {
+        let l = self.limits;
+        let lists = [
+            ("complex", &d.complex),
+            ("complicated", &d.complicated),
+            ("clear", &d.clear),
+            ("chaotic", &d.chaotic),
+            ("confusion", &d.confusion),
+        ];
+        Limits::check(
+            "the number of entries",
+            lists.iter().map(|(_, v)| v.len()).sum(),
+            l.max_nodes,
+        )?;
+        for (name, list) in lists {
+            for (i, t) in list.iter().enumerate() {
+                self.label(&format!("/{name}/{i}"), t)?;
+            }
+        }
+        Limits::check(
+            "the number of transitions",
+            d.transitions.len(),
+            l.max_edges.min(100),
+        )?;
+        for (i, t) in d.transitions.iter().enumerate() {
+            self.opt_label(&format!("/transitions/{i}/label"), t.label.as_ref())?;
+            if t.from == t.to {
+                self.problem(
+                    format!("/transitions/{i}"),
+                    "a transition leads from one domain to another".into(),
+                    None,
+                );
+            }
+        }
+        Ok(())
+    }
+
     fn c4(&mut self, d: &crate::model::C4) -> Result<()> {
         let l = self.limits;
         Limits::check(
@@ -2038,6 +2193,9 @@ impl Checker<'_> {
     }
 }
 
+/// The most sets of a Venn diagram. More circles say nothing to anyone.
+const MAX_VENN_SETS: usize = 24;
+
 /// The largest value a slice of a pie chart may have.
 pub const MAX_SLICE_VALUE: f64 = 1e15;
 
@@ -2078,6 +2236,10 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::GitGraph(g) => c.gitgraph(g, &doc.meta.config)?,
         Diagram::Requirement(r) => c.requirement(r)?,
         Diagram::C4(d) => c.c4(d)?,
+        Diagram::Cynefin(d) => c.cynefin(d)?,
+        Diagram::Venn(d) => c.venn(d)?,
+        Diagram::Ishikawa(d) => c.ishikawa(d)?,
+        Diagram::TreeView(d) => c.treeview(d)?,
         Diagram::Architecture(d) => c.architecture(d)?,
         Diagram::Blocks(d) => c.block(d)?,
         Diagram::Gantt(g) => {

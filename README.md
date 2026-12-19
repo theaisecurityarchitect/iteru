@@ -20,7 +20,8 @@ Iteru draws flowcharts, sequence diagrams, entity relationship diagrams,
 class diagrams, state diagrams, pie charts, Gantt charts, XY charts,
 quadrant charts, radar charts, timelines, user journeys, packet diagrams,
 kanban boards, treemaps, sankey diagrams, mind maps, git graphs,
-requirement diagrams, C4 diagrams, block diagrams and architecture diagrams.
+requirement diagrams, C4 diagrams, block diagrams, architecture diagrams,
+tree views, Ishikawa diagrams, Venn diagrams and Cynefin diagrams.
 The other kinds follow; what works is ticked in the
 [roadmap](docs/ROADMAP.md).
 

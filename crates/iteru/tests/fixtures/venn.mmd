@@ -1,0 +1,13 @@
+venn
+  title "Team overlap"
+  set A["Frontend"]:20
+    text A1["React"]
+    text A2["Design Systems"]
+  set B["Backend"]:12
+    text B1["API"]
+  set C["Operations"]
+  union A,B["Shared"]:4
+    text AB1["OpenAPI"]
+  union A,B,C["Innovation"]
+  style A,B fill:#ffdd55,fill-opacity:0.6
+  style A1 color:red

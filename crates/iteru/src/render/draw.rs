@@ -573,7 +573,7 @@ pub fn text_box(
 }
 
 /// A text, as large as asked for if it fits into `w` by `h`:
-/// on one line, else broken into lines, else smaller on one line.
+/// on one line, else broken between words into lines, else smaller.
 pub fn fitted(text: &str, size: f64, ink: Color, w: f64, h: f64) -> crate::text::TextBlock {
     let rich = crate::text::RichText::parse(text, false);
     let style = crate::text::TextStyle::new(size, ink);
@@ -581,10 +581,31 @@ pub fn fitted(text: &str, size: f64, ink: Color, w: f64, h: f64) -> crate::text:
     if one.width <= w && one.height <= h {
         return one;
     }
+    // Lines break between words: the longest one says how large it can be.
+    let longest = rich
+        .lines
+        .iter()
+        .flatten()
+        .flat_map(|span| {
+            let mut look = crate::text::TextStyle::new(size, ink);
+            look.bold = span.bold;
+            look.italic = span.italic;
+            span.text
+                .split_whitespace()
+                .map(move |word| crate::text::TextBlock::simple(word, &look).width)
+        })
+        .fold(0.0, f64::max);
+    let size = if longest > w {
+        size * w / longest * 0.98
+    } else {
+        size
+    };
+    let style = crate::text::TextStyle::new(size.max(4.0), ink);
     let broken = crate::text::TextBlock::layout(&rich, &style, Some(w));
     if broken.width <= w && broken.height <= h {
         return broken;
     }
+    let one = crate::text::TextBlock::layout(&rich, &style, None);
     let scale = (w / one.width.max(1.0))
         .min(h / one.height.max(1.0))
         .min(1.0);

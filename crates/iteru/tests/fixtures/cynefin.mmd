@@ -1,0 +1,34 @@
+cynefin
+  title Incident Response
+
+  complex
+    "Investigate root cause"
+    "Run chaos experiment"
+    "New feature discovery"
+    "Market research"
+
+  complicated
+    "Analyze performance data"
+    "Expert review needed"
+
+  clear
+    "Restart service"
+    "Apply known fix"
+
+  chaotic
+    "Page on-call immediately"
+    "Crisis management"
+
+  confusion
+    "Unknown failure mode"
+    "a"
+    "b"
+    "c"
+
+  complex --> complicated : "Pattern identified"
+  complicated --> clear : "Best practice codified"
+  clear --> chaotic : "Complacency"
+  chaotic --> complex : "Stabilized"
+  complicated --> complex
+  confusion --> clear : "sorted"
+  complex --> clear

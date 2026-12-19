@@ -12,11 +12,13 @@ mod architecture;
 mod block;
 mod c4;
 mod class;
+mod cynefin;
 pub mod draw;
 mod er;
 mod flowchart;
 mod gantt;
 mod gitgraph;
+mod ishikawa;
 mod journey;
 mod kanban;
 mod mindmap;
@@ -30,6 +32,8 @@ mod sequence;
 mod state;
 mod timeline;
 mod treemap;
+mod treeview;
+mod venn;
 mod xychart;
 
 /// Draws a diagram.
@@ -56,6 +60,10 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Mindmap(m) => mindmap::draw(m, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Blocks(d) => block::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Architecture(d) => architecture::draw(d, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::TreeView(d) => treeview::draw(d, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Ishikawa(d) => ishikawa::draw(d, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Venn(d) => venn::draw(d, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::Cynefin(d) => cynefin::draw(d, &cfg, &doc.meta.config, &deadline)?,
         Diagram::C4(d) => c4::draw(d, &cfg, &doc.meta.config, limits, &deadline)?,
         Diagram::Requirement(r) => requirement::draw(r, &cfg, limits, &deadline)?,
         Diagram::GitGraph(g) => gitgraph::draw(g, &cfg, &doc.meta.config, &deadline)?,

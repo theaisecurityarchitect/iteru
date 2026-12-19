@@ -29,6 +29,10 @@ const MINDMAP: &str = include_str!("fixtures/mindmap.mmd");
 const REQUIREMENT: &str = include_str!("fixtures/requirement.mmd");
 const BLOCK: &str = include_str!("fixtures/block.mmd");
 const ARCHITECTURE: &str = include_str!("fixtures/architecture.mmd");
+const TREEVIEW: &str = include_str!("fixtures/treeview.mmd");
+const ISHIKAWA: &str = include_str!("fixtures/ishikawa.mmd");
+const VENN: &str = include_str!("fixtures/venn.mmd");
+const CYNEFIN: &str = include_str!("fixtures/cynefin.mmd");
 const C4: &str = include_str!("fixtures/c4.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
@@ -54,6 +58,10 @@ const ALL: &[(&str, &str)] = &[
     ("gitgraph", GITGRAPH),
     ("requirement", REQUIREMENT),
     ("c4", C4),
+    ("cynefin", CYNEFIN),
+    ("venn", VENN),
+    ("ishikawa", ISHIKAWA),
+    ("treeview", TREEVIEW),
     ("architecture", ARCHITECTURE),
     ("block", BLOCK),
 ];
@@ -1302,12 +1310,12 @@ fn boxes_of(scene: &Scene, role: Role) -> Vec<(String, iteru::geom::Rect)> {
     groups(&scene.items, role, &mut found);
     found
         .iter()
-        .map(|g| {
+        .filter_map(|g| {
             let first = g.items.iter().find_map(|i| match i {
                 Item::Shape(s) => s.geom.bounds(),
                 _ => None,
             });
-            (g.id.clone().unwrap_or_default(), first.unwrap())
+            Some((g.id.clone().unwrap_or_default(), first?))
         })
         .collect()
 }
@@ -2383,4 +2391,200 @@ fn architecture_diagram_shows_what_was_written() {
             }
         }
     }
+}
+
+/// Every line of text with its place.
+fn words(scene: &Scene) -> Vec<(String, Rect)> {
+    fn walk(items: &[Item], out: &mut Vec<(String, Rect)>) {
+        for i in items {
+            match i {
+                Item::Text(t) => {
+                    out.push((t.runs.iter().map(|r| r.text.as_str()).collect(), t.bounds()))
+                }
+                Item::Group(g) => walk(&g.items, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&scene.items, &mut out);
+    out
+}
+
+/// The place of a line of text.
+fn word(scene: &Scene, text: &str) -> Rect {
+    let all = words(scene);
+    let found = all.iter().find(|(t, _)| t == text);
+    found.unwrap_or_else(|| panic!("no {text:?} in {all:?}")).1
+}
+
+/// No line of text lies on another.
+fn words_apart(scene: &Scene) {
+    let all = words(scene);
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            assert!(apart(a.1, b.1), "{:?} and {:?} overlap", a.0, b.0);
+        }
+    }
+}
+
+#[test]
+fn tree_view_shows_what_was_written() {
+    let names = [
+        "my-project/",
+        "src/",
+        "index.js",
+        "a file with spaces.txt",
+        "lib/",
+        "util.rs",
+        "package.json",
+        "README.md",
+    ];
+    let scene = sound(TREEVIEW, &names);
+    words_apart(&scene);
+    let at: Vec<Rect> = names.iter().map(|n| word(&scene, n)).collect();
+    for pair in at.windows(2) {
+        assert!(pair[0].y + pair[0].h <= pair[1].y + 0.01);
+    }
+    // What is below something stands further to the right.
+    assert!(at[0].x < at[1].x && at[1].x < at[2].x && at[4].x < at[5].x);
+    assert!((at[2].x - at[4].x).abs() < 0.01 && at[6].x < at[2].x);
+    // Beside its line.
+    let note = word(&scene, "all the code");
+    assert!(note.x > at[1].x + at[1].w && (note.center().y - at[1].center().y).abs() < 3.0);
+    // The same tree, drawn with lines.
+    let drawn = "treeView\n\u{251c}\u{2500}\u{2500} a/\n\u{2502}   \u{2514}\u{2500}\u{2500} b\n\u{2514}\u{2500}\u{2500} c\n";
+    let limits = Limits::default();
+    let one = iteru::read(drawn, &limits).unwrap();
+    let two = iteru::read("treeView\n  a/\n    b\n  c\n", &limits).unwrap();
+    assert_eq!(one.diagram, two.diagram);
+    sound(r#"{"iteru":1,"kind":"treeview"}"#, &[]);
+    sound(
+        r#"{"iteru":1,"kind":"treeview","nodes":[{"label":""}]}"#,
+        &[],
+    );
+}
+
+#[test]
+fn ishikawa_diagram_shows_what_was_written() {
+    let scene = sound(
+        ISHIKAWA,
+        &[
+            "Website is slow",
+            "People",
+            "Too few developers",
+            "Bought in 2012",
+            "Fonts",
+        ],
+    );
+    words_apart(&scene);
+    // The head is at the right of everything.
+    let head = word(&scene, "Website is slow");
+    for (t, r) in words(&scene) {
+        assert!(t == "Website is slow" || r.x + r.w < head.x, "{t}");
+    }
+    // The bones lie on both sides of the spine by turns.
+    let y = |t: &str| word(&scene, t).center().y - head.center().y;
+    assert!(y("People") < 0.0 && y("Machines") > 0.0 && y("Methods") < 0.0);
+    assert!(y("Budget was cut") < 0.0 && y("Bought in 2012") > 0.0);
+    sound(r#"{"iteru":1,"kind":"ishikawa"}"#, &[]);
+    sound("ishikawa\nalone", &["alone"]);
+}
+
+#[test]
+fn venn_diagram_shows_what_was_written() {
+    let scene = sound(
+        VENN,
+        &[
+            "Team overlap",
+            "Frontend",
+            "React",
+            "Design Systems",
+            "Backend",
+            "API",
+            "Operations",
+            "Shared",
+            "OpenAPI",
+            "Innovation",
+        ],
+    );
+    words_apart(&scene);
+    let ring = |n: &str| box_of(&scene, Role::Node, n);
+    let (a, b, c) = (ring("A"), ring("B"), ring("C"));
+    // The areas are as the sizes say.
+    let area = |r: Rect| r.w * r.h;
+    assert!((area(a) / area(b) - 20.0 / 12.0).abs() < 0.01);
+    assert!((area(a) / area(c) - 2.0).abs() < 0.01);
+    let within = |r: Rect, text: &str| {
+        let t = word(&scene, text);
+        [
+            (t.x, t.y),
+            (t.x + t.w, t.y),
+            (t.x, t.y + t.h),
+            (t.x + t.w, t.y + t.h),
+        ]
+        .iter()
+        .all(|(x, y)| (r.center().x - x).hypot(r.center().y - y) < r.w / 2.0)
+    };
+    for (text, inside) in [
+        ("Frontend", [true, false, false]),
+        ("Backend", [false, true, false]),
+        ("Operations", [false, false, true]),
+        ("Shared", [true, true, false]),
+        ("Innovation", [true, true, true]),
+    ] {
+        assert_eq!(
+            [within(a, text), within(b, text), within(c, text)],
+            inside,
+            "{text}"
+        );
+    }
+    sound(r#"{"iteru":1,"kind":"venn"}"#, &[]);
+    sound("venn\nset A", &["A"]);
+    sound(
+        "venn\nset A:0.000001\nset B:1000000000\nunion A,B[x]",
+        &["x"],
+    );
+}
+
+#[test]
+fn cynefin_diagram_shows_what_was_written() {
+    let scene = sound(
+        CYNEFIN,
+        &[
+            "Incident Response",
+            "Investigate root cause",
+            "Analyze performance data",
+            "Restart service",
+            "Crisis management",
+            "Unknown failure mode",
+            "+1 more",
+            "Pattern identified",
+            "sorted",
+        ],
+    );
+    words_apart(&scene);
+    let mid = word(&scene, "Confusion").center().x;
+    let side = |t: &str| word(&scene, t).center().x < mid;
+    assert!(side("Investigate root cause") && side("Page on-call immediately"));
+    assert!(!side("Expert review needed") && !side("Apply known fix"));
+    let y = |t: &str| word(&scene, t).center().y;
+    assert!(y("Market research") < y("Confusion") && y("Confusion") < y("Crisis management"));
+    // Texts of arrows keep clear of the entries and of the middle.
+    let entries = boxes_of(&scene, Role::Node);
+    for t in [
+        "Pattern identified",
+        "Complacency",
+        "Stabilized",
+        "Best practice codified",
+    ] {
+        let r = word(&scene, t);
+        for (_, b) in &entries {
+            assert!(apart(r, *b), "{t}");
+        }
+        assert!(apart(r, box_of(&scene, Role::Cluster, "confusion")), "{t}");
+    }
+    sound(r#"{"iteru":1,"kind":"cynefin"}"#, &["Complex", "Clear"]);
+    // The same picture every time, though the lines look drawn by hand.
+    assert_eq!(scene_of(CYNEFIN).to_svg(), scene_of(CYNEFIN).to_svg());
 }

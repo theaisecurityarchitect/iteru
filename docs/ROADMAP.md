@@ -70,15 +70,15 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Treemap: tiles with areas by their values, groups in groups with their sums, classes, sizes from the settings
 - [ ] ZenUML
 - [ ] Agent flow
-- [ ] Cynefin
+- [x] Cynefin: the five domains with their entries, transitions with texts
 - [ ] Event modeling
-- [ ] Ishikawa (fishbone)
+- [x] Ishikawa (fishbone): causes of causes to any depth, bones above and below the spine
 - [ ] JSON and YAML as a diagram
 - [ ] Railroad diagram
 - [ ] Swimlanes
-- [ ] Tree view
+- [x] Tree view: set in or drawn with lines, descriptions, highlights, icons for files and folders
 - [ ] Use case diagram
-- [ ] Venn diagram
+- [x] Venn diagram: sets and overlaps of given sizes, texts in each part, styles
 - [ ] Wardley map
 - [ ] Any kind added to Mermaid since this list was checked (last check: Mermaid 13.0, December 2026)
 

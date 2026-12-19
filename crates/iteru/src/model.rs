@@ -2293,6 +2293,198 @@ pub struct Architecture {
 }
 
 // ---------------------------------------------------------------------------
+// Tree view
+// ---------------------------------------------------------------------------
+
+/// A line of a tree view with what is below it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TreeEntry {
+    /// The text, shown as it is. One that ends in `/` is a folder and bold.
+    pub label: String,
+    /// More about it, shown beside it in italics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The small picture in front: `file`, `folder` or `none`. Other names
+    /// are kept but not drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Names of classes. `highlight` marks the line, others do nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
+    /// What is below it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<TreeEntry>,
+}
+
+/// A tree view: names below one another, joined by lines, as in a list of
+/// files.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TreeView {
+    /// The lines at the top, each with what is below it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<TreeEntry>,
+}
+
+// ---------------------------------------------------------------------------
+// Ishikawa diagram
+// ---------------------------------------------------------------------------
+
+/// A cause in an Ishikawa diagram with its own causes.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Cause {
+    /// The text.
+    pub label: String,
+    /// What causes it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub causes: Vec<Cause>,
+}
+
+/// An Ishikawa diagram: a problem with its causes, as the bones of a fish.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Ishikawa {
+    /// The problem, at the head.
+    #[serde(default)]
+    pub problem: String,
+    /// The causes. The outermost are the bones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub causes: Vec<Cause>,
+}
+
+// ---------------------------------------------------------------------------
+// Venn diagram
+// ---------------------------------------------------------------------------
+
+/// A text in a set or in an overlap.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VennText {
+    /// A name for it.
+    pub id: String,
+    /// The text. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Its own style.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// A set of a Venn diagram, drawn as a circle.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VennSet {
+    /// The name unions use.
+    pub id: String,
+    /// The text. Without one the name is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// How large it is: the area of the circle. 10 by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+    /// Texts in the part that belongs to this set alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texts: Vec<VennText>,
+    /// Its own style.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// What several sets have in common.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VennUnion {
+    /// The names of the sets, at least two.
+    pub sets: Vec<String>,
+    /// The text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// How large the overlap of two sets is. A quarter of the smaller one by
+    /// default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+    /// More texts in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texts: Vec<VennText>,
+    /// Its own style.
+    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    pub style: Style,
+}
+
+/// A Venn diagram: sets as circles that overlap where they have something in
+/// common.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Venn {
+    /// The sets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<VennSet>,
+    /// What they have in common.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unions: Vec<VennUnion>,
+}
+
+// ---------------------------------------------------------------------------
+// Cynefin diagram
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// A domain of the Cynefin framework.
+    pub enum CynefinDomain {
+        /// Cause and effect are only clear afterwards.
+        Complex = "complex",
+        /// Cause and effect can be found by analysis.
+        Complicated = "complicated",
+        /// Cause and effect are plain.
+        Clear = "clear" | "simple" | "obvious",
+        /// Cause and effect cannot be told.
+        Chaotic = "chaotic",
+        /// It is not known which of the others it is.
+        Confusion = "confusion" | "disorder",
+    }
+}
+
+/// A move from one domain to another.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CynefinMove {
+    /// Where it starts.
+    pub from: CynefinDomain,
+    /// Where it leads.
+    pub to: CynefinDomain,
+    /// The text on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// A Cynefin diagram: what is at hand, sorted by how well cause and effect
+/// are known.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Cynefin {
+    /// What is complex, at the top left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub complex: Vec<String>,
+    /// What is complicated, at the top right.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub complicated: Vec<String>,
+    /// What is clear, at the bottom right.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clear: Vec<String>,
+    /// What is chaotic, at the bottom left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chaotic: Vec<String>,
+    /// What is not sorted yet, in the middle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub confusion: Vec<String>,
+    /// Moves between the domains.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transitions: Vec<CynefinMove>,
+}
+
+// ---------------------------------------------------------------------------
 // Sankey diagram
 // ---------------------------------------------------------------------------
 
@@ -2582,6 +2774,14 @@ pub enum Diagram {
     Requirement(Requirements),
     /// A C4 diagram.
     C4(C4),
+    /// A Cynefin diagram.
+    Cynefin(Cynefin),
+    /// A Venn diagram.
+    Venn(Venn),
+    /// An Ishikawa diagram.
+    Ishikawa(Ishikawa),
+    /// A tree view.
+    TreeView(TreeView),
     /// An architecture diagram.
     Architecture(Architecture),
     /// A block diagram.
@@ -2610,6 +2810,10 @@ pub const KINDS: &[&str] = &[
     "gitgraph",
     "requirement",
     "c4",
+    "cynefin",
+    "venn",
+    "ishikawa",
+    "treeview",
     "architecture",
     "block",
 ];
@@ -2638,6 +2842,10 @@ impl Diagram {
             Self::GitGraph(_) => "gitgraph",
             Self::Requirement(_) => "requirement",
             Self::C4(_) => "c4",
+            Self::Cynefin(_) => "cynefin",
+            Self::Venn(_) => "venn",
+            Self::Ishikawa(_) => "ishikawa",
+            Self::TreeView(_) => "treeview",
             Self::Architecture(_) => "architecture",
             Self::Blocks(_) => "block",
         }

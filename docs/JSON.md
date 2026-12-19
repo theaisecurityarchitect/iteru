@@ -10,7 +10,7 @@ The rules are the same everywhere:
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
   `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
   `kanban`, `treemap`, `sankey`, `mindmap`,
-  `gitgraph`, `requirement`, `c4`, `block` or `architecture`.
+  `gitgraph`, `requirement`, `c4`, `block`, `architecture`, `treeview`, `ishikawa`, `venn` or `cynefin`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -36,7 +36,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block` and `architecture`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block`, `architecture`, `treeView`, `ishikawa`, `venn` and `cynefin`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -1033,6 +1033,120 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 - From Mermaid text, `architecture` or `architecture-beta` starts the
   diagram, with `group id(icon)[Text] in parent`, `service`, `junction`,
   `a:R --> L:b`, `a{group}:B -[Text]- T:b` and `align row a b`.
+
+## Tree view
+
+```json
+{
+  "iteru": 1,
+  "kind": "treeview",
+  "nodes": [
+    {
+      "label": "src/",
+      "description": "all the code",
+      "children": [
+        {"label": "main.rs", "classes": ["highlight"]},
+        {"label": "lib.rs"}
+      ]
+    },
+    {"label": "README.md"}
+  ]
+}
+```
+
+- `nodes` are the lines at the top, `children` what is below a line.
+- `label` is shown as it is; one that ends in `/` is a folder and bold.
+  `description` stands beside it in italics.
+- `icon` is `file`, `folder` or `none`. Icons are only drawn with the setting
+  `showIcons`. Other names are kept but not drawn: Iteru loads no pictures.
+- The class `highlight` marks a line; other classes do nothing.
+- The settings in the group `treeView` are `rowIndent`, `paddingX`,
+  `paddingY`, `lineThickness` and `showIcons`.
+- From Mermaid text, `treeView` or `treeView-beta` starts the tree, set in
+  by spaces or drawn with the lines `├──`, `└──` and `│`, with `## text`,
+  `:::class` and `icon(name)` after a name.
+
+## Ishikawa diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "ishikawa",
+  "problem": "Website is slow",
+  "causes": [
+    {"label": "People", "causes": [
+      {"label": "No training"},
+      {"label": "Too few", "causes": [{"label": "Budget was cut"}]}
+    ]},
+    {"label": "Machines", "causes": [{"label": "Old servers"}]}
+  ]
+}
+```
+
+- `problem` is written at the head of the fish. The outermost `causes` are
+  its bones, above and below the spine by turns; each cause may have
+  `causes` of its own.
+- The settings in the group `ishikawa` are `fontSize` and `wrappingWidth`.
+- From Mermaid text, `ishikawa` or `ishikawa-beta` starts the diagram. The
+  first line is the problem, the others are causes, set in below what they
+  cause.
+
+## Venn diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "venn",
+  "sets": [
+    {"id": "front", "label": "Frontend", "size": 20, "texts": [{"id": "React"}]},
+    {"id": "back", "label": "Backend", "size": 12}
+  ],
+  "unions": [
+    {"sets": ["front", "back"], "label": "APIs", "size": 4}
+  ]
+}
+```
+
+- A set is a circle with an `id`, a `label`, a `size` (its area, by default
+  10) and `texts` that belong to it alone. There may be at most 24.
+- A union names the `sets` that have something in common. `size` is the area
+  two of them share, by default a quarter of the smaller one. Circles cannot
+  keep every set of sizes; then the picture comes as close as it can.
+- A text has an `id` and may have a `label`.
+- All of them may have a `style`.
+- The settings in the group `venn` are `width` (800) and `height` (450).
+- From Mermaid text, `venn` or `venn-beta` starts the diagram, with
+  `set A["Text"]:20`, `union A,B["Text"]:4`, `text id["Text"]` below them and
+  `style A,B fill:#fd5`.
+
+## Cynefin diagram
+
+```json
+{
+  "iteru": 1,
+  "kind": "cynefin",
+  "complex": ["Find the cause", "Run an experiment"],
+  "complicated": ["Analyse the data"],
+  "clear": ["Restart the service"],
+  "chaotic": ["Call for help"],
+  "confusion": ["Unknown failure"],
+  "transitions": [
+    {"from": "complex", "to": "complicated", "label": "Pattern found"}
+  ]
+}
+```
+
+- Each domain has a list of texts. In the middle only the first three are
+  shown if there are more, and how many are missing.
+- A transition is an arrow `from` one domain `to` another and may have a
+  `label`.
+- The settings in the group `cynefin` are `width` (800), `height` (600; more
+  if the entries need it), `padding` (40), `showDomainDescriptions`,
+  `boundaryAmplitude` (8, how wavy the lines are) and `seed` (another number
+  gives other waves).
+- From Mermaid text, `cynefin` or `cynefin-beta` starts the diagram, with the
+  name of a domain, its texts in quotes below it, and
+  `complex --> complicated : "Text"`.
 
 ## The scene
 

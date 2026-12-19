@@ -30,6 +30,10 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/gitgraph.mmd"),
     include_str!("fixtures/requirement.mmd"),
     include_str!("fixtures/c4.mmd"),
+    include_str!("fixtures/cynefin.mmd"),
+    include_str!("fixtures/venn.mmd"),
+    include_str!("fixtures/ishikawa.mmd"),
+    include_str!("fixtures/treeview.mmd"),
     include_str!("fixtures/architecture.mmd"),
     include_str!("fixtures/block.mmd"),
 ];
@@ -690,6 +694,17 @@ fn mutated_diagrams_do_no_harm() {
         "a:R --> L:b\n",
         "a{group}:T <-[x]- B:j\n",
         "align row a b\n",
+        "treeView\n",
+        "\u{251c}\u{2500}\u{2500} a\n",
+        "a :::highlight ## b\n",
+        "ishikawa-beta\n",
+        "venn-beta\n",
+        "set A[a]:3\n",
+        "union A,B[c]:1\n",
+        "text t[d]\n",
+        "cynefin-beta\n",
+        "complex\n\"a\"\n",
+        "clear --> confusion : \"b\"\n",
         "C4Context\n",
         "C4Deployment\n",
         "Person(a, \"A\")\n",
@@ -2598,4 +2613,151 @@ fn architecture_diagrams_keep_to_the_limits() {
         src.push_str(&format!("s{i}:L --> R:s{}\n", (i * 7 + 3) % 150));
     }
     let _ = survive(&src.replace("s3:L --> R:s24\n", ""), &limits);
+}
+
+#[test]
+fn tree_views_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 3,
+        max_depth: 2,
+        max_label_chars: 10,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("treeView\n{body}"), &few);
+    is_limit(read("a\nb\nc\nd"), "number of lines");
+    is_limit(read("a\n b\n  c"), "nesting");
+    is_limit(read("a ## 12345678901"), "length of");
+    is_limit(
+        draw(
+            r#"{"iteru":1,"kind":"treeview","nodes":[{"label":"a","children":[{"label":"b","children":[{"label":"c"}]}]}]}"#,
+            &few,
+        ),
+        "nesting",
+    );
+    all_refused(
+        "treeview",
+        &[
+            (r#""nodes":[{"label":1}]"#, "/nodes/0/label"),
+            (r#""nodes":[{"text":"a"}]"#, "/nodes/0"),
+        ],
+    );
+    let wide: String = (0..900).map(|i| format!("  n{i}\n")).collect();
+    assert!(survive(&format!("treeView\n{wide}"), &Limits::default()).is_some());
+}
+
+#[test]
+fn ishikawa_diagrams_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_depth: 2,
+        max_label_chars: 10,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("ishikawa\n{body}"), &few);
+    is_limit(read("p\na\nb\nc"), "number of causes");
+    is_limit(read("12345678901"), "length of");
+    let deep = Limits {
+        max_depth: 2,
+        ..Limits::default()
+    };
+    is_limit(draw("ishikawa\np\n a\n  b\n   c", &deep), "nesting");
+    is_limit(
+        draw(
+            r#"{"iteru":1,"kind":"ishikawa","problem":"p","causes":[{"label":"a","causes":[{"label":"b","causes":[{"label":"c"}]}]}]}"#,
+            &deep,
+        ),
+        "nesting",
+    );
+    all_refused(
+        "ishikawa",
+        &[(r#""causes":[{"label":1}]"#, "/causes/0/label")],
+    );
+    let wide: String = (0..1500).map(|i| format!(" n{i}\n")).collect();
+    let _ = survive(&format!("ishikawa\np\n{wide}"), &Limits::default());
+}
+
+#[test]
+fn venn_diagrams_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_label_chars: 10,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("venn\n{body}"), &few);
+    is_limit(read("set a\nset b\nset c"), "number of sets");
+    is_limit(
+        read("set a\nset b\nunion a,b\nunion a,b\nunion a,b"),
+        "number of unions",
+    );
+    is_limit(read("set a\n text x\n text y\n text z"), "number of texts");
+    is_limit(read("set a[12345678901]"), "length of");
+    all_refused(
+        "venn",
+        &[
+            (r#""sets":[{"id":"a"},{"id":"a"}]"#, "used twice"),
+            (r#""sets":[{"id":"a","size":0}]"#, "/sets/0/size"),
+            (r#""sets":[{"id":"a","size":-1}]"#, "/sets/0/size"),
+            (
+                r#""sets":[{"id":"a"}],"unions":[{"sets":["a"]}]"#,
+                "/unions/0/sets",
+            ),
+            (
+                r#""sets":[{"id":"a"}],"unions":[{"sets":["a","a"]}]"#,
+                "there twice",
+            ),
+            (
+                r#""sets":[{"id":"a"}],"unions":[{"sets":["a","x"]}]"#,
+                "/unions/0/sets/1",
+            ),
+        ],
+    );
+    // As many circles and overlaps as there may be.
+    let sets: Vec<String> = (0..24).map(|i| format!("s{i}")).collect();
+    let mut src = String::from("venn\n");
+    for s in &sets {
+        src.push_str(&format!("set {s}\n"));
+    }
+    for i in 0..900 {
+        src.push_str(&format!(
+            "union {},{},{}[u{i}]\n",
+            sets[i % 24],
+            sets[(i + 1 + i / 24 % 11) % 24],
+            sets[(i + 12 + i / 24 % 11) % 24]
+        ));
+    }
+    let _ = survive(&src, &Limits::default());
+}
+
+#[test]
+fn cynefin_diagrams_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_edges: 1,
+        max_label_chars: 10,
+        ..Limits::default()
+    };
+    let read = |body: &str| draw(&format!("cynefin\n{body}"), &few);
+    is_limit(read("clear\n\"a\"\n\"b\"\n\"c\""), "number of entries");
+    is_limit(
+        read("clear --> chaotic\nchaotic --> clear"),
+        "number of transitions",
+    );
+    is_limit(read("clear\n\"12345678901\""), "length of");
+    all_refused(
+        "cynefin",
+        &[
+            (
+                r#""transitions":[{"from":"clear","to":"clear"}]"#,
+                "/transitions/0",
+            ),
+            (
+                r#""transitions":[{"from":"clear","to":"x"}]"#,
+                "/transitions/0/to",
+            ),
+        ],
+    );
+    let many: String = (0..1900).map(|i| format!("\"e{i}\"\n")).collect();
+    let _ = survive(&format!("cynefin\nclear\n{many}"), &Limits::default());
+    let moves = "complex --> clear : \"a longer text on it\"\n".repeat(100);
+    let _ = survive(&format!("cynefin\n{moves}"), &Limits::default());
 }
