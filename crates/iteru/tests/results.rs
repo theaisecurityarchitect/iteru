@@ -25,6 +25,7 @@ const KANBAN: &str = include_str!("fixtures/kanban.mmd");
 const TREEMAP: &str = include_str!("fixtures/treemap.mmd");
 const SANKEY: &str = include_str!("fixtures/sankey.mmd");
 const MINDMAP: &str = include_str!("fixtures/mindmap.mmd");
+const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
 const ALL: &[(&str, &str)] = &[
     ("flowchart", FLOWCHART),
@@ -45,6 +46,7 @@ const ALL: &[(&str, &str)] = &[
     ("treemap", TREEMAP),
     ("sankey", SANKEY),
     ("mindmap", MINDMAP),
+    ("gitgraph", GITGRAPH),
 ];
 
 fn scene_of(src: &str) -> Scene {
@@ -1964,6 +1966,91 @@ fn mindmap_shows_what_was_written() {
         r#""root":{"label":"a","children":[{"label":"Supercalifragilisticexpialidocious-and-more-and-more","shape":"circle"}]},"config":{"mindmap":{"padding":100,"maxNodeWidth":20}}"#,
     ] {
         let src = format!(r#"{{"iteru":1,"kind":"mindmap",{body}}}"#).replace(",}", "}");
+        let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
+        let scene = iteru::render(&doc, &limits).unwrap();
+        let svg = scene.to_svg();
+        check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
+        read_png(&scene.to_png(1.0, &limits).unwrap());
+    }
+}
+
+#[test]
+fn gitgraph_shows_what_was_written() {
+    let scene = scene_of(GITGRAPH);
+    let svg = scene.to_svg();
+    let xml = read_xml(&svg).unwrap();
+    for label in [
+        "main",
+        "hotfix",
+        "develop",
+        "featureA",
+        "featureB",
+        "release",
+        "Alpha",
+        "ash",
+        "abc",
+        "v2.0.0-rc",
+        "cherry-pick:ash",
+    ] {
+        assert!(xml.text.contains(label), "the SVG lacks {label:?}");
+    }
+    let commits = boxes_of(&scene, Role::Node);
+    let mut lanes = Vec::new();
+    groups(&scene.items, Role::Cluster, &mut lanes);
+    let mut lines = Vec::new();
+    groups(&scene.items, Role::Edge, &mut lines);
+    // 14 commits, 5 merges and a picked one; the first follows nothing and
+    // a merge follows two.
+    assert_eq!((commits.len(), lanes.len()), (20, 6));
+    assert_eq!(lines.len(), 19 + 5);
+    let mid = |r: iteru::geom::Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let at = |name: &str| mid(commits.iter().find(|(n, _)| n == name).unwrap().1);
+    // Time runs to the right, and no two commits stand at one time.
+    for pair in commits.windows(2) {
+        assert!(mid(pair[1].1).0 > mid(pair[0].1).0);
+    }
+    // Commits of one branch stand on one line; later branches lie lower.
+    let (alpha, ash) = (at("Alpha"), at("ash"));
+    assert!(near(mid(commits[0].1).1, alpha.1) && ash.1 > alpha.1);
+    assert!(near(mid(commits.last().unwrap().1).1, alpha.1));
+
+    // Down and up: time runs down the page, or up.
+    for (dir, sign) in [("TB", 1.0), ("BT", -1.0)] {
+        let s = scene_of(&format!(
+            "gitGraph {dir}:\ncommit id: \"a\"\nbranch b\ncommit id: \"c\"\n"
+        ));
+        let boxes = boxes_of(&s, Role::Node);
+        let (a, c) = (mid(boxes[0].1), mid(boxes[1].1));
+        assert!((c.1 - a.1) * sign > 0.0 && c.0 > a.0, "{dir}");
+    }
+    // The order of the lanes, and the name of the main branch.
+    let s = scene_of(
+        "---\nconfig:\n  gitGraph:\n    mainBranchName: trunk\n    mainBranchOrder: 2\n---\ngitGraph\ncommit id: \"t\"\nbranch b order: 3\ncommit id: \"b\"\ncheckout trunk\nbranch a order: 1\ncommit id: \"a\"\n",
+    );
+    let boxes = boxes_of(&s, Role::Node);
+    let y = |n: &str| mid(boxes.iter().find(|(m, _)| m == n).unwrap().1).1;
+    assert!(y("a") < y("t") && y("t") < y("b"));
+
+    // The same picture comes from the JSON form.
+    let limits = Limits::default();
+    let doc = iteru::from_mermaid(GITGRAPH, &limits).unwrap();
+    let json = doc.to_json();
+    assert!(json.contains("\"action\": \"cherry_pick\"") && json.contains("\"type\": \"reverse\""));
+    let again = iteru::read(&json, &limits).unwrap();
+    assert_eq!(doc, again);
+    assert_eq!(iteru::render(&again, &limits).unwrap().to_svg(), svg);
+    let png = read_png(&scene.to_png(1.0, &limits).unwrap());
+    assert!(png.width > 1000 && png.height > 400);
+
+    // The edges: nothing, a branch without commits, every setting.
+    for body in [
+        "",
+        r#""actions":[{"action":"branch","name":"a"}]"#,
+        r#""actions":[{"action":"commit","id":"a","tag":""}],"config":{"gitGraph":{"showBranches":false,"showCommitLabel":false}}"#,
+        r#""direction":"BT","actions":[{"action":"commit","tag":"Supercalifragilisticexpialidocious-and-more-and-more-and-more"},{"action":"branch","name":"b"},{"action":"commit"}],"config":{"gitGraph":{"parallelCommits":true,"rotateCommitLabel":false},"themeVariables":{"git0":"red","commitLabelFontSize":48,"tagLabelFontSize":"48px"}}"#,
+    ] {
+        let src = format!(r#"{{"iteru":1,"kind":"gitgraph",{body}}}"#).replace(",}", "}");
         let doc = iteru::read(&src, &limits).unwrap_or_else(|e| panic!("{e}: {src}"));
         let scene = iteru::render(&doc, &limits).unwrap();
         let svg = scene.to_svg();

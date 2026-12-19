@@ -22,6 +22,7 @@ pub mod error;
 pub mod font;
 pub mod gantt;
 pub mod geom;
+pub mod gitgraph;
 pub mod json;
 pub mod layout;
 pub mod limits;

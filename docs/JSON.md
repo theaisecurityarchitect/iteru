@@ -9,7 +9,7 @@ The rules are the same everywhere:
 - A diagram is one object. `"iteru": 1` is the version of the format and
   `"kind"` says what follows: `flowchart`, `sequence`, `er`, `class`, `state`, `pie`, `gantt`,
   `xychart`, `quadrant`, `radar`, `timeline`, `journey`, `packet`,
-  `kanban`, `treemap`, `sankey` or `mindmap`.
+  `kanban`, `treemap`, `sankey`, `mindmap` or `gitgraph`.
 - Keys are in `snake_case`. An unknown key is an error that names the place
   (`/nodes/0/lable`) and the closest known key.
 - A key is written once in an object. A key that is there twice is an error,
@@ -35,7 +35,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey` and `mindmap`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap` and `gitGraph`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
 `dash`), `color` (of the text), `size`, `weight`, `italic` and `opacity`.
@@ -787,6 +787,54 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   `::icon(fa fa-book)` and `:::class other` on a line of their own belong to
   the node above. `classDef hot fill:#d32f2f` gives a class its style; this
   line is Iteru's own, Mermaid styles mind maps with CSS.
+
+## Git graph
+
+```json
+{
+  "iteru": 1,
+  "kind": "gitgraph",
+  "actions": [
+    {"action": "commit", "id": "Start"},
+    {"action": "branch", "name": "develop"},
+    {"action": "commit", "id": "Work", "type": "highlight"},
+    {"action": "checkout", "name": "main"},
+    {"action": "commit", "id": "Fix"},
+    {"action": "merge", "name": "develop", "tag": "v1.0"},
+    {"action": "checkout", "name": "develop"},
+    {"action": "cherry_pick", "commit": "Fix"}
+  ]
+}
+```
+
+- `actions` are the steps in the order they happen. They start on the main
+  branch. `branch` makes a branch at the last commit of the current one and
+  moves to it, `checkout` moves to another branch, `merge` merges the named
+  branch into the current one, and `cherry_pick` repeats a `commit` of
+  another branch on the current one.
+- A commit may have an `id`, a `message` (kept, not drawn), a `tag` and a
+  `type`: `normal` (a dot), `reverse` (a dot with a cross) or `highlight` (a
+  square). Without an `id`, a commit gets a made-up name that is the same
+  every time. A merge takes `id`, `tag` and `type` too.
+- To pick a merge commit, `parent` names one of the two commits it merged.
+  A picked commit gets the tag `cherry-pick:` with the name, or the `tag`
+  given.
+- A step that cannot be done is an error that names the step: a branch that
+  does not exist, a name used twice, a merge with nothing new.
+- `direction` is `LR` (the default), `TB` or `BT`: the way time runs. A
+  branch has a lane of its own. `order` of a branch says where the lane
+  stands, smaller numbers first; the main branch has 0, and branches without
+  a number stand right after it in the order they were made.
+- The settings in the group `gitGraph` are `showBranches` (true),
+  `showCommitLabel` (true), `rotateCommitLabel` (true), `parallelCommits`
+  (false: every commit has its own place in time), `mainBranchName` (`main`)
+  and `mainBranchOrder` (0). The theme variables `git0` to `git7` colour the
+  lanes; `commitLabelFontSize` and `tagLabelFontSize` (10) size the names
+  and tags.
+- From Mermaid text, `gitGraph` starts the diagram, with a direction after
+  it if wanted: `gitGraph TB:`. The steps are `commit id: "a" tag: "v1"
+  type: REVERSE`, `branch name order: 2`, `checkout name` or `switch name`,
+  `merge name id: "m"` and `cherry-pick id: "a" parent: "b"`.
 
 ## The scene
 

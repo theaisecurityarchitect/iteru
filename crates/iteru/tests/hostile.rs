@@ -27,6 +27,7 @@ const FIXTURES: &[&str] = &[
     include_str!("fixtures/treemap.mmd"),
     include_str!("fixtures/sankey.mmd"),
     include_str!("fixtures/mindmap.mmd"),
+    include_str!("fixtures/gitgraph.mmd"),
 ];
 
 fn draw(src: &str, limits: &Limits) -> Result<iteru::Scene, Error> {
@@ -669,6 +670,12 @@ fn mutated_diagrams_do_no_harm() {
         "kanban\n",
         "treemap-beta\n",
         "mindmap\n",
+        "gitGraph\n",
+        "commit id: \"a\" tag: \"b\"\n",
+        "branch b order: 1\n",
+        "checkout main\n",
+        "merge b type: REVERSE\n",
+        "cherry-pick id: \"a\"\n",
         "  id))a((\n",
         "  id)a(\n",
         "  [\"`",
@@ -2194,4 +2201,86 @@ fn mind_maps_keep_to_the_limits() {
         }
     }
     survive(&src, &limits).expect("a full tree is a picture");
+}
+
+#[test]
+fn git_graphs_keep_to_the_limits() {
+    let few = Limits {
+        max_nodes: 2,
+        max_label_chars: 10,
+        ..Limits::default()
+    };
+    let read = |src: &str| draw(src, &few);
+    is_limit(read("gitGraph\ncommit\ncommit\ncommit"), "steps");
+    let long = "x".repeat(11);
+    for part in ["id", "msg", "tag"] {
+        is_limit(
+            read(&format!("gitGraph\ncommit {part}: \"{long}\"")),
+            "length of",
+        );
+    }
+
+    let limits = Limits::default();
+    let refused = |src: &str, word: &str| {
+        let e = iteru::read(src, &limits).map(|_| ()).expect_err(src);
+        assert!(e.to_string().contains(word), "{src}: {e}");
+    };
+    refused("gitGraph\ncommit id: \"a\"\ncommit id: \"a\"", "line 3");
+    refused("gitGraph\ncommit\nmerge main", "into itself");
+    refused(
+        "gitGraph\ncommit\nbranch b\ncheckout main\nmerge b",
+        "nothing new",
+    );
+    refused("gitGraph\ncommit\nbranch b order: -1", "an order is");
+    refused(
+        &format!("gitGraph\ncommit\nbranch {}", "b".repeat(5000)),
+        "characters",
+    );
+    refused(
+        r#"{"iteru":1,"kind":"gitgraph","actions":[{"action":"push"}]}"#,
+        "/actions/0",
+    );
+    refused(
+        r#"{"iteru":1,"kind":"gitgraph","direction":"RL"}"#,
+        "LR, TB or BT",
+    );
+    refused(
+        r#"{"iteru":1,"kind":"gitgraph","actions":[{"action":"commit","id":""}]}"#,
+        "/actions/0/id",
+    );
+    // A commit may carry the name that would be made up for another one.
+    let doc = iteru::read("gitGraph\ncommit\n", &limits).unwrap();
+    let name = iteru::render(&doc, &limits).unwrap().to_json();
+    let name = name
+        .split("\"id\":\"")
+        .nth(2)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    survive(
+        &format!("gitGraph\ncommit id: \"{name}\"\ncommit\ncommit\n"),
+        &limits,
+    )
+    .expect("made-up names give way");
+
+    // As large as the limits allow: one long line, and many branches.
+    let mut src = String::from("gitGraph\n");
+    for _ in 0..600 {
+        src.push_str("commit\n");
+    }
+    survive(&src, &limits).expect("a long history is a picture");
+    let mut src = String::from("gitGraph\ncommit\n");
+    for i in 0..150 {
+        src.push_str(&format!(
+            "branch b{i}\ncommit\ncheckout main\nmerge b{i} tag: \"v{i}\"\n"
+        ));
+    }
+    survive(&src, &limits).expect("many branches are a picture");
+    let mut src = String::from("gitGraph\n");
+    for i in 0..1990 {
+        src.push_str(&format!("branch b{i}\n"));
+    }
+    // Wider than a picture may be: a limit, not a crash.
+    let _ = survive(&src, &limits);
 }

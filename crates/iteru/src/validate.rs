@@ -17,6 +17,9 @@ pub const MAX_ID_CHARS: usize = 256;
 /// The most problems that are reported at once.
 const MAX_PROBLEMS: usize = 20;
 
+/// A field by its key.
+type Named<'a, T> = (&'static str, &'a T);
+
 struct Checker<'a> {
     limits: &'a Limits,
     problems: Vec<Problem>,
@@ -955,6 +958,81 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn gitgraph(
+        &mut self,
+        g: &crate::model::GitGraph,
+        config: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<()> {
+        use crate::model::GitAction;
+        Limits::check(
+            "the number of steps",
+            g.actions.len(),
+            self.limits.max_nodes,
+        )?;
+        if g.direction == Some(Direction::Rl) {
+            self.problem(
+                "/direction".into(),
+                "a git graph runs LR, TB or BT".into(),
+                None,
+            );
+        }
+        for (i, action) in g.actions.iter().enumerate() {
+            let path = format!("/actions/{i}");
+            let (names, texts): (Vec<Named<'_, String>>, Vec<Named<'_, Option<String>>>) =
+                match action {
+                    GitAction::Commit {
+                        id, message, tag, ..
+                    } => (vec![], vec![("id", id), ("message", message), ("tag", tag)]),
+                    GitAction::Branch { name, order } => {
+                        if order.is_some_and(|o| !(0.0..=1e9).contains(&o)) {
+                            self.problem(
+                                format!("{path}/order"),
+                                "an order is a number from 0 to 1e9".into(),
+                                None,
+                            );
+                        }
+                        (vec![("name", name)], vec![])
+                    }
+                    GitAction::Checkout { name } => (vec![("name", name)], vec![]),
+                    GitAction::Merge { name, id, tag, .. } => {
+                        (vec![("name", name)], vec![("id", id), ("tag", tag)])
+                    }
+                    GitAction::CherryPick {
+                        commit,
+                        parent,
+                        tag,
+                    } => (
+                        vec![("commit", commit)],
+                        vec![("parent", parent), ("tag", tag)],
+                    ),
+                };
+            for (key, name) in names {
+                self.id(&format!("{path}/{key}"), name);
+            }
+            for (key, text) in texts {
+                if let Some(text) = text {
+                    self.label(&format!("{path}/{key}"), text)?;
+                    if key == "id" && text.trim().is_empty() {
+                        self.problem(
+                            format!("{path}/id"),
+                            "a name must not be empty".into(),
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+        let (main, order) = crate::gitgraph::main_branch(config);
+        let mut problems = Vec::new();
+        crate::gitgraph::history(g, &main, order, &mut problems);
+        for p in problems {
+            if self.problems.len() < MAX_PROBLEMS {
+                self.problems.push(p);
+            }
+        }
+        Ok(())
+    }
+
     fn mindmap(&mut self, m: &Mindmap) -> Result<()> {
         Limits::check(
             "the number of classes",
@@ -1492,6 +1570,7 @@ pub fn check(doc: &Document, limits: &Limits) -> Result<()> {
         Diagram::Treemap(t) => c.treemap(t)?,
         Diagram::Sankey(s) => c.sankey(s)?,
         Diagram::Mindmap(m) => c.mindmap(m)?,
+        Diagram::GitGraph(g) => c.gitgraph(g, &doc.meta.config)?,
         Diagram::Gantt(g) => {
             let deadline = crate::limits::Deadline::start(limits.max_time);
             match crate::gantt::schedule(g, limits, &deadline) {

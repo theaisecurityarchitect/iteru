@@ -1639,6 +1639,98 @@ pub struct Mindmap {
 }
 
 // ---------------------------------------------------------------------------
+// Git graph
+// ---------------------------------------------------------------------------
+
+string_enum! {
+    /// How a commit of a git graph is drawn.
+    #[derive(Default)]
+    pub enum CommitType {
+        /// A dot.
+        #[default]
+        Normal = "normal" | "NORMAL",
+        /// A dot with a cross: a commit that takes another one back.
+        Reverse = "reverse" | "REVERSE",
+        /// A square: a commit that stands out.
+        Highlight = "highlight" | "HIGHLIGHT",
+    }
+}
+
+/// One step in the history of a git graph, in the order they happen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GitAction {
+    /// A commit on the current branch.
+    Commit {
+        /// The name of the commit, shown under it. Iteru makes one up if
+        /// there is none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        /// The message. It is kept but not drawn.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+        /// A tag, shown at the commit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tag: Option<String>,
+        /// How the commit is drawn.
+        #[serde(default, rename = "type", skip_serializing_if = "is_default")]
+        kind: CommitType,
+    },
+    /// A new branch that starts at the last commit of the current one, and
+    /// becomes the current branch.
+    Branch {
+        /// The name of the branch.
+        name: String,
+        /// Where the branch stands among the others: smaller numbers first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        order: Option<f64>,
+    },
+    /// Another branch becomes the current one.
+    Checkout {
+        /// The name of the branch.
+        name: String,
+    },
+    /// The named branch is merged into the current one.
+    Merge {
+        /// The name of the branch that is merged in.
+        name: String,
+        /// The name of the merge commit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        /// A tag, shown at the merge commit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tag: Option<String>,
+        /// How the merge commit is drawn.
+        #[serde(default, rename = "type", skip_serializing_if = "is_default")]
+        kind: CommitType,
+    },
+    /// A commit of another branch is repeated on the current one.
+    CherryPick {
+        /// The name of the commit that is repeated.
+        commit: String,
+        /// For a merge commit: which of its parents the change is taken
+        /// against.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+        /// A tag in place of the one that names the repeated commit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tag: Option<String>,
+    },
+}
+
+/// A git graph: commits on branches, in the order they were made.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GitGraph {
+    /// The way time runs: `LR` (the default), `TB` or `BT`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
+    /// The steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<GitAction>,
+}
+
+// ---------------------------------------------------------------------------
 // Sankey diagram
 // ---------------------------------------------------------------------------
 
@@ -1922,6 +2014,8 @@ pub enum Diagram {
     Sankey(Sankey),
     /// A mind map.
     Mindmap(Mindmap),
+    /// A git graph.
+    GitGraph(GitGraph),
 }
 
 /// The kinds of diagram as named in JSON.
@@ -1943,6 +2037,7 @@ pub const KINDS: &[&str] = &[
     "treemap",
     "sankey",
     "mindmap",
+    "gitgraph",
 ];
 
 impl Diagram {
@@ -1966,6 +2061,7 @@ impl Diagram {
             Self::Treemap(_) => "treemap",
             Self::Sankey(_) => "sankey",
             Self::Mindmap(_) => "mindmap",
+            Self::GitGraph(_) => "gitgraph",
         }
     }
 }

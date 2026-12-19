@@ -57,7 +57,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Mind map: the root in the middle with branches to both sides, six outlines, Markdown texts, classes; icons are kept but not drawn
 - [x] Timeline: periods with their events, sections, both directions, one colour for each section or period
 - [x] User journey: steps with scores as faces, the people of each step with a legend, sections
-- [ ] Git graph
+- [x] Git graph: commits, branches with their order, merges, picked commits, tags and the three kinds of commit; left to right, down and up; steps that cannot be done are refused
 - [ ] Requirement diagram
 - [ ] C4 diagrams
 - [x] Sankey diagram: flows as bands as wide as their amounts, things in columns by the order of the flows, four ways to align them, names with amounts that keep clear of each other

@@ -13,6 +13,7 @@ pub mod draw;
 mod er;
 mod flowchart;
 mod gantt;
+mod gitgraph;
 mod journey;
 mod kanban;
 mod mindmap;
@@ -49,6 +50,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
         Diagram::Treemap(t) => treemap::draw(t, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Sankey(s) => sankey::draw(s, &cfg, &doc.meta.config, &deadline)?,
         Diagram::Mindmap(m) => mindmap::draw(m, &cfg, &doc.meta.config, &deadline)?,
+        Diagram::GitGraph(g) => gitgraph::draw(g, &cfg, &doc.meta.config, &deadline)?,
     };
     // The title stands above the diagram, centred.
     if let Some(title) = doc.meta.title.as_deref().filter(|t| !t.trim().is_empty()) {
