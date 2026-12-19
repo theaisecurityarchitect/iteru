@@ -6,6 +6,7 @@ use super::draw::{
     Look, arrow_head, clip_end, clip_start, cross_head, ellipse_points, frame_title, line_path,
     polygon, rect_points, safe_link, shorten_end, steps, still_on,
 };
+use super::embed::Inset;
 use super::shapes::{shows_text, text_at};
 use crate::error::Result;
 use crate::geom::{Point, Rect};
@@ -441,6 +442,7 @@ fn draw_as(
     let mut index: HashMap<&str, usize> = HashMap::new();
     let mut looks = Vec::with_capacity(n);
     let mut blocks = Vec::with_capacity(n);
+    let mut insets: Vec<Option<Inset>> = Vec::with_capacity(n);
     let mut g = Graph {
         dir: dir_of(f.direction),
         node_sep: cfg.node_spacing,
@@ -460,6 +462,20 @@ fn draw_as(
             theme.font_size,
         )
         .with(&class_style(&node.classes, &node.style, true));
+        if let Some(inner) = &node.diagram {
+            let title = node.label.as_deref();
+            let inset = Inset::new(inner, &node.id, title, &look, cfg, limits, deadline)?;
+            g.nodes.push(layered::Node {
+                w: inset.w,
+                h: inset.h,
+                ..layered::Node::default()
+            });
+            insets.push(Some(inset));
+            looks.push(look);
+            blocks.push(TextBlock::default());
+            continue;
+        }
+        insets.push(None);
         let raw = node.label.as_deref().unwrap_or(&node.id);
         let rich = RichText::parse(raw, node.markdown);
         let mut ts = TextStyle::new(look.size, look.text);
@@ -632,9 +648,15 @@ fn draw_as(
     for (i, node) in f.nodes.iter().enumerate() {
         let r = placed.nodes[i];
         let mut items = Vec::new();
-        let hull = draw_node(node.shape, &r, &looks[i], &mut items);
-        let c = text_at(node.shape, &r, blocks[i].height);
-        blocks[i].draw_centered(&mut items, c);
+        let hull = if let Some(inset) = &mut insets[i] {
+            inset.draw(&r, &looks[i], cfg, &mut items);
+            rect_points(&r)
+        } else {
+            let hull = draw_node(node.shape, &r, &looks[i], &mut items);
+            let c = text_at(node.shape, &r, blocks[i].height);
+            blocks[i].draw_centered(&mut items, c);
+            hull
+        };
         node_items.push(Item::Group(Group {
             role: Role::Node,
             id: Some(node.id.clone()),

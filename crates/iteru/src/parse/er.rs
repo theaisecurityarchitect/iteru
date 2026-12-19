@@ -1,12 +1,13 @@
 //! Reads entity relationship diagrams: `erDiagram`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::{Cursor, accessibility, class_list, excerpt, listed, unquote};
 use crate::error::{Error, Result};
 use crate::limits::Limits;
 use crate::model::{
-    Attribute, AttributeKey, Cardinality, Diagram, Direction, Entity, Er, Meta, Relationship, Style,
+    Attribute, AttributeKey, Cardinality, Diagram, Direction, Entity, Er, Meta, Relationship,
+    Style, Subgraph,
 };
 
 struct Parser<'a, 'c> {
@@ -15,6 +16,11 @@ struct Parser<'a, 'c> {
     er: Er,
     index: HashMap<String, usize>,
     rows: usize,
+    /// The subgraphs by name, those that are open with where they start, and
+    /// the entities that are in one.
+    subs: HashMap<String, usize>,
+    open: Vec<(usize, usize)>,
+    housed: HashSet<String>,
 }
 
 /// Cardinalities written in words, longest first.
@@ -35,12 +41,18 @@ const WORDS: &[(&str, Cardinality)] = &[
 
 impl<'a> Parser<'a, '_> {
     fn entity(&mut self, id: &str) -> Result<usize> {
+        if let Some(&(frame, _)) = self.open.last()
+            && !self.housed.contains(id)
+        {
+            self.housed.insert(id.to_string());
+            self.er.subgraphs[frame].members.push(id.to_string());
+        }
         if let Some(&i) = self.index.get(id) {
             return Ok(i);
         }
         Limits::check(
             "the number of entities",
-            self.er.entities.len() + 1,
+            self.er.entities.len() + self.er.subgraphs.len() + 1,
             self.limits.max_nodes,
         )?;
         self.index.insert(id.to_string(), self.er.entities.len());
@@ -104,6 +116,10 @@ impl<'a> Parser<'a, '_> {
                 ("||", Cardinality::ExactlyOne),
                 ("}o", Cardinality::ZeroOrMore),
                 ("}|", Cardinality::OneOrMore),
+                // Written the wrong way round it still says how many.
+                ("o{", Cardinality::ZeroOrMore),
+                ("|{", Cardinality::OneOrMore),
+                ("o|", Cardinality::ZeroOrOne),
             ]
         } else {
             &[
@@ -111,6 +127,9 @@ impl<'a> Parser<'a, '_> {
                 ("||", Cardinality::ExactlyOne),
                 ("o{", Cardinality::ZeroOrMore),
                 ("|{", Cardinality::OneOrMore),
+                ("}o", Cardinality::ZeroOrMore),
+                ("}|", Cardinality::OneOrMore),
+                ("|o", Cardinality::ZeroOrOne),
             ]
         };
         for (s, card) in table {
@@ -255,6 +274,126 @@ impl<'a> Parser<'a, '_> {
         ))
     }
 
+    /// Reads the line that opens or closes a subgraph, if one is here.
+    fn subgraph(&mut self) -> Result<bool> {
+        let start = self.c.pos();
+        if !self.open.is_empty() && self.c.eat_word("end") {
+            self.c.skip_space();
+            if self.c.at_line_end() {
+                self.open.pop();
+                return Ok(true);
+            }
+            self.c.set_pos(start);
+        }
+        if !self.c.eat_word("subgraph") {
+            return Ok(false);
+        }
+        self.c.skip_space();
+        let at = self.c.pos();
+        let Some(id) = self.name()?.filter(|n| !n.trim().is_empty()) else {
+            // An entity may be called subgraph.
+            self.c.set_pos(start);
+            return Ok(false);
+        };
+        self.c.skip_space();
+        let mut label = None;
+        if self.c.starts_with("[") {
+            let line = self.c.take_line().trim();
+            let Some(text) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) else {
+                return Err(Error::input(
+                    self.c
+                        .problem_at(at, "the title that starts with [ is not closed")
+                        .hint("write it like subgraph shop [Our shop]"),
+                ));
+            };
+            Limits::check(
+                "the length of a label in characters",
+                text.chars().count(),
+                self.limits.max_label_chars,
+            )?;
+            label = Some(unquote(text).to_string());
+        } else if !self.c.at_line_end() {
+            return self.c.fail(
+                "a name of several words stands in quotes",
+                Some("write it like subgraph \"Our shop\", or subgraph shop [Our shop]"),
+            );
+        }
+        if self.subs.contains_key(&id) {
+            return Err(Error::input(self.c.problem_at(
+                start,
+                format!("there are two subgraphs named \"{}\"", excerpt(&id)),
+            )));
+        }
+        Limits::check(
+            "the nesting of subgraphs",
+            self.open.len() + 1,
+            self.limits.max_depth,
+        )?;
+        Limits::check(
+            "the number of entities",
+            self.er.entities.len() + self.er.subgraphs.len() + 1,
+            self.limits.max_nodes,
+        )?;
+        let i = self.er.subgraphs.len();
+        if let Some(&(frame, _)) = self.open.last() {
+            self.er.subgraphs[frame].members.push(id.clone());
+        }
+        self.subs.insert(id.clone(), i);
+        self.er.subgraphs.push(Subgraph {
+            id,
+            label,
+            ..Subgraph::default()
+        });
+        self.open.push((i, start));
+        Ok(true)
+    }
+
+    /// What a relationship or a style calls by the name of a subgraph is the
+    /// subgraph, not an entity.
+    fn finish(mut self) -> Result<Er> {
+        if let Some(&(_, start)) = self.open.last() {
+            return Err(Error::input(
+                self.c
+                    .problem_at(start, "this subgraph is not closed")
+                    .hint("close it with a line that says end"),
+            ));
+        }
+        if self.subs.is_empty() {
+            return Ok(self.er);
+        }
+        let mut twice = None;
+        for e in &mut self.er.entities {
+            let Some(&i) = self.subs.get(&e.id) else {
+                continue;
+            };
+            if !e.attributes.is_empty() {
+                twice = Some(e.id.clone());
+            }
+            let s = &mut self.er.subgraphs[i];
+            s.classes.append(&mut e.classes);
+            s.style.apply(&e.style);
+        }
+        if let Some(id) = twice {
+            return self.c.fail(
+                format!("\"{}\" is a subgraph and an entity", excerpt(&id)),
+                Some("give one of them another name"),
+            );
+        }
+        self.er.entities.retain(|e| !self.subs.contains_key(&e.id));
+        // Only where a subgraph was opened says what it is in.
+        let mut inside: HashSet<String> = HashSet::new();
+        for s in &mut self.er.subgraphs {
+            let own = s.id.clone();
+            let subs = &self.subs;
+            // A name used before the subgraph was opened stands there too.
+            s.members.retain(|m| {
+                !subs.contains_key(m)
+                    || (*m != own && subs[m] > subs[&own] && inside.insert(m.clone()))
+            });
+        }
+        Ok(self.er)
+    }
+
     fn statement(&mut self, meta: &mut Meta) -> Result<()> {
         if accessibility(self.c, meta)? {
             return Ok(());
@@ -269,8 +408,14 @@ impl<'a> Parser<'a, '_> {
                     Some("one of TB, BT, LR, RL"),
                 );
             };
-            self.er.direction = Some(d);
+            match self.open.last() {
+                Some(&(frame, _)) => self.er.subgraphs[frame].direction = Some(d),
+                None => self.er.direction = Some(d),
+            }
             return self.end_of_line();
+        }
+        if self.subgraph()? {
+            return Ok(());
         }
         for keyword in ["classDef", "class", "style"] {
             if self.c.eat_word(keyword) {
@@ -436,6 +581,9 @@ pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Res
         er: Er::default(),
         index: HashMap::new(),
         rows: 0,
+        subs: HashMap::new(),
+        open: Vec::new(),
+        housed: HashSet::new(),
     };
     loop {
         p.c.skip_blank();
@@ -444,7 +592,7 @@ pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Res
         }
         p.statement(meta)?;
     }
-    Ok(Diagram::Er(p.er))
+    p.finish().map(Diagram::Er)
 }
 
 #[cfg(test)]

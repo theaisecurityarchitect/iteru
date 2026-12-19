@@ -2,6 +2,7 @@
 
 use serde_json::{Map, Value};
 
+use super::draw::crosses;
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
 use crate::limits::Deadline;
@@ -572,6 +573,42 @@ pub(super) fn draw(
                         None,
                         Some(Stroke::new(fill, 2.0)),
                     )));
+                }
+                // The texts at the points: over them, or to the right.
+                let shown = s.labels.iter().zip(&s.values).enumerate().take(n);
+                for (i, (text, &v)) in shown {
+                    if i % 256 == 0 {
+                        deadline.check()?;
+                    }
+                    if text.trim().is_empty() || !v.is_finite() {
+                        continue;
+                    }
+                    let style = TextStyle::new(12.0, fill);
+                    let t = TextBlock::layout(&RichText::parse(text, false), &style, Some(160.0));
+                    let p = at(along(i), up(v));
+                    if horizontal {
+                        let spot = Point::new(p.x + 8.0, p.y - t.height / 2.0);
+                        t.draw(&mut items, spot, Anchor::Start);
+                    } else {
+                        // Where the line does not run through the text.
+                        let beside = |k: usize| Some(at(along(k), up(*s.values.get(k)?)));
+                        let near = [i.checked_sub(1).and_then(beside), beside(i + 1)];
+                        let (w, h) = (t.width, t.height);
+                        let spots = [
+                            (p.x - w / 2.0, p.y - 7.0 - h),
+                            (p.x + 5.0, p.y - 5.0 - h),
+                            (p.x - w - 5.0, p.y - 5.0 - h),
+                            (p.x - w / 2.0, p.y + 7.0),
+                        ]
+                        .map(|(x, y)| Rect::new(x, y, w, h));
+                        let free = |r: &&Rect| {
+                            r.y >= plot.y
+                                && r.bottom() <= plot.bottom()
+                                && !near.iter().flatten().any(|q| crosses(p, *q, r))
+                        };
+                        let r = spots.iter().find(free).unwrap_or(&spots[0]);
+                        t.draw_centered(&mut items, r.center());
+                    }
                 }
                 // A dot on each value, where there is room for dots.
                 if band_px >= 12.0 || points.len() == 1 {

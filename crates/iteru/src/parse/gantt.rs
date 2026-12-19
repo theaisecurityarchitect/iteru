@@ -10,7 +10,7 @@ use crate::model::{Diagram, Gantt, GanttSection, GanttTask, Meta, Weekday};
 const TASK_HINT: &str = "a task looks like: Write the report :done, r1, 2024-03-01, 3d";
 const COMMENT_HINT: &str = "a comment that starts with %% stands on a line of its own";
 const END_HINT: &str =
-    "an end is a date, a length of time such as 3d, or \"until\" and the name of a task";
+    "an end is a date, a length of time such as 3d, or \"until\" and the names of tasks";
 
 struct Parser<'a, 'c> {
     c: &'c mut Cursor<'a>,
@@ -142,11 +142,7 @@ impl<'a> Parser<'a, '_> {
             .strip_prefix("until")
             .filter(|r| r.starts_with([' ', '\t']))
         {
-            let mut names = self.names(at, rest, "until")?;
-            if names.len() != 1 {
-                return self.fail_at(at, "\"until\" takes one name".to_string(), END_HINT);
-            }
-            task.until = names.pop();
+            task.until = self.names(at, rest, "until")?;
         } else if let Some(d) = self.date(end) {
             task.end = Some(d);
         } else if date::parse_duration(end).is_some() {
@@ -251,6 +247,16 @@ impl<'a> Parser<'a, '_> {
                     return Ok(());
                 }
                 "tickinterval" => {
+                    // A unit nobody knows, as in 1decade, leaves the choice
+                    // to the chart: Mermaid reads it like that.
+                    let unit = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+                    if unit.len() < rest.len()
+                        && !unit.is_empty()
+                        && unit.chars().all(char::is_alphabetic)
+                        && crate::gantt::parse_interval(&rest.to_ascii_lowercase()).is_none()
+                    {
+                        return Ok(());
+                    }
                     self.marks.at("/tick_interval".to_string(), at);
                     self.g.tick_interval = Some(rest.to_ascii_lowercase());
                     return Ok(());
@@ -459,7 +465,7 @@ mod tests {
         let ship = &g.sections[1].tasks[2];
         assert!(ship.milestone);
         assert_eq!(ship.link, None);
-        assert_eq!(g.sections[2].tasks[0].until.as_deref(), Some("m1"));
+        assert_eq!(g.sections[2].tasks[0].until, ["m1"]);
         assert!(g.sections[2].tasks[1].vert);
         let fixed = &g.sections[2].tasks[2];
         assert_eq!(fixed.start.as_deref(), Some("2024-12-09"));
@@ -500,7 +506,7 @@ mod tests {
         let p = problem("gantt\n Draft :after, 1d");
         assert!(p.message.contains("not a start"), "{}", p.message);
         let p = problem("gantt\n Draft :2024-01-01, until a b");
-        assert!(p.message.contains("one name"), "{}", p.message);
+        assert!(p.message.contains("no task named"), "{}", p.message);
         let p = problem("gantt\n weekday Moonday");
         assert!(p.message.contains("day of the week"), "{}", p.message);
         let p = problem("gantt\n dateFormat");

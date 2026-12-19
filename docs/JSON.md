@@ -83,6 +83,13 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   `classes` and `style`. Its `direction` is the way things run inside. It is
   followed as long as no edge leads from something in the subgraph to
   something outside. Edges of the subgraph itself are no hindrance.
+- A node with a `diagram` shows that whole diagram, of any kind, under its
+  `label`: `{"id": "login", "label": "Login", "diagram": {"iteru": 1,
+  "kind": "sequence", ...}}`. Theme and fonts are those of the diagram
+  around it; of the `config` inside only the settings of its own kind count.
+  Diagrams stand in one another at most four deep. States take a `diagram`,
+  too. From Mermaid text it is a block: `mermaid login["Login"] {`, the
+  diagram, and a line with `}`.
 - `classes` are named styles; `edge_style` is the style of all edges.
 
 ## Sequence diagram
@@ -166,7 +173,8 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   relationship.
 - Attribute `keys`: `PK`, `FK`, `UK`.
 - `direction`, `classes`, and `classes` and `style` on entities work as in a
-  flowchart.
+  flowchart. So do `subgraphs`, frames around entities and other frames;
+  a relationship may end at a frame.
 
 ## Class diagram
 
@@ -308,7 +316,7 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
     ]},
     {"label": "Build", "tasks": [
       {"label": "Backend", "id": "b1", "after": ["des2"], "duration": "10d", "crit": true},
-      {"label": "Frontend", "after": ["des2"], "until": "b3"},
+      {"label": "Frontend", "after": ["des2"], "until": ["b3"]},
       {"label": "Integration", "id": "b3", "after": ["b1"], "end": "2024-04-03"}
     ]}
   ]
@@ -322,8 +330,8 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   `after` ends (up to 32 names), or, with neither, when the task written
   before it ends. The first task of a chart has nothing before it, so it
   needs a `start` (or an `after` that names a later task).
-- A task ends at its `end`, or after its `duration`, or where the task named
-  in `until` begins. Exactly one of the three is given. A `duration` is a
+- A task ends at its `end`, or after its `duration`, or where the first of the
+  tasks named in `until` begins. Exactly one of the three is given. A `duration` is a
   number and a unit: `ms`, `s`, `m`, `h`, `d`, `w`, `M` (months) or `y`, as in
   `36h` or `1.5d`. Whole months and years follow the calendar; a part of a
   month counts as a part of 30 days and a part of a year as a part of 365.
@@ -424,6 +432,8 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   is drawn at that end, with nothing to show that it goes on.
 - An axis runs upwards: `min` is the smaller number, and the two must be
   far enough apart to tell them apart.
+- A line may have `labels`, texts at its points in the order of the values;
+  an empty one shows nothing. With bars they are kept and not drawn.
 - The bars of several series stand side by side at each place. Lines are
   drawn over the bars, with a dot on each value where there is room.
 - A series with a `name` gets an entry in a legend above the chart; the
@@ -852,7 +862,8 @@ A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,
   A picked commit gets the tag `cherry-pick:` with the name, or the `tag`
   given.
 - A step that cannot be done is an error that names the step: a branch that
-  does not exist, a name used twice, a merge with nothing new.
+  does not exist, a branch made twice, a merge with nothing
+  new. Commits may share a name; it then means the last of them.
 - `direction` is `LR` (the default), `TB` or `BT`: the way time runs. A
   branch has a lane of its own. `order` of a branch says where the lane
   stands, smaller numbers first; the main branch has 0, and branches without

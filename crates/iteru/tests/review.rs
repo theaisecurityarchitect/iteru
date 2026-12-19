@@ -1598,7 +1598,7 @@ fn gantt_text_from_the_fourth_review_is_read_as_meant() {
             vec!["needs a start", "such as 2024-03-01"],
         ),
         (
-            "gantt\n\n tickInterval 1fortnight\n A :2024-01-01, 1d",
+            "gantt\n\n tickInterval 1.5week\n A :2024-01-01, 1d",
             3,
             vec!["\"tickInterval\"", "1week"],
         ),
@@ -1700,9 +1700,11 @@ fn pie_charts_from_the_fourth_review() {
     );
     assert!(c.words.iter().any(|w| w.text == "none [0]"));
     assert!(c.scene.width < 800.0);
-    // A comment after a slice gets a hint of its own.
-    let e = input_error("pie\n \"Dogs\" : 386 %% note");
-    assert!(e.contains("line of its own"), "{e}");
+    // A comment after a slice is dropped.
+    assert_eq!(
+        model("pie\n \"Dogs\" : 386 %% note")["slices"][0]["value"],
+        386.0
+    );
 }
 
 #[test]
@@ -2604,4 +2606,127 @@ fn an_escaped_comma_stays_in_its_value() {
     let s = &m["nodes"][0]["style"];
     assert_eq!(s["stroke"]["dash"], serde_json::json!([5.0, 3.0]), "{s}");
     assert!(s["fill"].is_string(), "{s}");
+}
+
+#[test]
+fn remarks_behind_statements_are_dropped() {
+    for src in [
+        "stateDiagram\nA --> B %% remark\nB --> C",
+        "flowchart TB\nA --> B %% remark\nB --> C",
+        "erDiagram\nA ||--|| B : x\nsubgraph s %% remark\nC\nend",
+    ] {
+        let text = model(src).to_string();
+        assert!(!text.contains("remark"), "{text}");
+    }
+}
+
+#[test]
+fn entities_stand_in_subgraphs() {
+    let m = model(
+        "erDiagram\nTOP ||--|| B : x\nsubgraph TOP [\"The top\"]\ndirection LR\nsubgraph \"in side\"\nC ||--|| D : y\nend\nC\nE\nend\nstyle TOP fill:#ff0000\nend ||--|| E : z",
+    );
+    let subs = m["subgraphs"].as_array().unwrap();
+    assert_eq!(subs[0]["members"], serde_json::json!(["in side", "E"]));
+    assert_eq!(subs[0]["label"], "The top");
+    assert_eq!(subs[0]["direction"], "LR");
+    assert!(subs[0]["style"]["fill"].is_string());
+    assert_eq!(subs[1]["members"], serde_json::json!(["C", "D"]));
+    let ids: Vec<&str> = (m["entities"].as_array().unwrap().iter())
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["B", "C", "D", "E", "end"]);
+    assert!(error_of("erDiagram\nsubgraph a\nB").contains("not closed"));
+    assert!(error_of("erDiagram\nsubgraph a b\nB\nend").contains("quotes"));
+    assert!(error_of("erDiagram\nsubgraph a\nB\nend\na {\nint x\n}").contains("entity"));
+    let deep = format!(
+        "erDiagram\n{}",
+        (0..40)
+            .map(|i| format!("subgraph s{i}\n"))
+            .collect::<String>()
+    );
+    is_limit(iteru::read(&deep, &Limits::default()), "nesting");
+}
+
+#[test]
+fn points_of_lines_have_texts() {
+    let m = model("xychart\nx-axis [a, b, c]\nline [5 \"one, two\", 6, 7 \"x\"]\nbar [1, 2, 3]");
+    assert_eq!(
+        m["series"][0]["labels"],
+        serde_json::json!(["one, two", "", "x"])
+    );
+    assert!(m["series"][1]["labels"].is_null());
+    let svg = svg_of("xychart\nx-axis [a, b, c]\nline [5 \"one, two\", 6, 7 \"x\"]");
+    assert!(svg.contains("one, two"));
+}
+
+#[test]
+fn lines_about_the_look_may_follow_json() {
+    let m = model(
+        "json\n{\"a\": {\"b\": 1}}\nclassDef hot fill:#ff0000\nclass a hot\na@{ view: collapsed }",
+    );
+    assert_eq!(m["entries"][0]["view"], "collapsed");
+    assert!(error_of("json\n{} {}").contains("after the data"));
+}
+
+#[test]
+fn a_task_ends_before_the_first_of_several() {
+    let m = model(
+        "gantt\ntickInterval 1decade\nA :a, 2024-01-01, 1d\nB :b, 2024-01-09, 1d\nC :c, 2024-01-05, 1d\nD :2024-01-02, until b c",
+    );
+    assert_eq!(
+        m["sections"][0]["tasks"][3]["until"],
+        serde_json::json!(["b", "c"])
+    );
+    assert!(m["tick_interval"].is_null());
+}
+
+#[test]
+fn diagrams_stand_in_nodes() {
+    let src = "flowchart LR\n  A --> in\n  mermaid in[\"Head line\"] {\n    ---\n    config:\n      theme: dark\n      sequence:\n        mirrorActors: false\n    ---\n    sequenceDiagram\n      %% gone\n      A->>B: Hello\n  }\n  in --> C";
+    let m = model(src);
+    assert_eq!(m["nodes"][1]["diagram"]["kind"], "sequence");
+    let again = iteru::read(&m.to_string(), &Limits::default()).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&again.to_json()).unwrap(),
+        m
+    );
+    let scene = scene_of(src);
+    let mut seen = Vec::new();
+    fn ids(items: &[Item], out: &mut Vec<String>) {
+        for i in items {
+            if let Item::Group(g) = i {
+                out.extend(g.id.clone());
+                ids(&g.items, out);
+            }
+        }
+    }
+    ids(&scene.items, &mut seen);
+    // Once each: no mirrored participants, and names of their own.
+    assert_eq!(seen.iter().filter(|s| *s == "in/A").count(), 1, "{seen:?}");
+    assert_eq!(seen.iter().filter(|s| *s == "A").count(), 1, "{seen:?}");
+
+    // Errors inside name the line of the whole text.
+    let e = error_of("flowchart LR\n  mermaid x {\n    pie\n      \"a\" : y\n  }");
+    assert!(e.contains("line 4"), "{e}");
+    assert!(error_of("flowchart LR\n  mermaid x {\n    pie").contains("not closed"));
+    // At most four deep, in both forms, and quick to refuse.
+    let mut deep = "flowchart LR\nA".to_string();
+    for _ in 0..5 {
+        deep = format!("flowchart LR\nmermaid x {{\n{deep}\n}}");
+    }
+    is_limit(iteru::read(&deep, &Limits::default()), "nesting");
+    let start = Instant::now();
+    let many = format!("flowchart LR\n{}", "mermaid x {\n".repeat(80_000));
+    assert!(iteru::read(&many, &Limits::default()).is_err());
+    let mut json = r#"{"iteru":1,"kind":"flowchart","nodes":[{"id":"a"}]}"#.to_string();
+    for _ in 0..5 {
+        json =
+            format!(r#"{{"iteru":1,"kind":"flowchart","nodes":[{{"id":"a","diagram":{json}}}]}}"#);
+    }
+    assert!(iteru::read(&json, &Limits::default()).is_err());
+    assert!(start.elapsed() < Duration::from_secs(4));
+    let e = input_error(
+        r#"{"iteru":1,"kind":"flowchart","nodes":[{"id":"a","diagram":{"iteru":1,"kind":"pie","slcies":[]}}]}"#,
+    );
+    assert!(e.contains("slcies"), "{e}");
 }

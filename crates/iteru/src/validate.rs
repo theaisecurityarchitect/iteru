@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 use crate::error::{Error, Problem, Result, suggest};
 use crate::limits::Limits;
 use crate::model::{
-    ArrowHead, ClassDiagram, Diagram, Direction, Document, Er, Flowchart, Journey, Kanban,
-    MindNode, Mindmap, NotePosition, Packet, Pie, Quadrant, Radar, Sankey, SeqEvent, Sequence,
-    StateDiagram, StateKind, Style, Timeline, Treemap, TreemapNode, XyChart,
+    ArrowHead, ClassDiagram, Diagram, Direction, Document, Embedded, Er, Flowchart, Journey,
+    Kanban, MindNode, Mindmap, NotePosition, Packet, Pie, Quadrant, Radar, Sankey, SeqEvent,
+    Sequence, StateDiagram, StateKind, Style, Timeline, Treemap, TreemapNode, XyChart,
 };
 
 /// The longest name a node, participant or class may have, in characters.
@@ -118,6 +118,33 @@ impl Checker<'_> {
         self.problem(path, format!("there is no {what} named \"{shown}\""), hint);
     }
 
+    /// Checks a diagram in a node with the same limits.
+    fn embedded(&mut self, path: &str, inner: Option<&Embedded>) -> Result<()> {
+        let Some(inner) = inner else {
+            return Ok(());
+        };
+        let Some(max_embedded) = self.limits.max_embedded.checked_sub(1) else {
+            return Err(Error::limit(
+                "the nesting of diagrams in diagrams",
+                self.limits.max_embedded,
+            ));
+        };
+        let limits = Limits {
+            max_embedded,
+            ..self.limits.clone()
+        };
+        match check(&inner.0, &limits) {
+            Err(Error::Input(problems)) => {
+                for p in problems {
+                    let path = format!("{path}{}", p.path);
+                    self.problem(path, p.message, p.hint);
+                }
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
     fn flowchart(&mut self, f: &Flowchart) -> Result<()> {
         let l = self.limits;
         Limits::check(
@@ -142,6 +169,7 @@ impl Checker<'_> {
             self.opt_label(&format!("/nodes/{i}/link"), n.link.as_ref())?;
             self.style(&format!("/nodes/{i}/style"), &n.style);
             Limits::check("the number of classes of a node", n.classes.len(), 32)?;
+            self.embedded(&format!("/nodes/{i}/diagram"), n.diagram.as_deref())?;
         }
         for (i, s) in f.subgraphs.iter().enumerate() {
             self.id(&format!("/subgraphs/{i}/id"), &s.id);
@@ -1564,7 +1592,7 @@ impl Checker<'_> {
     fn er(&mut self, e: &Er) -> Result<()> {
         Limits::check(
             "the number of entities",
-            e.entities.len(),
+            e.entities.len() + e.subgraphs.len(),
             self.limits.max_nodes,
         )?;
         Limits::check(
@@ -1605,6 +1633,19 @@ impl Checker<'_> {
                 Limits::check("the number of keys of an attribute", a.keys.len(), 3)?;
             }
         }
+        for (i, s) in e.subgraphs.iter().enumerate() {
+            self.id(&format!("/subgraphs/{i}/id"), &s.id);
+            if !names.insert(&s.id) {
+                self.problem(
+                    format!("/subgraphs/{i}/id"),
+                    format!("the name \"{}\" is used twice", short(&s.id)),
+                    None,
+                );
+            }
+            self.opt_label(&format!("/subgraphs/{i}/label"), s.label.as_ref())?;
+            self.style(&format!("/subgraphs/{i}/style"), &s.style);
+            Limits::check("the number of classes of a subgraph", s.classes.len(), 32)?;
+        }
         for (i, r) in e.relationships.iter().enumerate() {
             for (field, name) in [("from", &r.from), ("to", &r.to)] {
                 if !names.contains(name.as_str()) {
@@ -1618,6 +1659,20 @@ impl Checker<'_> {
             }
             self.label(&format!("/relationships/{i}/label"), &r.label)?;
         }
+        let groups: Vec<(&str, &[String])> = (e.subgraphs.iter())
+            .map(|s| (s.id.as_str(), s.members.as_slice()))
+            .collect();
+        let links: Vec<(&str, &str)> = (e.relationships.iter())
+            .map(|r| (r.from.as_str(), r.to.as_str()))
+            .collect();
+        let words = Nesting {
+            groups: "subgraphs",
+            group: "subgraph",
+            member: "entity or subgraph",
+            links: "relationships",
+            link: "a relationship",
+        };
+        self.nesting(&words, &groups, &links, &names)?;
         for (name, st) in &e.classes {
             self.id(&format!("/classes/{name}"), name);
             self.style(&format!("/classes/{name}"), st);
@@ -1823,6 +1878,14 @@ impl Checker<'_> {
             self.opt_label(&format!("{p}/label"), s.label.as_ref())?;
             self.style(&format!("{p}/style"), &s.style);
             Limits::check("the number of classes of a state", s.classes.len(), 32)?;
+            self.embedded(&format!("{p}/diagram"), s.diagram.as_deref())?;
+            if s.diagram.is_some() && (s.kind != StateKind::State || !s.members.is_empty()) {
+                self.problem(
+                    format!("{p}/diagram"),
+                    "only a state of the kind \"state\" without members holds a diagram".into(),
+                    None,
+                );
+            }
             Limits::check(
                 "the number of members of a state",
                 s.members.len(),
@@ -2745,6 +2808,16 @@ impl Checker<'_> {
                     "a value is a number from -1e15 to 1e15".into(),
                     None,
                 );
+            }
+            if s.labels.len() > s.values.len() {
+                self.problem(
+                    format!("/series/{i}/labels"),
+                    "the series has more labels than values".into(),
+                    Some("give a label for each value; an empty one shows nothing".into()),
+                );
+            }
+            for (j, l) in s.labels.iter().enumerate() {
+                self.label(&format!("/series/{i}/labels/{j}"), l)?;
             }
             if names > 0 && s.values.len() > names {
                 self.problem(

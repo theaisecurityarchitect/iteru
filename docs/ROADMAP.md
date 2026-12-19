@@ -22,7 +22,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Links and scripts in diagrams are data: nothing is loaded, no script reaches the SVG
 - [ ] Links as an option of the SVG output, for callers that want them (only `http`, `https`, `mailto`)
 - [ ] Comparison with published example diagrams of every kind
-- [ ] Embedded diagrams: one diagram inside a node of another
+- [x] Embedded diagrams: a whole diagram of any kind inside a node of a flowchart or a state, up to four deep
 
 ## 2. Layout
 - [x] Layered layout with few crossings, in all four directions, with nested subgraphs, cycles and self-loops
@@ -42,7 +42,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [ ] Flowchart: icons and images
 - [x] Sequence diagram: participants of all eight kinds, messages, activation, loops, alternatives, parallel and critical parts, breaks, coloured regions, notes, boxes, numbering, creating and destroying
 - [x] Sequence diagram: the newer arrows (half heads, central connections), menus on participants as data
-- [x] Entity relationship diagram: entities with attributes, keys and comments, relationships with all cardinalities, aliases, direction, classes and styles
+- [x] Entity relationship diagram: entities with attributes, keys and comments, relationships with all cardinalities, aliases, direction, classes and styles; subgraphs, also nested, with relationships to them
 - [x] Class diagram: classes with attributes, methods, visibility, static and abstract members, type parameters and annotations; all relations with labels and cardinalities, lollipop interfaces; notes; namespaces, also nested; direction, styles and style classes
 - [ ] Class diagram: a layout that keeps diagrams with namespaces compact
 - [x] State diagram: states with texts, start and end, choices, forks and joins, states inside states, regions that run side by side, transitions with labels and to the state itself, notes, direction, styles and classes
@@ -53,7 +53,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [ ] Gantt chart: a line down the chart can run through the text of a task beside its bar
 - [ ] Gantt chart: a line for today from text (it needs the clock; today it is drawn only from a date in the JSON), `click` with a callback (never: nothing is executed)
 - [x] Pie chart: slices with shares, legend, values in the legend, title, text position and the pie theme variables
-- [x] XY chart: bars and lines over names or numbers, several series side by side, a legend, both directions, values on the bars, axis settings and colours
+- [x] XY chart: bars and lines over names or numbers, several series side by side, texts at the points of lines, a legend, both directions, values on the bars, axis settings and colours
 - [x] Quadrant chart: the four quarters with their texts, texts at both ends of both axes, points with a radius, colours and classes, sizes and colours from the settings
 - [x] Radar chart: axes, curves by position and by name, a scale with rings, round or with corners, a legend, sizes and colours from the settings
 - [x] Mind map: the root in the middle with branches to both sides, six outlines, Markdown texts, classes; icons are kept but not drawn

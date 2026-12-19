@@ -6,6 +6,7 @@ use super::draw::{
     Look, arrow_head, clip_end, clip_start, ellipse_points, frame_title, line_path, polygon,
     rect_points, shorten_end, still_on,
 };
+use super::embed::Inset;
 use super::flowchart::dir_of;
 use crate::error::Result;
 use crate::geom::{Point, Rect};
@@ -193,6 +194,7 @@ pub(crate) fn draw(
 
     let mut looks = Vec::with_capacity(n);
     let mut blocks = Vec::with_capacity(n);
+    let mut insets: Vec<Option<Inset>> = Vec::with_capacity(n);
     for (i, s) in d.states.iter().enumerate() {
         deadline.check()?;
         let mut st = Style::default();
@@ -220,7 +222,20 @@ pub(crate) fn draw(
         let text = s.label.as_deref().unwrap_or(&s.id);
         let frame = is_frame(s);
         let horiz = sideways(i);
+        let inset = match &s.diagram {
+            Some(inner) if !frame && s.kind == StateKind::State => Some(Inset::new(
+                inner,
+                &s.id,
+                s.label.as_deref(),
+                &look,
+                cfg,
+                limits,
+                deadline,
+            )?),
+            _ => None,
+        };
         let block = match s.kind {
+            _ if inset.is_some() => TextBlock::default(),
             StateKind::State => TextBlock::layout(
                 &RichText::parse(text, false),
                 &ts,
@@ -239,6 +254,7 @@ pub(crate) fn draw(
             });
         } else {
             let (w, h) = match s.kind {
+                _ if let Some(inset) = &inset => (inset.w, inset.h),
                 StateKind::Start | StateKind::End => (2.0 * DOT + 4.0, 2.0 * DOT + 4.0),
                 StateKind::Choice => (CHOICE, CHOICE),
                 StateKind::Fork | StateKind::Join => {
@@ -293,6 +309,7 @@ pub(crate) fn draw(
         }
         looks.push(look);
         blocks.push(block);
+        insets.push(inset);
     }
     for (node, t) in g.nodes.iter_mut().zip(&tree.nodes) {
         node.parent = t.parent;
@@ -667,6 +684,7 @@ pub(crate) fn draw(
             StateKind::Fork | StateKind::Join => {
                 items.push(Item::Shape(Shape::rect(r, 2.0, Some(theme.line), None)))
             }
+            _ if let Some(inset) = &mut insets[i] => inset.draw(&r, look, cfg, &mut items),
             _ => {
                 items.push(look.shape(Geom::Rect {
                     x: r.x,

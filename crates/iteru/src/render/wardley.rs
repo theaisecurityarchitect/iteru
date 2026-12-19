@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-use super::draw::{arrow_head, polygon, rect_points, shorten_end};
+use super::draw::{arrow_head, crosses, polygon, rect_points, shorten_end};
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
 use crate::limits::Deadline;
@@ -23,26 +23,6 @@ fn circle(center: Point, r: f64, fill: Option<Color>, stroke: Option<Stroke>) ->
         ry: r,
     };
     Shape::new(geom, fill, stroke)
-}
-
-/// Whether a piece of a line runs through a box.
-fn crosses(a: Point, b: Point, r: &Rect) -> bool {
-    let (mut from, mut to) = (0.0f64, 1.0f64);
-    for (p, d, low, high) in [
-        (a.x, b.x - a.x, r.x, r.right()),
-        (a.y, b.y - a.y, r.y, r.bottom()),
-    ] {
-        if d.abs() < 1e-9 {
-            if p < low || p > high {
-                return false;
-            }
-            continue;
-        }
-        let (u, v) = ((low - p) / d, (high - p) / d);
-        from = from.max(u.min(v));
-        to = to.min(u.max(v));
-    }
-    from < to
 }
 
 fn overlap(a: &Rect, b: &Rect) -> f64 {

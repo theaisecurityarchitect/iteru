@@ -420,6 +420,10 @@ pub struct Node {
     /// A short text shown when pointing at the node.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<String>,
+    /// A whole diagram that is drawn in the node, of any kind. The label is
+    /// its heading; without one it has none. The shape does not count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagram: Option<Box<Embedded>>,
 }
 
 string_enum! {
@@ -949,6 +953,9 @@ pub struct Er {
     /// The relationships.
     #[serde(default)]
     pub relationships: Vec<Relationship>,
+    /// Frames around entities. Relationships may end at them, too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subgraphs: Vec<Subgraph>,
     /// Styles by class name. The class "default" applies to every entity.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub classes: BTreeMap<String, Style>,
@@ -1222,6 +1229,10 @@ pub struct State {
     /// Style of this state alone.
     #[serde(default, skip_serializing_if = "Style::is_empty")]
     pub style: Style,
+    /// A whole diagram that is drawn in the state, of any kind. The label is
+    /// its heading; without one it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagram: Option<Box<Embedded>>,
 }
 
 /// A way from one state to another.
@@ -1360,6 +1371,10 @@ pub struct XySeries {
     /// The values, one for each place along the x-axis.
     #[serde(default)]
     pub values: Vec<f64>,
+    /// Texts at the points of a line, in the order of the values. An empty
+    /// text shows nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
 }
 
 /// An XY chart: bars and lines over two axes.
@@ -3082,6 +3097,7 @@ impl AgentFlow {
                     classes: n.classes.clone(),
                     style: n.style.clone(),
                     link: None,
+                    diagram: None,
                     tooltip: n
                         .data
                         .get("description")
@@ -3565,7 +3581,8 @@ impl Weekday {
 
 /// One task of a Gantt chart. It starts at `start`, or after the tasks named
 /// in `after`, or where the task before it ends. It ends at `end`, or after
-/// `duration`, or where the task named in `until` starts.
+/// `duration`, or where the first of the tasks named in `until`
+/// starts.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GanttTask {
@@ -3587,9 +3604,9 @@ pub struct GanttTask {
     /// `M` (months) or `y`, such as `3d`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<String>,
-    /// The name of a task this one ends at the start of.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub until: Option<String>,
+    /// Names of tasks this one ends before: when the first of them starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub until: Vec<String>,
     /// The task is finished.
     #[serde(default, skip_serializing_if = "is_false")]
     pub done: bool,
@@ -3823,6 +3840,56 @@ pub struct Document {
     pub meta: Meta,
     /// The content.
     pub diagram: Diagram,
+}
+
+/// A diagram inside a node of another. In JSON it is written like a diagram
+/// of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Embedded(pub Document);
+
+impl Serialize for Embedded {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let text = crate::json::to_json(&self.0);
+        let data: crate::data::Data =
+            serde_json::from_str(&text).map_err(serde::ser::Error::custom)?;
+        data.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Embedded {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let data = crate::data::Data::deserialize(d)?;
+        crate::json::document(data).map(Self).map_err(|e| {
+            let said = match &e {
+                crate::error::Error::Input(list) => list.first().map(|p| {
+                    let at = if p.path.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" at {}", p.path)
+                    };
+                    let hint = p.hint.as_ref().map_or(String::new(), |h| format!("; {h}"));
+                    format!("{}{at}{hint}", p.message)
+                }),
+                _ => None,
+            };
+            serde::de::Error::custom(format!(
+                "in the diagram here: {}",
+                said.unwrap_or_else(|| e.to_string())
+            ))
+        })
+    }
+}
+
+impl JsonSchema for Embedded {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Embedded".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "A diagram inside a node of another, written like a diagram of its own.",
+            "$ref": "#",
+        })
+    }
 }
 
 #[cfg(test)]

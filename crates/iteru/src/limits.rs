@@ -15,6 +15,8 @@ pub struct Limits {
     pub max_edges: usize,
     /// The deepest nesting of subgraphs, blocks and JSON values.
     pub max_depth: usize,
+    /// How deep diagrams may stand in nodes of other diagrams.
+    pub max_embedded: usize,
     /// The longest single label in characters.
     pub max_label_chars: usize,
     /// The most characters of text in the whole diagram.
@@ -42,6 +44,7 @@ impl Default for Limits {
             max_nodes: 2_000,
             max_edges: 4_000,
             max_depth: 32,
+            max_embedded: 4,
             max_label_chars: 4_000,
             max_text_chars: 400_000,
             max_layout_points: 100_000,

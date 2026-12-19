@@ -18,6 +18,7 @@ mod c4;
 mod class;
 mod cynefin;
 mod data;
+mod embed;
 mod er;
 mod eventmodeling;
 mod flowchart;
@@ -132,14 +133,31 @@ impl<'a> Cursor<'a> {
 
     /// Skips spaces, tabs and line ends.
     pub(crate) fn skip_blank(&mut self) {
-        while matches!(self.peek(), Some(' ' | '\t' | '\n')) {
-            self.pos += 1;
+        loop {
+            while matches!(self.peek(), Some(' ' | '\t' | '\n')) {
+                self.pos += 1;
+            }
+            if !self.at_remark() {
+                break;
+            }
+            self.take_line();
         }
+    }
+
+    /// Whether the line ends here, with no remark in between.
+    pub(crate) fn at_break(&self) -> bool {
+        matches!(self.peek(), None | Some('\n'))
+    }
+
+    /// Whether a remark behind a statement starts here. Those on lines of
+    /// their own are gone before anything is read.
+    fn at_remark(&self) -> bool {
+        self.starts_with("%%") && matches!(self.before(), Some(' ' | '\t'))
     }
 
     /// Whether the line or statement ends here.
     pub(crate) fn at_line_end(&self) -> bool {
-        matches!(self.peek(), None | Some('\n'))
+        self.at_break() || self.at_remark()
     }
 
     /// Takes the rest of the line, without its end.
@@ -674,6 +692,7 @@ pub(crate) fn prepare(src: &str) -> Result<Prepared> {
     let mut out = String::with_capacity(text.len());
     let mut pos = 0;
     let mut started = false;
+    let mut embeds = false;
     while pos < text.len() {
         let line_end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
         let line = &text[pos..line_end];
@@ -686,6 +705,28 @@ pub(crate) fn prepare(src: &str) -> Result<Prepared> {
                 // remarks. Which are some is known when YAML is read.
                 out.push_str(&text[pos..]);
                 break;
+            }
+            embeds = word.starts_with("flowchart")
+                || word.starts_with("stateDiagram")
+                || word.starts_with("swimlane")
+                || word == "graph";
+        }
+        if embeds && line[lead..].starts_with("mermaid") && embed::opens(line).is_some() {
+            // What a diagram in a node has of its own stays with it.
+            let body = (line_end + 1).min(text.len());
+            match embed::closes(&text[body..]) {
+                Some(len) => {
+                    out.push_str(&text[pos..body + len]);
+                    // The line that closes it starts with }.
+                    let end = text[body + len..]
+                        .find('\n')
+                        .map_or(text.len(), |i| body + len + i + 1);
+                    out.push_str(&text[body + len..end]);
+                    pos = end;
+                    continue;
+                }
+                // The reader says what is missing.
+                None => embeds = false,
             }
         }
         if line[lead..].starts_with("%%{") {

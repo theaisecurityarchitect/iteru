@@ -103,36 +103,26 @@ pub fn history(g: &GitGraph, main: &str, main_order: f64, problems: &mut Vec<Pro
     };
     for (i, action) in g.actions.iter().enumerate() {
         // The name a new commit gets, unless it is taken.
-        let name = |id: &Option<String>,
-                    h: &History,
-                    commit_at: &HashMap<String, usize>|
-         -> Option<String> {
-            match id {
-                Some(id) if commit_at.contains_key(id) => None,
-                Some(id) => Some(id.clone()),
-                None => {
-                    let mut n = h.commits.len();
-                    let mut made = made_up(n);
-                    while commit_at.contains_key(&made) {
-                        n += 1;
-                        made = made_up(n);
+        let name =
+            |id: &Option<String>, h: &History, commit_at: &HashMap<String, usize>| -> String {
+                match id {
+                    // A name used again means the later commit from then on, as
+                    // in Mermaid.
+                    Some(id) => id.clone(),
+                    None => {
+                        let mut n = h.commits.len();
+                        let mut made = made_up(n);
+                        while commit_at.contains_key(&made) {
+                            n += 1;
+                            made = made_up(n);
+                        }
+                        made
                     }
-                    Some(made)
                 }
-            }
-        };
-        let taken = |id: &Option<String>| {
-            format!(
-                "there is a commit named \"{}\" already",
-                shown(id.as_deref().unwrap_or_default())
-            )
-        };
+            };
         match action {
             GitAction::Commit { id, tag, kind, .. } => {
-                let Some(made) = name(id, &h, &commit_at) else {
-                    problem(i, taken(id), Some("give every commit its own id".into()));
-                    continue;
-                };
+                let made = name(id, &h, &commit_at);
                 commit_at.insert(made.clone(), h.commits.len());
                 // It follows the last commit of its branch; on a new branch
                 // that is the commit the branch started at.
@@ -211,10 +201,7 @@ pub fn history(g: &GitGraph, main: &str, main_order: f64, problems: &mut Vec<Pro
                     );
                     continue;
                 }
-                let Some(made) = name(id, &h, &commit_at) else {
-                    problem(i, taken(id), Some("give every commit its own id".into()));
-                    continue;
-                };
+                let made = name(id, &h, &commit_at);
                 commit_at.insert(made.clone(), h.commits.len());
                 h.branches[current].head = Some(h.commits.len());
                 h.commits.push(Commit {
@@ -271,7 +258,7 @@ pub fn history(g: &GitGraph, main: &str, main_order: f64, problems: &mut Vec<Pro
                         continue;
                     }
                 }
-                let made = name(&None, &h, &commit_at).unwrap_or_default();
+                let made = name(&None, &h, &commit_at);
                 commit_at.insert(made.clone(), h.commits.len());
                 h.branches[current].head = Some(h.commits.len());
                 let note = match parent {
@@ -340,10 +327,6 @@ mod tests {
     #[test]
     fn what_cannot_be_done_is_said() {
         for (steps, word) in [
-            (
-                r#"{"action":"commit","id":"a"},{"action":"commit","id":"a"}"#,
-                "already",
-            ),
             (r#"{"action":"branch","name":"main"}"#, "already"),
             (r#"{"action":"checkout","name":"mian"}"#, "did you mean"),
             (r#"{"action":"merge","name":"none"}"#, "no branch"),

@@ -57,6 +57,8 @@ fn list(s: &str) -> std::result::Result<(Vec<&str>, &str), &'static str> {
             // A quote opens a text only at the start of an entry, so that
             // an apostrophe inside a word is just a character.
             (None, '"' | '\'') if body[start..i].trim().is_empty() => quote = Some(ch),
+            // After a number comes the text of its point.
+            (None, '"') if number(body[start..i].trim()).is_some() => quote = Some(ch),
             (None, ',') => {
                 entries.push(body[start..i].trim());
                 start = i + 1;
@@ -190,7 +192,19 @@ impl Reader<'_, '_> {
             self.limits.max_layout_points,
         )?;
         let mut values = Vec::with_capacity(entries.len());
+        let mut labels = Vec::new();
         for e in entries {
+            // A text in quotes may follow the number.
+            let (e, text) = match e.split_once('"') {
+                Some((n, t)) if t.ends_with('"') && !n.trim().is_empty() => {
+                    (n.trim(), &t[..t.len() - 1])
+                }
+                _ => (e, ""),
+            };
+            if !text.is_empty() {
+                labels.resize(values.len(), String::new());
+                labels.push(text.to_string());
+            }
             let Some(v) = number(e) else {
                 return self.fail_at(
                     at,
@@ -202,7 +216,12 @@ impl Reader<'_, '_> {
         }
         self.marks
             .at(format!("/series/{}", self.chart.series.len()), at);
-        self.chart.series.push(XySeries { kind, name, values });
+        self.chart.series.push(XySeries {
+            kind,
+            name,
+            values,
+            labels,
+        });
         Ok(())
     }
 

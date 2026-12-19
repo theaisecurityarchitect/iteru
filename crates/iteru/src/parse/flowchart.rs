@@ -883,6 +883,15 @@ impl<'a, 'c> Parser<'a, 'c> {
             return Ok(());
         }
         let start = self.c.pos();
+        if self.agent.is_none()
+            && let Some(block) = super::embed::read(self.c, self.limits)?
+        {
+            let node = self.node_mut(&block.id)?;
+            node.label = block.title;
+            node.diagram = Some(block.diagram);
+            self.mention(&block.id);
+            return self.end_of_statement();
+        }
         // A word is a keyword only if what follows is not an edge: a node
         // may be called "style".
         let keyword = |p: &mut Self, word: &str| -> bool {

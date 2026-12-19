@@ -836,7 +836,7 @@ fn too_many_points(g: &Graph) -> crate::error::Error {
 
 /// The parent of every node. Parents that are not clusters, or that form a
 /// ring, are left out.
-fn parents(g: &Graph) -> Vec<Option<usize>> {
+pub fn parents(g: &Graph) -> Vec<Option<usize>> {
     let n = g.nodes.len();
     let mut parent: Vec<Option<usize>> = g
         .nodes

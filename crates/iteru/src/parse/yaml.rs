@@ -151,7 +151,7 @@ impl Yaml<'_, '_, '_> {
         if self.c.peek() == Some('#') && self.after_blank() {
             self.c.take_line();
         }
-        if self.c.at_line_end() {
+        if self.c.at_break() {
             return Ok(());
         }
         let rest = excerpt(self.c.line_from(self.c.pos()));
@@ -211,7 +211,7 @@ impl Yaml<'_, '_, '_> {
         let mut fresh = !key;
         loop {
             self.c.skip_space();
-            if self.c.at_line_end() || self.c.peek() == Some('#') {
+            if self.c.at_break() || self.c.peek() == Some('#') {
                 self.rest_of_line()?;
                 let back = (self.c.pos(), self.line);
                 let more = self.next_line()?;
@@ -550,7 +550,7 @@ impl Yaml<'_, '_, '_> {
                 self.c.set_pos(self.c.pos() + end);
                 let mut more = false;
                 // A remark ends the text.
-                while self.c.at_line_end() {
+                while self.c.at_break() {
                     let back = (self.c.pos(), self.line);
                     let mut breaks = 0;
                     while self.c.peek() == Some('\n') {
@@ -761,7 +761,7 @@ impl Yaml<'_, '_, '_> {
                         lines += 1;
                     }
                     self.c.set_pos(self.c.pos() + end);
-                    if !self.c.at_line_end() || self.c.at_end() {
+                    if !self.c.at_break() || self.c.at_end() {
                         break;
                     }
                     self.flow_gap();
@@ -1006,7 +1006,7 @@ pub(super) fn read(c: &mut Cursor<'_>, limits: &Limits) -> Result<Data> {
     }
     let start = (y.c.pos(), y.line);
     y.c.skip_space();
-    if y.c.at_line_end() || y.c.peek() == Some('#') {
+    if y.c.at_break() || y.c.peek() == Some('#') {
         y.rest_of_line()?;
         if !y.next_line()? {
             return y.fail("there is no data here", "write YAML below the first line");

@@ -467,6 +467,7 @@ impl<'a> Parser<'a, '_> {
         let text = if self.c.eat(":") {
             self.take_text().trim().to_string()
         } else if self.c.at_line_end() {
+            self.c.take_line();
             let mut lines: Vec<&str> = Vec::new();
             loop {
                 if self.c.at_end() {
@@ -603,6 +604,12 @@ impl<'a> Parser<'a, '_> {
         }
         let start = self.c.pos();
         self.stmt = start;
+        if let Some(block) = super::embed::read(self.c, self.limits)? {
+            let i = self.state(&block.id, StateKind::State)?;
+            self.d.states[i].label = block.title;
+            self.d.states[i].diagram = Some(block.diagram);
+            return self.end_of_line();
+        }
         for keyword in [
             "direction",
             "state",

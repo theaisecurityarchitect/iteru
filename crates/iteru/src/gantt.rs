@@ -255,7 +255,7 @@ pub fn schedule(g: &Gantt, limits: &Limits, deadline: &Deadline) -> Result<Plan>
         after: Vec<usize>,
         end: Option<i64>,
         duration: Option<(f64, date::Unit)>,
-        until: Option<usize>,
+        until: Vec<usize>,
     }
     let mut given: Vec<Given> = Vec::with_capacity(tasks.len());
     for (i, (path, t)) in tasks.iter().enumerate() {
@@ -264,7 +264,7 @@ pub fn schedule(g: &Gantt, limits: &Limits, deadline: &Deadline) -> Result<Plan>
             after: Vec::new(),
             end: None,
             duration: None,
-            until: None,
+            until: Vec::new(),
         };
         let date_of = |field: &str, text: &str, problems: &mut Vec<Problem>| {
             let at = date::parse_iso(text.trim());
@@ -335,10 +335,17 @@ pub fn schedule(g: &Gantt, limits: &Limits, deadline: &Deadline) -> Result<Plan>
                 );
             }
         }
-        if let Some(name) = &t.until {
-            gv.until = task_of("until", name, &mut problems);
+        Limits::check(
+            "the number of tasks a task ends before",
+            t.until.len(),
+            MAX_AFTER,
+        )?;
+        for (k, name) in t.until.iter().enumerate() {
+            if let Some(j) = task_of(&format!("until/{k}"), name, &mut problems) {
+                gv.until.push(j);
+            }
         }
-        let ends = [t.end.is_some(), t.duration.is_some(), t.until.is_some()]
+        let ends = [t.end.is_some(), t.duration.is_some(), !t.until.is_empty()]
             .iter()
             .filter(|b| **b)
             .count();
@@ -413,7 +420,9 @@ pub fn schedule(g: &Gantt, limits: &Limits, deadline: &Deadline) -> Result<Plan>
                         None => None,
                     }
                 } else {
-                    gv.until.and_then(|j| start[j])
+                    (gv.until.iter().map(|&j| start[j]))
+                        .try_fold(i64::MAX, |m, s| s.map(|s| m.min(s)))
+                        .filter(|_| !gv.until.is_empty())
                 };
                 moved |= end[i].is_some();
             }
@@ -541,7 +550,7 @@ mod tests {
             },
             GanttTask {
                 start: Some("2014-01-01".into()),
-                until: Some("c".into()),
+                until: vec!["c".into()],
                 ..task("E")
             },
         ]);

@@ -286,6 +286,26 @@ pub fn free_place(line: &[Point], w: f64, h: f64, taken: &[Rect]) -> Point {
     best.1
 }
 
+/// Whether a piece of a line runs through a box.
+pub fn crosses(a: Point, b: Point, r: &Rect) -> bool {
+    let (mut from, mut to) = (0.0f64, 1.0f64);
+    for (p, d, low, high) in [
+        (a.x, b.x - a.x, r.x, r.right()),
+        (a.y, b.y - a.y, r.y, r.bottom()),
+    ] {
+        if d.abs() < 1e-9 {
+            if p < low || p > high {
+                return false;
+            }
+            continue;
+        }
+        let (u, v) = ((low - p) / d, (high - p) / d);
+        from = from.max(u.min(v));
+        to = to.min(u.max(v));
+    }
+    from < to
+}
+
 /// Cuts the end of a line off where it enters a shape.
 pub fn clip_end(points: &mut Vec<Point>, hull: &[Point]) {
     points.reverse();

@@ -846,6 +846,8 @@ pub struct Config {
     pub gantt_top_axis: bool,
     /// Gantt chart: tasks that do not overlap share a row.
     pub gantt_compact: bool,
+    /// All settings as they were given.
+    pub all: Map<String, Value>,
 }
 
 impl Default for Config {
@@ -970,6 +972,7 @@ impl Config {
             gantt_axis_format: text_of(gantt, "axisFormat"),
             gantt_tick_interval: text_of(gantt, "tickInterval"),
             gantt_top_axis: flag(gantt, "topAxis", false),
+            all: map.clone(),
             gantt_compact: gantt
                 .and_then(|m| m.get("displayMode"))
                 .and_then(Value::as_str)

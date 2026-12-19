@@ -2331,7 +2331,7 @@ fn git_graphs_keep_to_the_limits() {
         let e = iteru::read(src, &limits).map(|_| ()).expect_err(src);
         assert!(e.to_string().contains(word), "{src}: {e}");
     };
-    refused("gitGraph\ncommit id: \"a\"\ncommit id: \"a\"", "line 3");
+    refused("gitGraph\ncommit\nbranch main", "line 3");
     refused("gitGraph\ncommit\nmerge main", "into itself");
     refused(
         "gitGraph\ncommit\nbranch b\ncheckout main\nmerge b",

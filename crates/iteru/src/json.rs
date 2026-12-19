@@ -160,6 +160,13 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         value.depth(),
         limits.max_depth * 3 + 8,
     )?;
+    let doc = document(value)?;
+    validate::check(&doc, limits)?;
+    Ok(doc)
+}
+
+/// Turns JSON that was read into a diagram, without checking it.
+pub(crate) fn document(value: Data) -> Result<Document> {
     let Data::Object(mut map) = value else {
         return Err(Error::input(
             Problem::at_path("", "a diagram is a JSON object")
@@ -262,9 +269,7 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
             ));
         }
     };
-    let doc = Document { meta, diagram };
-    validate::check(&doc, limits)?;
-    Ok(doc)
+    Ok(Document { meta, diagram })
 }
 
 /// Writes a diagram as JSON: the version and the kind first, then the keys in

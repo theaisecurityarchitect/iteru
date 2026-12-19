@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::draw::{Look, clip_end, clip_start, line_path, rect_points, shorten_end};
+use super::draw::{Look, clip_end, clip_start, frame_title, line_path, rect_points, shorten_end};
 use super::flowchart::dir_of;
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
@@ -209,6 +209,50 @@ pub(crate) fn draw(
             h,
         });
     }
+    let n = er.entities.len();
+    let mut frames = Vec::with_capacity(er.subgraphs.len());
+    for (i, s) in er.subgraphs.iter().enumerate() {
+        index.insert(&s.id, n + i);
+        let mut st = Style::default();
+        for c in &s.classes {
+            if let Some(cs) = er.classes.get(c) {
+                st.apply(cs);
+            }
+        }
+        st.apply(&s.style);
+        let look = Look::new(
+            theme.cluster_bkg,
+            theme.cluster_border,
+            theme.title,
+            theme.font_size,
+        )
+        .with(&st);
+        let mut ts = TextStyle::new(look.size, look.text);
+        ts.bold = look.bold;
+        ts.italic = look.italic;
+        let title = TextBlock::layout(
+            &RichText::parse(s.label.as_deref().unwrap_or(&s.id), s.markdown),
+            &ts,
+            Some(300.0),
+        );
+        g.nodes.push(layered::Node {
+            cluster: true,
+            title_w: title.width,
+            title_h: title.height,
+            dir: s.direction.map(dir_of),
+            ..layered::Node::default()
+        });
+        frames.push((look, title));
+    }
+    for (i, s) in er.subgraphs.iter().enumerate() {
+        for m in &s.members {
+            if let Some(&mi) = index.get(m.as_str())
+                && g.nodes[mi].parent.is_none()
+            {
+                g.nodes[mi].parent = Some(n + i);
+            }
+        }
+    }
     let label_style = TextStyle::new(theme.font_size * 0.875, theme.text);
     let mut labels = Vec::with_capacity(er.relationships.len());
     for r in &er.relationships {
@@ -229,6 +273,43 @@ pub(crate) fn draw(
 
     let mut out: Vec<Item> = Vec::new();
     let mut label_items = Vec::new();
+    // Outer frames first, so that inner ones lie on top.
+    let parents = layered::parents(&g);
+    let mut order: Vec<(usize, usize)> = (0..er.subgraphs.len())
+        .map(|i| {
+            let up = std::iter::successors(parents[n + i], |p| parents[*p]);
+            (up.take(limits.max_depth + 1).count(), i)
+        })
+        .collect();
+    order.sort_unstable();
+    for (_, i) in order {
+        let r = placed.nodes[n + i];
+        let (look, title) = &frames[i];
+        let mut items = vec![Item::Shape(Shape::rect(
+            r,
+            0.0,
+            look.fill,
+            look.stroke.clone(),
+        ))];
+        let y = r.y + 6.0;
+        frame_title(
+            &placed,
+            &g,
+            n + i,
+            (title.width, title.height),
+            y,
+            look.fill.unwrap_or(theme.background),
+            &mut items,
+            &mut label_items,
+            |x, out| title.draw_centered(out, Point::new(x, y + title.height / 2.0)),
+        );
+        out.push(Item::Group(Group {
+            role: Role::Cluster,
+            id: Some(er.subgraphs[i].id.clone()),
+            items,
+            ..Group::default()
+        }));
+    }
     for (ri, r) in er.relationships.iter().enumerate() {
         let route = &placed.edges[ri];
         let (Some(&a), Some(&b)) = (index.get(r.from.as_str()), index.get(r.to.as_str())) else {

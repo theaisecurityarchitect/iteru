@@ -175,7 +175,19 @@ fn statement(
 fn json(c: &mut Cursor<'_>, limits: &Limits) -> Result<Data> {
     let start = c.pos();
     let rest = c.rest();
-    serde_json::from_str::<Data>(rest).map_err(|e| {
+    let mut found = serde_json::Deserializer::from_str(rest).into_iter::<Data>();
+    let first = found.next();
+    let end = found.byte_offset();
+    // Lines about the look may follow the data.
+    let data = match first {
+        Some(Ok(data)) => {
+            c.set_pos(start + end);
+            return Ok(data);
+        }
+        Some(Err(e)) => Err(e),
+        None => serde_json::from_str::<Data>(rest),
+    };
+    data.map_err(|e| {
         let said = e.to_string();
         if said.starts_with("recursion limit exceeded") {
             return Error::limit("the nesting of the data", limits.max_depth);
@@ -250,6 +262,22 @@ pub(super) fn parse(
         json(c, limits)?
     };
     marks.at("/data".into(), 0);
+    loop {
+        c.skip_blank();
+        if c.at_end() {
+            break;
+        }
+        let at = c.pos();
+        if !statement(c, &mut d, limits, marks)? {
+            let rest = excerpt(c.line_from(at));
+            return fail(
+                c,
+                at,
+                format!("cannot read \"{rest}\" after the data"),
+                "there is one value; lines with class, style or path@{ view: collapsed } may follow",
+            );
+        }
+    }
     c.set_pos(c.pos() + c.rest().len());
     Ok(Diagram::Data(d))
 }
