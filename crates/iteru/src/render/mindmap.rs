@@ -1,8 +1,9 @@
-//! Draws mind maps: the root in the middle, its branches to both sides.
+//! Draws mind maps: the root in the middle, its branches to both sides or
+//! all around it.
 
 use serde_json::{Map, Value};
 
-use super::draw::{Look, fill_for_text, ink_on, line_path, polygon};
+use super::draw::{Look, crosses, fill_for_text, ink_on, line_path, polygon};
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
 use crate::icons::{self, Ready};
@@ -17,10 +18,12 @@ use crate::theme::{Config, num};
 const ACROSS: f64 = 44.0;
 const BETWEEN: f64 = 12.0;
 
-/// A node with its place.
 /// Room between an icon and the text behind it.
 const ICON_GAP: f64 = 6.0;
+/// Larger maps are not laid out all around the root.
+const MOST_AROUND: usize = 400;
 
+/// A node with its place.
 struct Placed<'a> {
     node: &'a MindNode,
     parent: Option<usize>,
@@ -239,6 +242,15 @@ pub(super) fn draw(
         }
     }
 
+    // Mermaid's name for the layout that puts branches all around the root.
+    let around = matches!(
+        config.get("layout").and_then(Value::as_str),
+        Some("radial" | "cose-bilkent")
+    ) && nodes.len() <= MOST_AROUND;
+    if around {
+        all_around(&mut nodes, deadline)?;
+    }
+
     let mut routes = Vec::new();
     if let Some(grid) = &cfg.grid {
         let mut g = Graph::default();
@@ -282,6 +294,11 @@ pub(super) fn draw(
         // On a grid the line to a node has the number before the node's.
         let line = if let Some(route) = routes.get(i - 1) {
             line_path(&route.points, cfg.curve)
+        } else if around {
+            Geom::Line {
+                from: Point::new(p.x, p.y),
+                to: Point::new(n.x, n.y),
+            }
         } else {
             let mut path = PathBuilder::new();
             path.move_to(from.x, from.y);
@@ -375,4 +392,98 @@ pub(super) fn draw(
         }));
     }
     Ok(out)
+}
+
+/// Puts the branches of every node on rays from the root. Each has a share of
+/// the circle as large as what is on it, and the branches of one node are all
+/// as far out as it takes for nothing to lie on anything else.
+fn all_around(nodes: &mut [Placed], deadline: &Deadline) -> Result<()> {
+    use std::f64::consts::{PI, TAU};
+    const WIDER: f64 = 1.7;
+    let size = |n: &Placed| n.w.hypot(n.h) * 0.5 + n.h * 0.5 + BETWEEN;
+    let mut weight: Vec<f64> = nodes.iter().map(size).collect();
+    for i in (1..nodes.len()).rev() {
+        let below: f64 = nodes[i].children.iter().map(|&c| weight[c]).sum();
+        weight[i] = weight[i].max(below);
+    }
+    (nodes[0].x, nodes[0].y) = (0.0, 0.0);
+    // For every node the middle of its part of the circle, how much that is,
+    // and how far out it stands.
+    let mut part = vec![(0.0, TAU, 0.0); nodes.len()];
+    let mut done = vec![0];
+    let mut at = 0;
+    while at < done.len() {
+        deadline.check()?;
+        let i = done[at];
+        at += 1;
+        let children = nodes[i].children.clone();
+        if children.is_empty() {
+            continue;
+        }
+        let (middle, share, out) = part[i];
+        // What stands further out stays on its side of the root.
+        let share = if i == 0 { share } else { share.min(PI * 0.8) };
+        let all: f64 = children.iter().map(|&c| weight[c]).sum();
+        let mut angle = match (i, children.len()) {
+            // One or two stand beside the root, more start at the top.
+            (0, 1 | 2) => -share * weight[children[0]] / all / 2.0,
+            (0, _) => -PI / 2.0,
+            _ => middle - share / 2.0,
+        };
+        for &c in &children {
+            let own = share * weight[c] / all;
+            part[c] = (angle + own / 2.0, own, 0.0);
+            angle += own;
+        }
+        let angles: Vec<f64> = part.iter().map(|p| p.0).collect();
+        let place = |nodes: &[Placed], c: usize, far: f64| {
+            let (sin, cos) = angles[c].sin_cos();
+            let (w, h) = (nodes[c].w + BETWEEN, nodes[c].h + BETWEEN);
+            // Texts are wider than high: so is the whole.
+            Rect::centered(Point::new(cos * far * WIDER, sin * far), w, h)
+        };
+        let meet = |a: &Rect, b: &Rect| {
+            a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+        };
+        let boxes: Vec<(usize, Rect)> = (done.iter())
+            .map(|&k| {
+                let n = &nodes[k];
+                (k, Rect::centered(Point::new(n.x, n.y), n.w, n.h))
+            })
+            .collect();
+        let start = Point::new(nodes[i].x, nodes[i].y);
+        let free = |far: f64| {
+            let own: Vec<Rect> = children.iter().map(|&c| place(nodes, c, far)).collect();
+            own.iter().enumerate().all(|(k, r)| {
+                let c = r.center();
+                own[k + 1..].iter().all(|o| !meet(r, o))
+                    && (boxes.iter()).all(|(b, o)| {
+                        !meet(r, o)
+                            // Nor may lines run through nodes.
+                            && (*b == i || !crosses(start, c, o))
+                            && nodes[*b].parent.is_none_or(|p| {
+                                !crosses(
+                                    Point::new(nodes[p].x, nodes[p].y),
+                                    Point::new(nodes[*b].x, nodes[*b].y),
+                                    r,
+                                )
+                            })
+                    })
+                    && (own.iter().enumerate()).all(|(j, o)| j == k || !crosses(start, c, o))
+            })
+        };
+        let mut far = out + ACROSS / 2.0;
+        while far < 1e5 && !free(far) {
+            far += (far * 0.02).max(4.0);
+        }
+        // A little of the line should be seen.
+        far += ACROSS / 2.0;
+        for &c in &children {
+            let p = place(nodes, c, far).center();
+            (nodes[c].x, nodes[c].y) = (p.x, p.y);
+            part[c].2 = far;
+        }
+        done.extend(children);
+    }
+    Ok(())
 }

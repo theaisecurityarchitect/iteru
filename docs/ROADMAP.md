@@ -37,7 +37,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Ranking for very large graphs: 2000 nodes with 4000 edges, the most the limits allow, take less than a second
 - [x] Grid layout (`layout: grid`): rows and columns by hand or found, groups with a grid of their own, alignment, stacks in a cell, right-angled lines around the nodes with arcs where they cross
 - [x] Grid layout: `lineHops: gap` leaves a gap, and labels keep clear of other lines where there is room
-- [ ] Tree, radial and force-directed layouts where a kind needs them
+- [x] Mind maps: branches to both sides, or all around the root with `layout: radial`. No other kind needs a tree, radial or force-directed layout of its own
 
 ## 3. Kinds of diagram
 - [x] Flowchart: the fifteen bracket shapes, all kinds of edges and arrowheads, edge labels, chains and `&`, subgraphs, classes and styles

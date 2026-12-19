@@ -1005,7 +1005,9 @@ placed in rows and columns instead of by the direction of its lines:
 - The `root` stands in the middle. Its `children` branch off to both sides:
   the first ones to the right, the rest to the left, as even in height as
   they can be. Their children stand further out on the same side, under one
-  another in their order.
+  another in their order. With `"layout": "radial"` in `config` (Mermaid's name
+  `cose-bilkent` works too) the branches stand all around the root, clockwise
+  from the top; that is done for up to 400 nodes.
 - A node has a `label` and may have a `shape`: `default` (a soft box with a
   line under it), `square`, `rounded`, `circle`, `bang`, `cloud` or
   `hexagon`. With `"markdown": true` the label reads `**bold**` and

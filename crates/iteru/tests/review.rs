@@ -3710,3 +3710,54 @@ fn texts_on_lines_keep_clear_of_other_lines() {
         assert!(on_lines <= allowed, "{head}: {on_lines}");
     }
 }
+
+#[test]
+fn mind_maps_also_grow_all_around_the_root() {
+    use iteru::scene::{Item, Role};
+    let body: String = (0..5)
+        .map(|i| {
+            let leaves: String = (0..4).map(|j| format!("      Leaf {i} {j}\n")).collect();
+            format!("    Branch {i}\n{leaves}")
+        })
+        .collect();
+    let boxes = |layout: &str| {
+        let scene = scene_of(&format!(
+            "---\nconfig:\n  layout: {layout}\n---\nmindmap\n  Root\n{body}"
+        ));
+        (scene.items.iter())
+            .filter_map(|i| match i {
+                Item::Group(g) if g.role == Role::Node => Some((g.id.clone(), i.bounds()?)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let around = boxes("radial");
+    assert_eq!(around.len(), 26);
+    for (i, (_, a)) in around.iter().enumerate() {
+        for (_, b) in &around[i + 1..] {
+            let apart =
+                a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y;
+            assert!(apart, "{a:?} {b:?}");
+        }
+    }
+    // Some stand above the root and some below, and not only beside it.
+    let root = around
+        .iter()
+        .find(|(id, _)| id.as_deref() == Some("Root"))
+        .unwrap()
+        .1;
+    let over = |above: bool| {
+        (around.iter()).any(|(_, r)| {
+            let near = (r.center().x - root.center().x).abs() < 80.0;
+            near && if above {
+                r.bottom() < root.y
+            } else {
+                r.y > root.bottom()
+            }
+        })
+    };
+    assert!(over(true) && over(false));
+    // Mermaid's name for it, and its name for branches on both sides.
+    assert_eq!(boxes("cose-bilkent"), around);
+    assert_eq!(boxes("tidy-tree"), boxes("dagre"));
+}
