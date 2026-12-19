@@ -12,3 +12,8 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# A number that overflows is a fault. It ends the program instead of going on
+# with a wrong size.
+[profile.release]
+overflow-checks = true

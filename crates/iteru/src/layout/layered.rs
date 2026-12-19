@@ -66,6 +66,9 @@ pub struct Node {
     pub before: Option<f64>,
     /// The direction a cluster asks for inside. See [`flows`].
     pub dir: Option<Dir>,
+    /// On a grid: the width and height of what stands on its left and on its
+    /// right and belongs to it.
+    pub aside: [(f64, f64); 2],
 }
 
 /// An edge to lay out.

@@ -51,6 +51,10 @@ const MAX_SIDE: u32 = 16_384;
 impl Picture {
     /// Takes a PNG or JPEG file. Its beginning has to say how large it is;
     /// whether the rest can be read shows when it is drawn.
+    ///
+    /// What the file says besides its pixels, such as where a photo was taken
+    /// and with what, a small copy of it or data behind its end, is left out.
+    /// Only its colours and how it is turned are kept.
     pub fn new(data: &[u8]) -> Result<Self> {
         let wrong = |why: &str| Err(Error::input(Problem::at_path("", why.to_string())));
         let (format, size, turn_at) = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -60,6 +64,17 @@ impl Picture {
             (Format::Jpeg, size, turn_at)
         } else {
             return wrong("a picture is a PNG or a JPEG file");
+        };
+        let data: Vec<u8> = match format {
+            Format::Png => bare_png(data),
+            Format::Jpeg => bare_jpeg(
+                data,
+                turn_at.map_or(1, |(at, low)| data[at + usize::from(!low)]),
+            ),
+        };
+        let turn_at = match format {
+            Format::Png => None,
+            Format::Jpeg => jpeg_size(&data).1,
         };
         let turn = turn_at.map_or(1, |(at, low_first)| data[at + usize::from(!low_first)]);
         let turn = if (1..=8).contains(&turn) { turn } else { 1 };
@@ -239,11 +254,21 @@ impl Picture {
         use zune_jpeg::zune_core::bytestream::ZCursor;
         use zune_jpeg::zune_core::colorspace::ColorSpace;
         use zune_jpeg::zune_core::options::DecoderOptions;
+        // A file that breaks off would be shown with a grey rest. Without its
+        // end mark every gap counts; one that only lacks the mark is fine,
+        // unless nobody can tell how much more there should be.
+        let ends = self.data.ends_with(&[0xff, 0xd9]);
+        let grows = jpeg_marks(&self.data, &mut None).is_some_and(|f| f.0 == PROGRESSIVE);
+        let mut file = std::borrow::Cow::from(&self.data[..]);
+        if !ends && !grows {
+            file.to_mut().extend([0xff, 0xd9]);
+        }
         let options = DecoderOptions::default()
+            .set_strict_mode(!ends)
             .set_max_width(MAX_SIDE as usize)
             .set_max_height(MAX_SIDE as usize)
             .jpeg_set_out_colorspace(ColorSpace::RGB);
-        let mut decoder = JpegDecoder::new_with_options(ZCursor::new(&self.data[..]), options);
+        let mut decoder = JpegDecoder::new_with_options(ZCursor::new(&file[..]), options);
         let data = decoder.decode().ok()?;
         if data.len() != count * 3 {
             return None;
@@ -257,7 +282,7 @@ impl Picture {
 }
 
 fn png_size(data: &[u8]) -> Option<(u32, u32)> {
-    if data.get(12..16)? != b"IHDR" {
+    if data.get(8..16)? != b"\0\0\0\x0dIHDR" {
         return None;
     }
     let at = |i: usize| Some(u32::from_be_bytes(data.get(i..i + 4)?.try_into().ok()?));
@@ -267,9 +292,13 @@ fn png_size(data: &[u8]) -> Option<(u32, u32)> {
 /// The stored width and height, and where the file says how it is turned.
 type Head = (Option<(u32, u32)>, Option<(usize, bool)>);
 
+/// The mark of a picture that gets finer with each part of the file.
+const PROGRESSIVE: u8 = 0xc2;
+
 fn jpeg_size(data: &[u8]) -> Head {
     let mut turn_at = None;
-    (jpeg_marks(data, &mut turn_at), turn_at)
+    let frame = jpeg_marks(data, &mut turn_at);
+    (frame.map(|(_, w, h)| (w, h)), turn_at)
 }
 
 /// Where a part with Exif data holds the number for the turn.
@@ -303,7 +332,8 @@ fn exif_turn(data: &[u8], from: usize, to: usize) -> Option<(usize, bool)> {
     })
 }
 
-fn jpeg_marks(data: &[u8], turn_at: &mut Option<(usize, bool)>) -> Option<(u32, u32)> {
+/// The kind of the picture, its width and its height.
+fn jpeg_marks(data: &[u8], turn_at: &mut Option<(usize, bool)>) -> Option<(u8, u32, u32)> {
     let mut i = 2;
     loop {
         // Any number of 0xff may stand in front of a mark.
@@ -322,7 +352,7 @@ fn jpeg_marks(data: &[u8], turn_at: &mut Option<(usize, bool)>) -> Option<(u32, 
         match mark {
             // The frames: all of 0xc0 to 0xcf but tables and arithmetic ones.
             0xc0..=0xcf if !matches!(mark, 0xc4 | 0xc8 | 0xcc) => {
-                return Some((two(i + 7)?, two(i + 5)?));
+                return Some((mark, two(i + 7)?, two(i + 5)?));
             }
             0x01 | 0xd0..=0xd8 => i += 2,
             0xd9 | 0xda => return None,
@@ -334,6 +364,95 @@ fn jpeg_marks(data: &[u8], turn_at: &mut Option<(usize, bool)>) -> Option<(u32, 
             _ => i += 2 + (two(i + 2)? as usize).max(2),
         }
     }
+}
+
+/// The PNG with only the parts that say how its pixels look. A part the file
+/// does not have whole stays as it is: the picture is damaged then, and that
+/// shows when it is drawn.
+fn bare_png(data: &[u8]) -> Vec<u8> {
+    const KEPT: [&[u8]; 12] = [
+        b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"cICP",
+        b"sBIT", b"pHYs",
+    ];
+    let (mut out, mut rest) = (data[..8].to_vec(), &data[8..]);
+    while let Some(long) = rest.first_chunk::<4>() {
+        let whole = (u32::from_be_bytes(*long) as usize).saturating_add(12);
+        let Some(part) = rest.get(..whole) else {
+            // Only pixels that break off are worth keeping.
+            if rest.get(4..8).is_some_and(|name| KEPT.contains(&name)) {
+                out.extend_from_slice(rest);
+            }
+            break;
+        };
+        let name = &part[4..8];
+        if KEPT.contains(&name) {
+            out.extend_from_slice(part);
+        }
+        if name == b"IEND" {
+            break;
+        }
+        rest = &rest[whole..];
+    }
+    out
+}
+
+/// The JPEG with only the parts that say how its pixels look, and with Exif
+/// data that says nothing but how it is turned, if it is.
+fn bare_jpeg(data: &[u8], turn: u8) -> Vec<u8> {
+    let mut out = vec![0xff, 0xd8];
+    let exif = (2..=8).contains(&turn).then(|| {
+        let mut part =
+            b"\xff\xe1\0\x22Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".to_vec();
+        part.extend([turn, 0, 0, 0, 0, 0, 0]);
+        part
+    });
+    let mut exif = exif.unwrap_or_default();
+    let mut i = 2;
+    while i < data.len() {
+        // Between the parts: pixels, and marks without a part.
+        let start = i;
+        while i < data.len()
+            && !(data[i] == 0xff
+                && data
+                    .get(i + 1)
+                    .is_some_and(|m| !matches!(m, 0 | 1 | 0xd0..=0xd8 | 0xff)))
+        {
+            i += 1;
+        }
+        out.extend_from_slice(&data[start..i]);
+        let Some(&mark) = data.get(i + 1) else {
+            break;
+        };
+        if mark == 0xd9 {
+            out.extend([0xff, 0xd9]);
+            break;
+        }
+        let long = data
+            .get(i + 2..i + 4)
+            .map_or(0, |b| usize::from(u16::from_be_bytes([b[0], b[1]])));
+        let end = (i + 2 + long.max(2)).min(data.len());
+        let part = &data[i..end];
+        let kept = match mark {
+            // JFIF without its small copy of the picture, colours, and how the
+            // colours are mixed.
+            0xe0 => part[4.min(part.len())..].starts_with(b"JFIF\0"),
+            0xe2 => part[4.min(part.len())..].starts_with(b"ICC_PROFILE\0"),
+            0xee => part[4.min(part.len())..].starts_with(b"Adobe"),
+            0xe1..=0xef | 0xfe => false,
+            _ => true,
+        };
+        if mark == 0xe0 && kept && part.len() >= 18 {
+            out.extend_from_slice(&[0xff, 0xe0, 0, 16]);
+            out.extend_from_slice(&part[4..16]);
+            out.extend([0, 0]);
+        } else if kept && mark != 0xe0 {
+            // What says how the picture is turned stands before the rest.
+            out.append(&mut exif);
+            out.extend_from_slice(part);
+        }
+        i = end;
+    }
+    out
 }
 
 const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

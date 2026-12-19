@@ -471,8 +471,6 @@ impl Canvas {
         Ok(())
     }
 
-    /// Draws a picture into the box of an outline. One that is damaged leaves
-    /// a grey box.
     /// The pixels of a picture, made coarser by a whole number.
     fn pixels(&mut self, p: &Picture, by: usize) -> Result<Rc<Pixels>> {
         let file = p.data().as_ptr() as usize;
@@ -497,6 +495,7 @@ impl Canvas {
         Ok(made)
     }
 
+    /// Draws a picture into the box of an outline.
     fn picture(&mut self, s: &Shape, p: &Picture) -> Result<()> {
         let Some(r) = s.geom.bounds() else {
             return Ok(());
@@ -575,9 +574,9 @@ impl Canvas {
         Ok(())
     }
 
-    fn text(&mut self, t: &TextLine) {
+    fn text(&mut self, t: &TextLine, deadline: &Deadline) -> Result<()> {
         if !(t.size.is_finite() && t.size > 0.0 && t.x.is_finite() && t.y.is_finite()) {
-            return;
+            return Ok(());
         }
         let fonts = Fonts::get();
         let turn = (t.rotate != 0.0 && t.rotate.is_finite()).then(|| {
@@ -603,6 +602,9 @@ impl Canvas {
             };
             for p in &piece.glyphs {
                 let Some(g) = p.glyph else { continue };
+                // The font may come from anywhere, and one sign may have as
+                // many points as a whole page.
+                deadline.check()?;
                 sink.scale = t.size / fonts.units_of(p.font);
                 sink.dx = left + p.x;
                 sink.dy = t.y - p.y;
@@ -643,6 +645,7 @@ impl Canvas {
                 bar(t.y - t.size * 0.28);
             }
         }
+        Ok(())
     }
 
     fn items(&mut self, items: &[Item], depth: usize, deadline: &Deadline) -> Result<()> {
@@ -659,7 +662,7 @@ impl Canvas {
                         self.picture(s, p)?;
                     }
                 }
-                Item::Text(t) => self.text(t),
+                Item::Text(t) => self.text(t, deadline)?,
             }
         }
         Ok(())

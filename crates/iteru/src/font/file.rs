@@ -119,7 +119,10 @@ impl FontFile {
 /// carry empty outlines beside them.
 fn has_outlines(font: &Font) -> bool {
     let tables = font.tables();
-    font.outline_glyphs().source().is_some() && tables.sbix().is_err() && tables.cbdt().is_err()
+    font.outline_glyphs().source().is_some()
+        && tables.sbix().is_err()
+        && tables.cbdt().is_err()
+        && tables.colr().is_err()
 }
 
 /// The lightest, usual and heaviest weight of a font that can be varied.

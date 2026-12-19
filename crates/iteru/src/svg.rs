@@ -397,6 +397,20 @@ fn items(out: &mut String, list: &[Item], depth: usize, links: bool) {
     }
 }
 
+/// Letters that belong to a title and a description, so that the names they
+/// get are not used twice when several pictures stand in one page.
+fn mark_of(scene: &Scene) -> String {
+    let texts = [&scene.title, &scene.description];
+    let all = texts
+        .into_iter()
+        .flat_map(|t| t.iter().flat_map(|t| t.bytes()).chain([0]));
+    // FNV-1a: short, and the same on every machine.
+    let hash = all.fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
+}
+
 /// The scene as an SVG document.
 pub fn to_svg(scene: &Scene, options: SvgOptions) -> String {
     let mut out = String::with_capacity(4096);
@@ -418,22 +432,22 @@ pub fn to_svg(scene: &Scene, options: SvgOptions) -> String {
         escape(&mut out, &scene.kind);
         out.push('"');
     }
-    match (&scene.title, &scene.description) {
-        (Some(_), Some(_)) => {
-            out.push_str(" aria-labelledby=\"iteru-title\" aria-describedby=\"iteru-desc\"")
-        }
-        (Some(_), None) => out.push_str(" aria-labelledby=\"iteru-title\""),
-        (None, Some(_)) => out.push_str(" aria-describedby=\"iteru-desc\""),
-        (None, None) => {}
+    let mark = mark_of(scene);
+    if scene.title.is_some() {
+        let _ = write!(out, " aria-labelledby=\"iteru-title-{mark}\"");
     }
+    if scene.description.is_some() {
+        let _ = write!(out, " aria-describedby=\"iteru-desc-{mark}\"");
+    }
+
     out.push('>');
     if let Some(t) = &scene.title {
-        out.push_str("<title id=\"iteru-title\">");
+        let _ = write!(out, "<title id=\"iteru-title-{mark}\">");
         escape(&mut out, t);
         out.push_str("</title>");
     }
     if let Some(d) = &scene.description {
-        out.push_str("<desc id=\"iteru-desc\">");
+        let _ = write!(out, "<desc id=\"iteru-desc-{mark}\">");
         escape(&mut out, d);
         out.push_str("</desc>");
     }

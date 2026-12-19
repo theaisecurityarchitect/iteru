@@ -3,7 +3,7 @@
 
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
-use crate::layout::layered::{Graph, Placed};
+use crate::layout::layered::{Graph, Placed, parents};
 use crate::limits::Deadline;
 use crate::model::Style;
 use crate::scene::{Geom, Group, Item, PathBuilder, Seg, Shape, Stroke};
@@ -229,7 +229,7 @@ pub fn clip_start(points: &mut Vec<Point>, hull: &[Point]) {
 }
 
 /// How far a point is from a line through points.
-fn distance(points: &[Point], at: Point) -> f64 {
+pub(crate) fn distance(points: &[Point], at: Point) -> f64 {
     (points.windows(2))
         .map(|w| {
             let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
@@ -255,6 +255,116 @@ pub fn still_on(points: &[Point], at: Point) -> Point {
     } else {
         point_along(points, 0.5)
     }
+}
+
+/// A curve cuts corners, and now and then a node stands there. Such a line
+/// gets more points, so that it follows its course more closely.
+pub(crate) fn keep_clear(
+    g: &Graph,
+    placed: &mut Placed,
+    curve: Curve,
+    deadline: &Deadline,
+) -> Result<()> {
+    /// What looking for nodes in the way may cost.
+    const MOST: usize = 40_000_000;
+    let mut spent = 0;
+    let parent = parents(g);
+    for (e, route) in g.edges.iter().zip(&mut placed.edges) {
+        if route.points.len() < 3 || e.from == e.to || spent > MOST {
+            continue;
+        }
+        deadline.check()?;
+        // A line to a frame starts in the middle of what is in it.
+        spent += g.nodes.len();
+        let own: Vec<bool> = (0..g.nodes.len())
+            .map(|i| {
+                let mut up = std::iter::successors(Some(i), |p| parent[*p]);
+                g.nodes[i].cluster || up.any(|p| p == e.from || p == e.to)
+            })
+            .collect();
+        let mut over = |points: &[Point]| {
+            let line = flatten(&line_path(points, curve));
+            let around = bounds(&line);
+            spent += placed.nodes.len();
+            let mut count = 0;
+            for (r, own) in placed.nodes.iter().zip(&own) {
+                let meets = r.x < around.right()
+                    && around.x < r.right()
+                    && r.y < around.bottom()
+                    && around.y < r.bottom();
+                if *own || !meets {
+                    continue;
+                }
+                let inner = room_of(r, (2.0, 2.0));
+                spent += line.len();
+                count += usize::from(line.windows(2).any(|w| crosses(w[0], w[1], &inner)));
+            }
+            count
+        };
+        let mut left = over(&route.points);
+        let mut points = route.points.clone();
+        for _ in 0..3 {
+            if left == 0 {
+                break;
+            }
+            let mut more = Vec::with_capacity(points.len() * 2);
+            for w in points.windows(2) {
+                more.extend([w[0], w[0].lerp(w[1], 0.5)]);
+            }
+            more.extend(points.last());
+            points = more;
+            let still = over(&points);
+            if still < left {
+                left = still;
+                route.points.clone_from(&points);
+            }
+        }
+        // If its course itself cuts a corner, it goes around that corner.
+        for _ in 0..3 {
+            if left == 0 {
+                break;
+            }
+            let hit = route.points.windows(2).enumerate().find_map(|(k, w)| {
+                let blocks = |i: usize| {
+                    let wide = room_of(&placed.nodes[i], (2.0, 2.0));
+                    !own[i] && crosses(w[0], w[1], &wide)
+                };
+                (0..g.nodes.len()).find(|&i| blocks(i)).map(|i| (k, i))
+            });
+            let Some((k, i)) = hit else {
+                break;
+            };
+            let mut best = None;
+            for air in [12.0, 24.0] {
+                let r = room_of(&placed.nodes[i], (air, air));
+                let corners = [
+                    Point::new(r.x, r.y),
+                    Point::new(r.right(), r.y),
+                    Point::new(r.right(), r.bottom()),
+                    Point::new(r.x, r.bottom()),
+                ];
+                for c in corners {
+                    let mut points = route.points.clone();
+                    points.splice(k + 1..k + 1, [c, c]);
+                    let count = over(&points);
+                    let length = polyline_length(&points);
+                    if count < left
+                        && best
+                            .as_ref()
+                            .is_none_or(|b: &(usize, f64, _)| (count, length) < (b.0, b.1))
+                    {
+                        best = Some((count, length, points));
+                    }
+                }
+            }
+            let Some((count, _, points)) = best else {
+                break;
+            };
+            left = count;
+            route.points = points;
+        }
+    }
+    Ok(())
 }
 
 /// Moves texts that another line runs through along their own line, to the
@@ -401,13 +511,29 @@ fn covered(p: Point, w: f64, h: f64, taken: &[Rect]) -> f64 {
 }
 
 /// Like [`free_place`], and of the free places on the line the one where the
-/// text covers the least of `lines`, which it may lie on if it has to.
-pub fn place_on(line: &[Point], w: f64, h: f64, taken: &[Rect], lines: &[Rect]) -> Point {
+/// text covers the least of `lines`, which it may lie on if it has to. The
+/// search starts at `share` of the line.
+pub fn place_on(
+    line: &[Point],
+    share: f64,
+    w: f64,
+    h: f64,
+    taken: &[Rect],
+    lines: &[Rect],
+) -> Point {
     let mut best: Option<(f64, Point)> = None;
-    for step in 0..=44 {
+    for step in 0..=88 {
         // From the middle to both ends in turn.
         let off = f64::from((step + 1) / 2) * 0.02;
-        let p = point_along(line, if step % 2 == 0 { 0.5 + off } else { 0.5 - off });
+        let at = if step % 2 == 0 {
+            share + off
+        } else {
+            share - off
+        };
+        if !(0.05..=0.95).contains(&at) {
+            continue;
+        }
+        let p = point_along(line, at);
         if best.is_some_and(|b| b.0 == 0.0) || covered(p, w, h, taken) > 0.0 {
             continue;
         }
@@ -759,8 +885,6 @@ pub fn cross_head(c: Point, dir: Point, half: f64, stroke: Stroke) -> Item {
     ))
 }
 
-/// Keeps only links that lead to web pages or mail, so that a scene never
-/// carries a link that runs script.
 /// The sum of many numbers, with what each addition would lose carried
 /// along.
 pub fn sum_of(values: impl IntoIterator<Item = f64>) -> f64 {
@@ -795,6 +919,8 @@ pub fn plain_number(v: f64) -> String {
     }
 }
 
+/// Keeps only links that lead to web pages or mail, so that a scene never
+/// carries a link that runs script.
 pub fn safe_link(link: Option<&String>) -> Option<String> {
     let l = link?.trim();
     let lower = l.to_ascii_lowercase();

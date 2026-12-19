@@ -6,6 +6,7 @@
 //! fields of its kind.
 
 use schemars::JsonSchema;
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
@@ -99,7 +100,7 @@ fn problem_from(path: &str, message: &str) -> Problem {
         };
         p.message = shown(&format!("{head}, expected {wanted}"), 300);
     }
-    p
+    Problem::at_path(p.path, p.message).hint_opt(p.hint)
 }
 
 fn pointer(path: &serde_path_to_error::Path) -> String {
@@ -132,6 +133,44 @@ fn decode<T: DeserializeOwned>(value: Data) -> Result<T> {
     })
 }
 
+/// How deep JSON may nest: a block in a sequence diagram takes four levels for
+/// one of the diagram.
+fn most_nesting(limits: &Limits) -> usize {
+    let wanted = limits.max_depth.saturating_mul(4).saturating_add(16);
+    wanted.min(MOST_NESTING)
+}
+
+/// What the stack of a thread with 512 KiB holds, whatever the limits say.
+const MOST_NESTING: usize = 150;
+
+/// How deep brackets stand in brackets, outside of texts.
+fn nesting(text: &str) -> usize {
+    let (mut depth, mut most) = (0usize, 0);
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        match b {
+            b'{' | b'[' => {
+                depth += 1;
+                most = most.max(depth);
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            b'"' => {
+                while let Some(b) = bytes.next() {
+                    match b {
+                        b'"' => break,
+                        b'\\' => {
+                            bytes.next();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    most
+}
+
 /// Reads a diagram from JSON and checks it.
 pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
     Limits::check(
@@ -141,12 +180,17 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
     )?;
     // A byte order mark in front of the text is not part of it.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let value = serde_json::from_str::<Data>(text).map_err(|e| {
-        // The JSON reader has a nesting limit of its own, far above ours.
+    Limits::check(
+        "the nesting of the input",
+        nesting(text),
+        most_nesting(limits),
+    )?;
+    // How deep it goes is known, so the reader does not have to ask.
+    let mut reader = serde_json::Deserializer::from_str(text);
+    reader.disable_recursion_limit();
+    let read = Data::deserialize(&mut reader).and_then(|value| reader.end().map(|()| value));
+    let value = read.map_err(|e| {
         let said = e.to_string();
-        if said.starts_with("recursion limit exceeded") {
-            return Error::limit("the nesting of the input", limits.max_depth * 3 + 8);
-        }
         // The reader ends its message with the place, which is given
         // apart here. Exactly that ending is cut, nothing that only
         // looks like it.
@@ -164,12 +208,6 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
         }
         Error::input(p)
     })?;
-    // Sequence blocks nest three JSON levels for each level of the diagram.
-    Limits::check(
-        "the nesting of the input",
-        value.depth(),
-        limits.max_depth * 3 + 8,
-    )?;
     let doc = document(value)?;
     validate::check(&doc, limits)?;
     Ok(doc)
@@ -496,8 +534,8 @@ mod tests {
     #[test]
     fn deep_nesting_is_refused() {
         let mut text = String::from(r#"{"iteru":1,"kind":"flowchart","config":"#);
-        text.push_str(&"[".repeat(120));
-        text.push_str(&"]".repeat(120));
+        text.push_str(&"[".repeat(200));
+        text.push_str(&"]".repeat(200));
         text.push('}');
         assert!(matches!(
             from_json(&text, &Limits::default()),

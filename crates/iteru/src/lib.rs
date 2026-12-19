@@ -87,13 +87,14 @@ pub struct Drawn {
 /// which go before the ones Iteru brings along. The icons and pictures the
 /// diagram has with it, in its [`model::Meta`], go before both.
 pub fn render_with(doc: &Document, packs: &[icons::IconPack], limits: &Limits) -> Result<Drawn> {
-    let scene = render(doc, limits)?;
+    let deadline = limits::Deadline::start(limits.max_time);
+    let scene = render::render_until(doc, limits, &deadline)?;
     let asked = icons::asked();
     // Which icons are needed is known once the diagram is drawn.
     let Some(more) = with_icons(doc, packs, &asked)? else {
         return Ok(Drawn::new(scene, asked));
     };
-    let scene = render(&more, limits)?;
+    let scene = render::render_until(&more, limits, &deadline)?;
     Ok(Drawn::new(scene, icons::asked()))
 }
 

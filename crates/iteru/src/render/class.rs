@@ -642,6 +642,7 @@ pub(crate) fn draw(
                     end.y + f.y * sign * away + o.y * side,
                 );
                 b.draw_centered(&mut items, c);
+                ends.taken.push(Rect::centered(c, b.width + 4.0, b.height));
                 continue;
             }
             let along = mark_length(end) + 4.0 + b.height / 2.0;

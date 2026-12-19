@@ -18,7 +18,8 @@ path = "src/main.rs"
 [dependencies]
 # JSON input and output, and the JSON Schema generated from the model types.
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# How deep JSON may nest is checked before it is read.
+serde_json = { version = "1", features = ["unbounded_depth"] }
 serde_path_to_error = "0.1"
 schemars = "1"
 # Text shaping (a HarfBuzz port); it also reads the font's metrics and outlines.

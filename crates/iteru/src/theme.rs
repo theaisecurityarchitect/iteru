@@ -806,6 +806,13 @@ impl Config {
         }
     }
 
+    /// Whether what was laid out with more room still fits into a picture,
+    /// with a title and the room around it.
+    pub(crate) fn fits(&self, p: &layered::Placed) -> bool {
+        let around = 2.0 * self.padding + 10.0 * self.theme.font_size;
+        p.width.max(p.height) + around <= self.max_dimension
+    }
+
     /// Lays out a graph, on a grid or in layers. `names` says which nodes
     /// have which names.
     pub(crate) fn place(
@@ -822,12 +829,13 @@ impl Config {
                         *slot = name;
                     }
                 }
-                grid.layout(g, &ids, deadline)
+                grid.layout(g, &ids, &|p| self.fits(p), deadline)
             }
             _ => {
-                use crate::render::draw::clear_labels;
+                use crate::render::draw::{clear_labels, keep_clear};
                 let mut placed = layered::layout(g, deadline)?;
                 let curve = self.line_curve();
+                keep_clear(g, &mut placed, curve, deadline)?;
                 let mut left = clear_labels(g, &mut placed, curve, deadline)?;
                 // With more room between the ranks lines run steeper there
                 // and leave the texts beside them alone.
@@ -840,8 +848,10 @@ impl Config {
                         ..g.clone()
                     };
                     let mut other = layered::layout(&wide, deadline)?;
+                    keep_clear(&wide, &mut other, curve, deadline)?;
                     let still = clear_labels(&wide, &mut other, curve, deadline)?;
-                    if still < left {
+                    // Better a text that touches a line than no picture.
+                    if still < left && self.fits(&other) {
                         (placed, left) = (other, still);
                     }
                 }
@@ -925,6 +935,8 @@ pub struct Config {
     pub gantt_compact: bool,
     /// The grid things stand on, if one is asked for.
     pub grid: Option<Grid>,
+    /// The largest width or height a picture may have.
+    pub max_dimension: f64,
     /// All settings as they were given.
     pub all: Map<String, Value>,
 }
@@ -950,6 +962,11 @@ pub(crate) fn num(
         })
         .filter(|v| v.is_finite())
         .map_or(default, |v| v.clamp(min, max))
+}
+
+/// Whether a setting holds a number that can be read.
+pub(crate) fn given(map: Option<&Map<String, Value>>, key: &str) -> bool {
+    num(map, key, f64::NAN, f64::MIN, f64::MAX).is_finite()
 }
 
 /// A short text setting.
@@ -1038,10 +1055,11 @@ impl Config {
             hand_drawn: by_hand.then(|| seed.map_or(0, f64::to_bits)),
             padding: num(flow, "diagramPadding", 8.0, 0.0, 500.0),
             node_spacing: num(flow, "nodeSpacing", 50.0, 1.0, 1000.0),
+            max_dimension: crate::limits::Limits::default().max_dimension,
             rank_spacing_given: ["flowchart", "usecase", "c4"].iter().any(|k| {
                 let group = map.get(*k).and_then(Value::as_object);
                 group.is_some_and(|g| {
-                    g.contains_key("rankSpacing") || g.contains_key("c4BoundaryMargin")
+                    given(Some(g), "rankSpacing") || given(Some(g), "c4BoundaryMargin")
                 })
             }),
             rank_spacing: num(flow, "rankSpacing", 50.0, 1.0, 1000.0),

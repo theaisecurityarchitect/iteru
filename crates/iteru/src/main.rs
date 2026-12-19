@@ -3,6 +3,7 @@
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
+use iteru::error::printable;
 use iteru::font::{FontFile, FontSet};
 use iteru::icons::IconPack;
 use iteru::picture::Picture;
@@ -160,6 +161,7 @@ fn note_characters(missing: &[char]) {
         return;
     }
     let some: String = missing.iter().take(20).collect();
+    let some = printable(&some);
     let more = if missing.len() > 20 { " and more" } else { "" };
     eprintln!(
         "note: no font has the characters {some}{more}; name a font file that has them with --font"
@@ -170,7 +172,7 @@ fn note_characters(missing: &[char]) {
 /// them, so this is no error.
 fn note(missing: &[String]) {
     for name in missing {
-        let name: String = name.chars().take(100).collect();
+        let name: String = printable(name).chars().take(100).collect();
         eprintln!("note: there is no icon or picture named \"{name}\"");
     }
 }
@@ -367,7 +369,11 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err((code, message)) => {
-            eprintln!("{}", message.trim_end());
+            // The names of files and the words of the command line are quoted
+            // as well, and they may come from somebody else.
+            for line in message.trim_end().lines() {
+                eprintln!("{}", printable(line));
+            }
             ExitCode::from(code)
         }
     }

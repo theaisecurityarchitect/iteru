@@ -1,6 +1,35 @@
 //! What can go wrong, said so that a person or an AI agent can put it right.
 
-use std::fmt;
+use std::fmt::{self, Write};
+
+/// The text in one line and without characters that mean something to a
+/// terminal or turn the direction of text around. Messages quote the input,
+/// and the input must not be able to colour them, hide them or add lines that
+/// look like messages of Iteru.
+pub fn printable(text: &str) -> String {
+    text.chars().map(shown).collect()
+}
+
+/// The character as a message shows it.
+fn shown(c: char) -> char {
+    match c {
+        '\n' | '\r' | '\t' | '\u{2028}' | '\u{2029}' => ' ',
+        c if c.is_control() => char::REPLACEMENT_CHARACTER,
+        '\u{200e}' | '\u{200f}' | '\u{61c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
+            char::REPLACEMENT_CHARACTER
+        }
+        c => c,
+    }
+}
+
+/// Passes on what is written to it as [`printable`] text.
+struct Printable<'a, 'b>(&'a mut fmt::Formatter<'b>);
+
+impl Write for Printable<'_, '_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        s.chars().try_for_each(|c| self.0.write_char(shown(c)))
+    }
+}
 
 /// One thing that is wrong with the input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,7 +54,7 @@ impl Problem {
             line,
             column,
             path: String::new(),
-            message: message.into(),
+            message: printable(&message.into()),
             hint: None,
         }
     }
@@ -36,7 +65,7 @@ impl Problem {
             line: 0,
             column: 0,
             path: path.into(),
-            message: message.into(),
+            message: printable(&message.into()),
             hint: None,
         }
     }
@@ -49,20 +78,21 @@ impl Problem {
     /// Adds how to put it right.
     #[must_use]
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
-        self.hint = Some(hint.into());
+        self.hint = Some(printable(&hint.into()));
         self
     }
 
     /// Adds a hint if there is one.
     #[must_use]
     pub fn hint_opt(mut self, hint: Option<String>) -> Self {
-        self.hint = hint;
+        self.hint = hint.map(|h| printable(&h));
         self
     }
 }
 
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut f = Printable(f);
         if self.line > 0 {
             write!(f, "line {}, column {}: ", self.line, self.column)?;
         } else if !self.path.is_empty() {
@@ -119,8 +149,8 @@ impl fmt::Display for Error {
                 }
                 Ok(())
             }
-            Self::Limit(m) => write!(f, "limit reached: {m}"),
-            Self::Output(m) => write!(f, "cannot write the picture: {m}"),
+            Self::Limit(m) => write!(Printable(f), "limit reached: {m}"),
+            Self::Output(m) => write!(Printable(f), "cannot write the picture: {m}"),
         }
     }
 }

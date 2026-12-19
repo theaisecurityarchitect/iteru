@@ -1,0 +1,68 @@
+# Fuzzing with coverage, for people who work on Iteru. It stands apart from the
+# workspace: nothing of it is part of the library or the program, and libFuzzer
+# (C++, licence NCSA) comes only with this.
+[package]
+name = "iteru-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+iteru = { path = "../crates/iteru" }
+serde_json = "1"
+
+[lib]
+path = "lib.rs"
+
+[profile.release]
+debug = 1
+overflow-checks = true
+
+[[bin]]
+name = "diagram"
+path = "fuzz_targets/diagram.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "formula"
+path = "fuzz_targets/formula.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "picture"
+path = "fuzz_targets/picture.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font"
+path = "fuzz_targets/font.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "icon"
+path = "fuzz_targets/icon.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scene"
+path = "fuzz_targets/scene.rs"
+test = false
+doc = false
+bench = false

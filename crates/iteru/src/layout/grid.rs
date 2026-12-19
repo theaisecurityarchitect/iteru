@@ -10,6 +10,7 @@ use super::orthogonal::{Router, Way};
 use crate::error::{Error, Problem, Result};
 use crate::geom::{Point, Rect};
 use crate::limits::Deadline;
+use crate::render::draw::crosses;
 
 /// Where something stands in the room it has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -197,7 +198,7 @@ impl Grid {
             places,
             columns: crate::theme::num(set, "columns", 0.0, 0.0, 10_000.0) as usize,
             grows: {
-                let open = |key| set.is_none_or(|s| !s.contains_key(key));
+                let open = |key| !crate::theme::given(set, key);
                 (open("rowGap"), open("columnGap"))
             },
             track: TRACK,
@@ -241,7 +242,13 @@ impl Grid {
 
     /// Lays a graph out. `ids` are the names of its nodes and clusters; those
     /// without one are placed as there is room.
-    pub fn layout(&self, g: &Graph, ids: &[&str], deadline: &Deadline) -> Result<Placed> {
+    pub fn layout(
+        &self,
+        g: &Graph,
+        ids: &[&str],
+        fits: &dyn Fn(&Placed) -> bool,
+        deadline: &Deadline,
+    ) -> Result<Placed> {
         let mut grid = self.clone();
         // A text on a line between two columns needs a gap of its width.
         let widest = g.edges.iter().map(|e| e.label_w).fold(0.0, f64::max);
@@ -249,19 +256,30 @@ impl Grid {
             grid.column_gap = (widest + 32.0).clamp(grid.column_gap, 260.0);
         }
         let (mut best, mut covered) = grid.attempt(g, ids, deadline)?;
+        // Texts of lines between the same two nodes stand behind one another:
+        // the room for them, level and upright.
+        let mut together: HashMap<(usize, usize), (usize, f64, f64)> = HashMap::new();
+        for e in g.edges.iter().filter(|e| e.label_w > 0.0 && e.from != e.to) {
+            let t = (together.entry((e.from.min(e.to), e.from.max(e.to)))).or_default();
+            *t = (t.0 + 1, t.1 + e.label_w + 10.0, t.2 + e.label_h + 10.0);
+        }
+        let (wide, high) = (together.values().filter(|t| t.0 > 1))
+            .fold((0.0f64, 0.0f64), |a, t| {
+                (a.0.max(t.1 + 60.0), a.1.max(t.2 + 60.0))
+            });
         for _ in 0..3 {
             if covered == 0 || self.grows == (false, false) || g.nodes.len() > 200 {
                 break;
             }
             grid.track = 1.7 * TRACK;
             if self.grows.0 {
-                grid.row_gap *= 1.4;
+                grid.row_gap = (grid.row_gap * 1.4).max(high.min(400.0));
             }
             if self.grows.1 {
-                grid.column_gap *= 1.3;
+                grid.column_gap = (grid.column_gap * 1.3).max(wide.min(600.0));
             }
             let (other, still) = grid.attempt(g, ids, deadline)?;
-            if still < covered {
+            if still < covered && fits(&other) {
                 (best, covered) = (other, still);
             }
         }
@@ -269,7 +287,7 @@ impl Grid {
     }
 
     /// Lays a graph out with the gaps as they are, and counts the texts that
-    /// lie on something.
+    /// lie on something, those on other texts more than those on lines.
     fn attempt(&self, g: &Graph, ids: &[&str], deadline: &Deadline) -> Result<(Placed, usize)> {
         let n = g.nodes.len();
         let parent = parents(g);
@@ -297,10 +315,13 @@ impl Grid {
                 room[e.from] += loop_step(e.label_w);
             }
         }
+        for (room, node) in room.iter_mut().zip(&g.nodes) {
+            *room = node.aside.iter().map(|a| a.0).fold(*room, f64::max);
+        }
         let mut offset = vec![Point::default(); n];
         for &group in order.iter().rev() {
             deadline.check()?;
-            let (w, h) = self.place(&inside[group], &cells, &size, &room, &mut offset, ids)?;
+            let (w, h) = self.place(&inside[group], g, &cells, &size, &room, &mut offset, ids)?;
             if group == n {
                 size[n] = (w, h);
                 continue;
@@ -355,9 +376,11 @@ impl Grid {
     }
 
     /// Puts the things of one group on its grid. Gives back its size.
+    #[allow(clippy::too_many_arguments)]
     fn place(
         &self,
         list: &[usize],
+        g: &Graph,
         cells: &[Cell],
         size: &[(f64, f64)],
         room: &[f64],
@@ -415,8 +438,13 @@ impl Grid {
         for (&i, &at) in &spot {
             stacks.entry(at).or_default().push(i);
         }
+        // With what stands beside it.
+        let high = |i: usize| {
+            let beside = g.nodes[i].aside.iter().map(|a| a.1);
+            beside.fold(size[i].1, f64::max)
+        };
         let tall = |list: &[usize]| {
-            list.iter().map(|&i| size[i].1).sum::<f64>()
+            list.iter().map(|&i| high(i)).sum::<f64>()
                 + self.cell_gap * list.len().saturating_sub(1) as f64
         };
         let wide = |i: usize| size[i].0 + 2.0 * room[i];
@@ -462,8 +490,8 @@ impl Grid {
             for &i in list {
                 let across = cells[i].across.unwrap_or(self.across);
                 let x = col_at[c] + (cols[c] - wide(i)) * across.share() + room[i];
-                offset[i] = Point::new(x, y);
-                y += size[i].1 + self.cell_gap;
+                offset[i] = Point::new(x, y + (high(i) - size[i].1) / 2.0);
+                y += high(i) + self.cell_gap;
             }
         }
         Ok((width, height))
@@ -512,7 +540,17 @@ impl Grid {
         }
         // What an edge goes around is its own matter: groups it leads into or
         // out of are frames for it, all others are closed boxes.
-        let router = |a: usize, b: usize| {
+        let beside = |i: usize| {
+            let r = nodes[i];
+            let [left, right] = g.nodes[i].aside;
+            [(left, r.x - left.0), (right, r.right())]
+                .into_iter()
+                .filter(|(a, _)| a.0 > 0.0)
+                .map(move |(a, x)| Rect::new(x, r.center().y - a.1 / 2.0, a.0, a.1))
+        };
+        // Titles, and the ways of the two ends back to themselves, are left
+        // alone if there is another way.
+        let router = |a: usize, b: usize, strict: bool| {
             let mut open = vec![false; n];
             for end in [a, b] {
                 for i in above(end) {
@@ -524,13 +562,15 @@ impl Grid {
                 if open[i] {
                     frames.push(nodes[i]);
                     let (d, r) = (&g.nodes[i], &nodes[i]);
-                    if d.title_w > 0.0 {
+                    boxes.extend(beside(i));
+                    if d.title_w > 0.0 && strict {
                         let left = r.center().x - d.title_w / 2.0;
                         boxes.push(Rect::new(left, r.y + 6.0, d.title_w, d.title_h));
                     }
                 } else if parent[i].is_none_or(|p| open[p]) {
                     boxes.push(nodes[i]);
-                    boxes.extend(own[i]);
+                    boxes.extend(beside(i));
+                    boxes.extend(own[i].filter(|_| strict || (i != a && i != b)));
                 }
             }
             Router::new(boxes).with_frames(frames)
@@ -546,7 +586,7 @@ impl Grid {
                 sides.push(None);
                 continue;
             }
-            let router = router(a, b);
+            let router = router(a, b, true);
             // A side with notes is the last choice.
             let hidden = |i: usize, w: Way| {
                 let (inner, outer) = (core(i), nodes[i]);
@@ -555,8 +595,9 @@ impl Grid {
                 } else {
                     outer.h - inner.h
                 };
-                let looped = w == Way::Right && own[i].is_some();
-                if room > 1.0 || looped { 1e4 } else { 0.0 }
+                let looped = w == Way::Right && own[i].is_some()
+                    || w.level() && g.nodes[i].aside[usize::from(w == Way::Right)].0 > 0.0;
+                if room > 1.0 || looped { 1.5e5 } else { 0.0 }
             };
             let (ra, rb) = (nodes[a], nodes[b]);
             let (dx, dy) = (rb.center().x - ra.center().x, rb.center().y - ra.center().y);
@@ -584,7 +625,7 @@ impl Grid {
             }
             let mut best: Option<(f64, (Way, Way))> = None;
             for (k, (out, into)) in tries.into_iter().enumerate() {
-                if k == 4 && best.as_ref().is_some_and(|b| b.0 < 1e5) {
+                if k == 4 && best.as_ref().is_some_and(|b| b.0 < 5e4) {
                     break;
                 }
                 let pts = router.simple(out.side_of(&ra), out, into.side_of(&rb), into);
@@ -651,10 +692,34 @@ impl Grid {
                     p.x = q.x;
                 }
             }
-            let mut router = router(e.from, e.to);
-            router.set_budget(budget);
-            let mut pts = router.route(p, way, q, into);
-            budget = router.budget();
+            // Whether a line runs through something it does not belong to.
+            let through = |pts: &[Point]| {
+                let inner = |r: &Rect| Rect::new(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0);
+                let holds = |i: usize, end: usize| {
+                    i == end || std::iter::successors(parent[end], |p| parent[*p]).any(|p| p == i)
+                };
+                (0..n).any(|i| {
+                    pts.windows(2)
+                        .any(|w| crosses(w[0], w[1], &inner(&nodes[i])))
+                        && !holds(i, e.from)
+                        && !holds(i, e.to)
+                        && !holds(e.from, i)
+                        && !holds(e.to, i)
+                })
+            };
+            let mut first = router(e.from, e.to, true);
+            first.set_budget(budget);
+            let mut pts = first.route(p, way, q, into);
+            budget = first.budget();
+            if through(&pts) {
+                let mut second = router(e.from, e.to, false);
+                second.set_budget(budget);
+                let other = second.route(p, way, q, into);
+                budget = second.budget();
+                if !through(&other) {
+                    pts = other;
+                }
+            }
             // From the middle of one node to that of the other: the drawing
             // cuts the line at the outlines.
             let inner = |r: &Rect, w: Way, p: Point| {
@@ -684,6 +749,12 @@ impl Grid {
         } else {
             Vec::new()
         };
+        // Texts of lines between the same two nodes stand behind one another.
+        let mut beside: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
+        let pair = |e: &Edge| (e.from.min(e.to), e.from.max(e.to));
+        for e in g.edges.iter().filter(|e| e.label_w > 0.0) {
+            beside.entry(pair(e)).or_default().0 += 1;
+        }
         let mut bad = 0;
         for (i, e) in g.edges.iter().enumerate() {
             if e.label_w <= 0.0 || out[i].points.len() < 2 || out[i].label.is_some() {
@@ -718,7 +789,13 @@ impl Grid {
                 thin.extend([first, last].map(|p| Rect::centered(p, 24.0, 24.0)));
             }
             let (w, h) = (e.label_w, e.label_h);
-            let at = crate::render::draw::place_on(&seen, w, h, &taken, &thin);
+            let (all, done) = beside.entry(pair(e)).or_default();
+            let mut share = (*done as f64 + 0.5) / (*all).max(1) as f64;
+            if e.from > e.to {
+                share = 1.0 - share;
+            }
+            *done += 1;
+            let at = crate::render::draw::place_on(&seen, share, w, h, &taken, &thin);
             let own = Rect::centered(at, e.label_w, e.label_h);
             let lies = |list: &[Rect]| {
                 list.iter().any(|r| {
@@ -728,7 +805,18 @@ impl Grid {
                         && own.y < r.bottom()
                 })
             };
-            bad += usize::from(lies(&taken) || lies(&thin));
+            // The texts at the ends of the line need room on it too.
+            let along = if (seen[0].y - seen[seen.len() - 1].y).abs() < h {
+                w
+            } else {
+                h
+            };
+            let length: f64 = seen.windows(2).map(|p| p[0].dist(p[1])).sum();
+            let short = e.clear > 0.0 && length < along + 2.0 * (e.clear + 8.0);
+            // A text on another one or on a node is far worse than one on a
+            // line, and one beside its line is put back on it.
+            let beside = crate::render::draw::distance(&seen, at) > 7.0;
+            bad += 3 * usize::from(short || beside || lies(&taken)) + usize::from(lies(&thin));
             taken.push(own);
             out[i].label = Some(at);
         }
@@ -832,6 +920,8 @@ fn spread(
 ) -> Result<()> {
     /// What finding neighbours may cost.
     const MOST: usize = 60_000_000;
+    /// How many neighbours are remembered.
+    const MOST_PAIRS: usize = 2_000_000;
     let mut spent = 0usize;
     // What lines keep away from, and how far.
     let walls = |level: bool| -> Vec<(f64, f64, f64, f64)> {
@@ -910,17 +1000,25 @@ fn spread(
             })
             .collect();
         deadline.check()?;
-        let beside: Vec<Vec<usize>> = (0..m)
-            .map(|i| {
-                let a = &list[i];
-                (0..i)
-                    .filter(|&j| {
-                        let b = &list[j];
-                        a.0 != b.0 && a.4 < b.5 + 2.0 && b.4 < a.5 + 2.0
-                    })
-                    .collect()
-            })
-            .collect();
+        // Many lines beside many others are a tangle that tracks of their own
+        // would not make clearer, and a list that takes much memory.
+        let mut pairs = 0;
+        let mut beside: Vec<Vec<usize>> = Vec::with_capacity(m);
+        for i in 0..m {
+            let a = &list[i];
+            let near = (0..i).filter(|&j| {
+                let b = &list[j];
+                a.0 != b.0 && a.4 < b.5 + 2.0 && b.4 < a.5 + 2.0
+            });
+            beside.push(near.take(MOST_PAIRS - pairs).collect());
+            pairs += beside[i].len();
+            if pairs >= MOST_PAIRS {
+                break;
+            }
+        }
+        if pairs >= MOST_PAIRS {
+            continue;
+        }
         deadline.check()?;
         // Those on one another first go to both sides in equal parts.
         let mut at: Vec<f64> = list.iter().map(|p| p.3).collect();

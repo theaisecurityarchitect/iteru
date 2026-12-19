@@ -247,9 +247,18 @@ pub(super) fn draw(
         config.get("layout").and_then(Value::as_str),
         Some("radial" | "cose-bilkent")
     ) && nodes.len() <= MOST_AROUND;
-    if around {
-        all_around(&mut nodes, deadline)?;
-    }
+    let around = around && {
+        // With very many branches the circle gets larger than a picture may
+        // be. Then they stay on both sides.
+        let before: Vec<(f64, f64)> = nodes.iter().map(|n| (n.x, n.y)).collect();
+        let round = all_around(&mut nodes, cfg.max_dimension, deadline)?;
+        if !round {
+            for (n, at) in nodes.iter_mut().zip(before) {
+                (n.x, n.y) = at;
+            }
+        }
+        round
+    };
 
     let mut routes = Vec::new();
     if let Some(grid) = &cfg.grid {
@@ -270,7 +279,7 @@ pub(super) fn draw(
         }
         let names: Vec<String> = nodes.iter().map(|n| name_of(n.node)).collect();
         let ids: Vec<&str> = names.iter().map(String::as_str).collect();
-        let placed = grid.layout(&g, &ids, deadline)?;
+        let placed = grid.layout(&g, &ids, &|p| cfg.fits(p), deadline)?;
         for (n, r) in nodes.iter_mut().zip(&placed.nodes) {
             let c = r.center();
             (n.x, n.y) = (c.x, c.y);
@@ -396,8 +405,9 @@ pub(super) fn draw(
 
 /// Puts the branches of every node on rays from the root. Each has a share of
 /// the circle as large as what is on it, and the branches of one node are all
-/// as far out as it takes for nothing to lie on anything else.
-fn all_around(nodes: &mut [Placed], deadline: &Deadline) -> Result<()> {
+/// as far out as it takes for nothing to lie on anything else. Says whether
+/// all that fits into a picture of size `most`.
+fn all_around(nodes: &mut [Placed], most: f64, deadline: &Deadline) -> Result<bool> {
     use std::f64::consts::{PI, TAU};
     const WIDER: f64 = 1.7;
     let size = |n: &Placed| n.w.hypot(n.h) * 0.5 + n.h * 0.5 + BETWEEN;
@@ -473,11 +483,18 @@ fn all_around(nodes: &mut [Placed], deadline: &Deadline) -> Result<()> {
             })
         };
         let mut far = out + ACROSS / 2.0;
-        while far < 1e5 && !free(far) {
+        while far < most && !free(far) {
             far += (far * 0.02).max(4.0);
         }
         // A little of the line should be seen.
         far += ACROSS / 2.0;
+        while far < most && !free(far) {
+            deadline.check()?;
+            far += (far * 0.02).max(4.0);
+        }
+        if far >= most {
+            return Ok(false);
+        }
         for &c in &children {
             let p = place(nodes, c, far).center();
             (nodes[c].x, nodes[c].y) = (p.x, p.y);
@@ -485,5 +502,14 @@ fn all_around(nodes: &mut [Placed], deadline: &Deadline) -> Result<()> {
         }
         done.extend(children);
     }
-    Ok(())
+    let reach = |size: &dyn Fn(&Placed) -> (f64, f64)| {
+        let ends = nodes
+            .iter()
+            .map(size)
+            .map(|(at, s)| (at - s / 2.0, at + s / 2.0));
+        let (lo, hi) = ends.fold((0.0f64, 0.0f64), |a, e| (a.0.min(e.0), a.1.max(e.1)));
+        hi - lo
+    };
+    let room = 400.0f64.min(most / 4.0);
+    Ok(reach(&|n| (n.x, n.w)).max(reach(&|n| (n.y, n.h))) + room <= most)
 }

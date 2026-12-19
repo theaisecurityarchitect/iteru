@@ -49,17 +49,27 @@ mod xychart;
 
 /// Draws a diagram.
 pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
-    let cfg = Config::from_map(&doc.meta.config);
-    let deadline = Deadline::start(limits.max_time);
-    let items = items_of(doc, &cfg, limits, &deadline)?;
+    render_until(doc, limits, &Deadline::start(limits.max_time))
+}
+
+/// Draws a diagram as part of a step whose clock is running.
+pub(crate) fn render_until(doc: &Document, limits: &Limits, deadline: &Deadline) -> Result<Scene> {
+    let mut cfg = Config::from_map(&doc.meta.config);
+    cfg.max_dimension = limits.max_dimension;
+    let items = items_of(doc, &cfg, limits, deadline)?;
     let mut scene = Scene::fit(items, cfg.padding);
     if cfg.grid.as_ref().is_some_and(|g| g.leaves_gaps()) {
-        gaps::cut(&mut scene.items, &deadline)?;
+        gaps::cut(&mut scene.items, deadline)?;
+    }
+    if let Some(seed) = cfg.hand_drawn {
+        sketch::sketch(&mut scene.items, seed, cfg.theme.background, deadline)?;
+        // A hand shakes: with little room around, a line may reach out.
+        let b = bounds_of(&scene.items).unwrap_or_default();
+        if b.x < 0.0 || b.y < 0.0 || b.right() > scene.width || b.bottom() > scene.height {
+            scene = Scene::fit(scene.items, cfg.padding);
+        }
     }
     scene.background = Some(cfg.theme.background);
-    if let Some(seed) = cfg.hand_drawn {
-        sketch::sketch(&mut scene.items, seed, cfg.theme.background, &deadline)?;
-    }
     scene.kind = doc.diagram.kind().to_string();
     scene.title = doc
         .meta

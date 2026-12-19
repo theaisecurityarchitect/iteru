@@ -62,6 +62,12 @@ fn is_frame(s: &State) -> bool {
     !s.members.is_empty() || s.kind == StateKind::Region
 }
 
+/// The height of notes one below the other.
+fn stack_of(notes: &[Note], list: &[usize]) -> f64 {
+    list.iter().map(|&k| notes[k].h).sum::<f64>()
+        + NOTE_BETWEEN * list.len().saturating_sub(1) as f64
+}
+
 /// Draws a state diagram as items anywhere on the plane.
 pub(crate) fn draw(
     d: &StateDiagram,
@@ -159,7 +165,8 @@ pub(crate) fn draw(
         let Some(&si) = index.get(note.target.as_str()) else {
             continue;
         };
-        if is_frame(&d.states[si]) || sideways(si) {
+        // On a grid there is room on both sides of everything.
+        if (is_frame(&d.states[si]) && cfg.grid.is_none()) || sideways(si) {
             let left = note.position == NoteSide::LeftOf;
             loose.push((ni, si, left != (flow.around[si] == layered::Dir::Rl)));
         } else if note.position == NoteSide::LeftOf {
@@ -249,11 +256,23 @@ pub(crate) fn draw(
         };
         if frame {
             let titled = s.kind == StateKind::State;
+            let aside = |list: &[usize], more: f64| {
+                if list.is_empty() {
+                    return (0.0, 0.0);
+                }
+                let widest = list.iter().map(|&k| notes[k].w).fold(0.0, f64::max);
+                (widest + NOTE_GAP + more, stack_of(&notes, list))
+            };
+            let spot = &spots[i];
             g.nodes.push(layered::Node {
                 cluster: true,
                 dir: s.direction.map(dir_of),
                 title_w: if titled { block.width } else { 0.0 },
                 title_h: if titled { block.height + 6.0 } else { 0.0 },
+                aside: [
+                    aside(&spot.notes_before, 0.0),
+                    aside(&spot.notes_after, spot.loop_room),
+                ],
                 ..layered::Node::default()
             });
         } else {
@@ -283,9 +302,7 @@ pub(crate) fn draw(
                     return 0.0;
                 }
                 let widest = list.iter().map(|&k| notes[k].w).fold(0.0, f64::max);
-                let stack: f64 = list.iter().map(|&k| notes[k].h).sum::<f64>()
-                    + NOTE_BETWEEN * (list.len() - 1) as f64;
-                across = across.max(stack);
+                across = across.max(stack_of(&notes, list));
                 widest + NOTE_GAP + more
             };
             spot.before = room(&spot.notes_before, 0.0);
@@ -644,14 +661,12 @@ pub(crate) fn draw(
     };
 
     for (i, s) in d.states.iter().enumerate() {
-        if g.nodes[i].cluster {
-            continue;
-        }
         let r = rect_of(i);
         let c = r.center();
         let look = &looks[i];
         let mut items = Vec::new();
         match s.kind {
+            _ if g.nodes[i].cluster => {}
             StateKind::Start => items.push(Item::Shape(Shape::new(
                 Geom::Ellipse {
                     center: c,
@@ -697,12 +712,14 @@ pub(crate) fn draw(
                 blocks[i].draw_centered(&mut items, c);
             }
         }
-        out.push(Item::Group(Group {
-            role: Role::Node,
-            id: Some(s.id.clone()),
-            items,
-            ..Group::default()
-        }));
+        if !g.nodes[i].cluster {
+            out.push(Item::Group(Group {
+                role: Role::Node,
+                id: Some(s.id.clone()),
+                items,
+                ..Group::default()
+            }));
+        }
 
         // The notes beside it, in a row along the state.
         let spot = &spots[i];
@@ -710,9 +727,7 @@ pub(crate) fn draw(
             if list.is_empty() {
                 continue;
             }
-            let stack: f64 = list.iter().map(|&k| notes[k].h).sum::<f64>()
-                + NOTE_BETWEEN * (list.len() - 1) as f64;
-            let mut at = c.y - stack / 2.0;
+            let mut at = c.y - stack_of(&notes, list) / 2.0;
             for (j, &k) in list.iter().enumerate() {
                 let (w, h) = (notes[k].w, notes[k].h);
                 let x = if before {

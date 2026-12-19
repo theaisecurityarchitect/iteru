@@ -275,9 +275,8 @@ impl Checker<'_> {
             return Ok(());
         };
         let Some(max_embedded) = self.limits.max_embedded.checked_sub(1) else {
-            return Err(Error::limit(
-                "the nesting of diagrams in diagrams",
-                self.limits.max_embedded,
+            return Err(Error::Limit(
+                "the nesting of diagrams in nodes of other diagrams is too deep".into(),
             ));
         };
         let limits = Limits {

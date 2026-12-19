@@ -16,7 +16,7 @@ use crate::limits::Deadline;
 use crate::model::{Block, BlockSide, BlockType, Blocks, Edge, EdgeLine, Style};
 use crate::scene::{Group, Item, Role, Shape};
 use crate::text::{RichText, TextBlock, TextStyle};
-use crate::theme::{Config, Curve, num};
+use crate::theme::{Config, Curve, given, num};
 
 /// The room between a text and the outline around it.
 const PAD: f64 = 12.0;
@@ -24,6 +24,15 @@ const PAD: f64 = 12.0;
 const HEAD: f64 = 14.0;
 /// The gap between blocks that lines have to pass.
 const PASS: f64 = 40.0;
+/// How far the first line from a block to itself reaches out.
+const LOOP: f64 = 18.0;
+/// The widest gap that is made for the text of a line.
+const MOST_GAP: f64 = 260.0;
+
+/// The room one line from a block to itself takes with its text.
+fn loop_room(text: f64) -> f64 {
+    LOOP + if text > 0.0 { text + 8.0 } else { 0.0 }
+}
 
 /// A block that has been measured.
 struct Cell<'a> {
@@ -48,11 +57,11 @@ struct Grid {
 }
 
 impl Grid {
-    fn width(&self, gap: f64) -> f64 {
-        self.cols as f64 * self.col_w + self.cols.saturating_sub(1) as f64 * gap
+    fn width(&self, gap: Gap) -> f64 {
+        self.cols as f64 * self.col_w + self.cols.saturating_sub(1) as f64 * gap.across
     }
-    fn height(&self, gap: f64) -> f64 {
-        self.row_h.iter().sum::<f64>() + self.row_h.len().saturating_sub(1) as f64 * gap
+    fn height(&self, gap: Gap) -> f64 {
+        self.row_h.iter().sum::<f64>() + self.row_h.len().saturating_sub(1) as f64 * gap.down
     }
 }
 
@@ -61,7 +70,15 @@ struct Measure<'a, 'c> {
     d: &'a Blocks,
     cfg: &'c Config,
     deadline: &'c Deadline,
-    gap: f64,
+    gap: Gap,
+}
+
+/// The room between blocks, and inside the frames of groups.
+#[derive(Clone, Copy)]
+struct Gap {
+    across: f64,
+    down: f64,
+    inside: f64,
 }
 
 impl<'a> Measure<'a, '_> {
@@ -80,7 +97,7 @@ impl<'a> Measure<'a, '_> {
             }
             let i = self.cell(b)?;
             let c = &self.cells[i];
-            let share = (c.w - (span - 1) as f64 * self.gap) / span as f64;
+            let share = (c.w - (span - 1) as f64 * self.gap.across) / span as f64;
             g.col_w = g.col_w.max(share);
             if g.row_h.len() <= row {
                 g.row_h.push(0.0);
@@ -152,7 +169,7 @@ impl<'a> Measure<'a, '_> {
                 grid = self.grid(&b.blocks, b.columns)?;
                 let w = grid.width(self.gap).max(text.width).max(20.0);
                 let h = grid.height(self.gap).max(20.0) + title_room(&text);
-                (w + 2.0 * self.gap, h + 2.0 * self.gap)
+                (w + 2.0 * self.gap.inside, h + 2.0 * self.gap.inside)
             }
         };
         self.cells.push(Cell {
@@ -253,7 +270,7 @@ fn arrow(b: &Block, r: &Rect) -> (Vec<Point>, Point) {
 
 struct Canvas<'a> {
     cells: Vec<Cell<'a>>,
-    gap: f64,
+    gap: Gap,
     out: Vec<Item>,
     /// The outline of every block with a name.
     hulls: HashMap<&'a str, Vec<Point>>,
@@ -276,13 +293,13 @@ impl<'a> Canvas<'a> {
         let mut y = r.y;
         for h in &g.row_h {
             tops.push(y);
-            y += h + more_h + self.gap;
+            y += h + more_h + self.gap.down;
         }
         for (&i, &(row, col, span)) in g.cells.iter().zip(&g.at) {
             let place = Rect::new(
-                r.x + col as f64 * (col_w + self.gap),
+                r.x + col as f64 * (col_w + self.gap.across),
                 tops[row],
-                span as f64 * col_w + (span - 1) as f64 * self.gap,
+                span as f64 * col_w + (span - 1) as f64 * self.gap.across,
                 g.row_h[row] + more_h,
             );
             self.cell(i, &place, parent);
@@ -326,7 +343,7 @@ impl<'a> Canvas<'a> {
                 )));
                 c.text.draw_centered(
                     &mut items,
-                    Point::new(r.center().x, r.y + self.gap + c.text.height / 2.0),
+                    Point::new(r.center().x, r.y + self.gap.inside + c.text.height / 2.0),
                 );
                 rect_points(r)
             }
@@ -340,7 +357,7 @@ impl<'a> Canvas<'a> {
             cluster,
             title_w: of_title(c.text.width),
             // The router looks for it right below the frame.
-            title_h: of_title(self.gap + c.text.height - 6.0),
+            title_h: of_title(self.gap.inside + c.text.height - 6.0),
             ..layered::Node::default()
         });
         if !b.id.is_empty() {
@@ -356,10 +373,10 @@ impl<'a> Canvas<'a> {
         if b.ty == BlockType::Group {
             let top = title_room(&self.cells[i].text);
             let inner = Rect::new(
-                r.x + self.gap,
-                r.y + self.gap + top,
-                r.w - 2.0 * self.gap,
-                r.h - 2.0 * self.gap - top,
+                r.x + self.gap.inside,
+                r.y + self.gap.inside + top,
+                r.w - 2.0 * self.gap.inside,
+                r.h - 2.0 * self.gap.inside - top,
             );
             let grid = std::mem::take(&mut self.cells[i].grid);
             self.grid(&grid, &inner, Some(node));
@@ -389,6 +406,50 @@ fn course(a: &Rect, b: &Rect) -> (Point, Point) {
     (p, q)
 }
 
+/// Lines between the same two blocks stand side by side. For each two blocks:
+/// how many lines there are, how many are placed, and how far they are apart.
+struct Together<'a>(HashMap<(&'a str, &'a str), (usize, usize, f64)>);
+
+impl<'a> Together<'a> {
+    fn new(d: &'a Blocks) -> Self {
+        let mut all: HashMap<_, (usize, usize, f64)> = HashMap::new();
+        for e in &d.edges {
+            let t = all.entry(key(e)).or_default();
+            t.0 += 1;
+            // Texts need more room than lines.
+            t.2 = t.2.max(if e.label.is_some() { 26.0 } else { 14.0 });
+        }
+        Self(all)
+    }
+
+    /// The straight line of the next edge, how far along it the text stands,
+    /// and how many lines there are beside it.
+    fn next(&mut self, e: &'a Edge, a: &Rect, b: &Rect) -> (Point, Point, f64, usize) {
+        let (p, q) = course(a, b);
+        let Some((all, done, apart)) = self.0.get_mut(&key(e)) else {
+            return (p, q, 0.5, 1);
+        };
+        // The same side for both directions.
+        let turn = if e.from <= e.to { 1.0 } else { -1.0 };
+        let off = (*done as f64 - (*all as f64 - 1.0) / 2.0) * *apart * turn;
+        *done += 1;
+        let mut along = *done as f64 / (*all as f64 + 1.0);
+        if turn < 0.0 {
+            along = 1.0 - along;
+        }
+        let len = p.dist(q).max(1e-9);
+        let room = a.w.min(a.h).min(b.w).min(b.h) / 2.0 - 3.0;
+        let off = off.clamp(-room.max(0.0), room.max(0.0));
+        let n = Point::new(-(q.y - p.y) / len * off, (q.x - p.x) / len * off);
+        (
+            Point::new(p.x + n.x, p.y + n.y),
+            Point::new(q.x + n.x, q.y + n.y),
+            along,
+            *all,
+        )
+    }
+}
+
 /// The two ends of an edge, the same for both directions.
 fn key(e: &Edge) -> (&str, &str) {
     if e.from <= e.to {
@@ -407,7 +468,7 @@ fn label_of(label: &str, e: &Edge, ts: &TextStyle, cfg: &Config) -> TextBlock {
 }
 
 /// Puts all blocks in their places, with a gap between them.
-fn arrange<'a>(d: &'a Blocks, cfg: &Config, gap: f64, deadline: &Deadline) -> Result<Canvas<'a>> {
+fn arrange<'a>(d: &'a Blocks, cfg: &Config, gap: Gap, deadline: &Deadline) -> Result<Canvas<'a>> {
     let mut m = Measure {
         cells: Vec::new(),
         d,
@@ -431,6 +492,14 @@ fn arrange<'a>(d: &'a Blocks, cfg: &Config, gap: f64, deadline: &Deadline) -> Re
 }
 
 impl Canvas<'_> {
+    /// Whether all blocks and some room around them fit into a picture.
+    fn fits(&self, most: f64) -> bool {
+        let (w, h) = (self.boxes.iter()).fold((0.0f64, 0.0f64), |a, r| {
+            (a.0.max(r.right()), a.1.max(r.bottom()))
+        });
+        w.max(h) + 400.0f64.min(most / 4.0) <= most
+    }
+
     /// The nodes of the ends of an edge between two blocks.
     fn ends(&self, e: &Edge) -> Option<(usize, usize)> {
         let (a, b) = (
@@ -450,10 +519,11 @@ impl Canvas<'_> {
             }
         }
         let holds = |a: usize, b: usize| a <= b && b <= last[a];
+        let mut together = Together::new(d);
         for e in &d.edges {
             deadline.check()?;
             let Some((a, b)) = self.ends(e) else { continue };
-            let (p, q) = course(&self.boxes[a], &self.boxes[b]);
+            let (p, q, ..) = together.next(e, &self.boxes[a], &self.boxes[b]);
             let over = self.boxes.iter().enumerate().any(|(i, r)| {
                 let apart = !holds(i, a) && !holds(i, b) && !holds(a, i) && !holds(b, i);
                 let r = Rect::new(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0);
@@ -464,6 +534,45 @@ impl Canvas<'_> {
             }
         }
         Ok(false)
+    }
+
+    /// How much wider the gaps have to be, across and down, for the texts of
+    /// lines between blocks side by side and for lines from a block to itself.
+    fn lacks(&self, d: &Blocks, cfg: &Config, deadline: &Deadline) -> Result<(f64, f64)> {
+        let mut more = (0.0f64, 0.0f64);
+        let mut loops: HashMap<&str, f64> = HashMap::new();
+        let mut together = Together::new(d);
+        for e in &d.edges {
+            deadline.check()?;
+            if e.line == EdgeLine::Invisible {
+                continue;
+            }
+            let ts = TextStyle::new(cfg.theme.font_size, cfg.theme.text);
+            let text = e.label.as_ref().map(|l| label_of(l, e, &ts, cfg));
+            let text = text.filter(|t| !t.is_empty());
+            if e.from == e.to {
+                let wide = text.map_or(0.0, |t| t.width + 6.0);
+                let reach = loops.entry(&e.from).or_default();
+                *reach += loop_room(wide);
+                more.0 = more.0.max(*reach + 6.0 - self.gap.across);
+                continue;
+            }
+            let (Some((a, b)), Some(text)) = (self.ends(e), text) else {
+                continue;
+            };
+            let (a, b) = (&self.boxes[a], &self.boxes[b]);
+            let (p, q, _, all) = together.next(e, a, b);
+            // The arrows should be seen beside the text.
+            if (p.y - q.y).abs() < 0.5 {
+                let free = (a.x.max(b.x) - a.right().min(b.right())).max(0.0);
+                more.0 = more.0.max(text.width + 6.0 + 32.0 - free);
+            } else if (p.x - q.x).abs() < 0.5 {
+                let free = (a.y.max(b.y) - a.bottom().min(b.bottom())).max(0.0);
+                let high = (all as f64 + 1.0) * (text.height + 4.0);
+                more.1 = more.1.max(high.max(text.height + 32.0) - free);
+            }
+        }
+        Ok(more)
     }
 
     /// Courses of all lines around the blocks, one for each edge. Those that
@@ -520,17 +629,36 @@ pub(super) fn draw(
     let theme = &cfg.theme;
     let settings = config.get("block").and_then(Value::as_object);
     let gap = num(settings, "padding", 8.0, 0.0, 200.0);
-    let mut canvas = arrange(d, cfg, gap, deadline)?;
+    let fixed = given(settings, "padding");
+    let same = |gap: f64| Gap {
+        across: gap,
+        down: gap,
+        inside: gap,
+    };
+    let mut canvas = arrange(d, cfg, same(gap), deadline)?;
     // Lines that would run over other blocks go around them, and then all
     // lines have right angles. They need room between the blocks, unless the
     // diagram says how much there is.
     let around = canvas.blocked(d, deadline)?;
-    if around && settings.is_none_or(|s| !s.contains_key("padding")) {
-        let texts = d.edges.iter().any(|e| e.label.is_some());
-        let pass = if texts { PASS + 12.0 } else { PASS };
-        canvas = arrange(d, cfg, pass, deadline)?;
+    if !fixed {
+        let mut wide = same(gap);
+        if around {
+            let texts = d.edges.iter().any(|e| e.label.is_some());
+            wide = same(if texts { PASS + 12.0 } else { PASS });
+            canvas = arrange(d, cfg, wide, deadline)?;
+        }
+        // Texts should not hide the blocks their lines lead to.
+        let more = canvas.lacks(d, cfg, deadline)?;
+        if more.0 > 0.0 || more.1 > 0.0 {
+            wide.across = (wide.across + more.0.max(0.0)).min(MOST_GAP.max(wide.across));
+            wide.down = (wide.down + more.1.max(0.0)).min(MOST_GAP.max(wide.down));
+            let other = arrange(d, cfg, wide, deadline)?;
+            if other.fits(cfg.max_dimension) {
+                canvas = other;
+            }
+        }
     }
-    let around = around && canvas.gap >= 28.0;
+    let around = around && canvas.gap.inside >= 28.0;
     let courses = if around {
         canvas.courses(d, cfg, deadline)?
     } else {
@@ -538,15 +666,9 @@ pub(super) fn draw(
     };
     let Canvas { mut out, hulls, .. } = canvas;
 
-    // Lines between the same two blocks stand side by side: how many there
-    // are, and how many have been drawn.
-    let mut together: HashMap<(&str, &str), (usize, usize, f64)> = HashMap::new();
-    for e in &d.edges {
-        let t = together.entry(key(e)).or_default();
-        t.0 += 1;
-        // How far apart: texts need more room than lines.
-        t.2 = t.2.max(if e.label.is_some() { 26.0 } else { 14.0 });
-    }
+    let mut together = Together::new(d);
+    // How far the lines from a block to itself reach.
+    let mut loops: HashMap<&str, (f64, f64)> = HashMap::new();
     let mut labels = Vec::new();
     for (i, e) in d.edges.iter().enumerate() {
         deadline.check()?;
@@ -566,16 +688,41 @@ pub(super) fn draw(
         let mut place = None;
         let mut curve = Curve::Linear;
         if e.from == e.to {
-            // A loop at the right side,
-            // near the top, away from the lines that leave in the middle.
+            // A loop at the right side, near the top, away from the lines
+            // that leave in the middle. Further ones go around it and its
+            // text.
+            let (start, over) = loops.entry(&e.from).or_default();
             let (x, y) = (a.right(), a.y + (a.h / 8.0).min(6.0));
             let dy = (a.h / 4.0).min(12.0);
-            pts = vec![
-                Point::new(x, y),
-                Point::new(x + 18.0, y),
-                Point::new(x + 18.0, y + dy),
-                Point::new(x, y + dy),
-            ];
+            let ts = TextStyle::new(theme.font_size, look.text);
+            let text = e.label.as_ref().map(|l| label_of(l, e, &ts, cfg));
+            let (w, h) = text.map_or((0.0, 0.0), |t| (t.width, t.height));
+            let far = x + *start + LOOP;
+            let (top, bottom) = (y - *over, y + dy + *over);
+            pts = if *start == 0.0 {
+                vec![
+                    Point::new(x, y),
+                    Point::new(far, y),
+                    Point::new(far, y + dy),
+                    Point::new(x, y + dy),
+                ]
+            } else {
+                // Out of the block beside the others, then around them.
+                let (out, back) = ((y - 3.0).max(a.y + 1.0), (y + dy + 8.0).min(a.bottom()));
+                vec![
+                    Point::new(x, out),
+                    Point::new(x + 8.0, out),
+                    Point::new(x + 8.0, top),
+                    Point::new(far, top),
+                    Point::new(far, bottom),
+                    Point::new(x + 12.0, bottom),
+                    Point::new(x + 12.0, back),
+                    Point::new(x, back),
+                ]
+            };
+            place = (w > 0.0).then(|| Point::new(far + 7.0 + w / 2.0, y + dy / 2.0));
+            *start += loop_room(if w > 0.0 { w + 6.0 } else { 0.0 });
+            *over = over.max(h / 2.0 - dy / 2.0) + 6.0;
         } else if let Some(course) = courses.get(i).filter(|c| c.points.len() > 1) {
             pts = course.points.clone();
             place = course.label;
@@ -583,23 +730,8 @@ pub(super) fn draw(
             clip_start(&mut pts, from);
             clip_end(&mut pts, to);
         } else {
-            let (mut p, mut q) = course(&a, &b);
-            if let Some((all, done, apart)) = together.get_mut(&key(e)) {
-                // The same side for both directions.
-                let turn = if e.from <= e.to { 1.0 } else { -1.0 };
-                let off = (*done as f64 - (*all as f64 - 1.0) / 2.0) * *apart * turn;
-                *done += 1;
-                along = *done as f64 / (*all as f64 + 1.0);
-                if turn < 0.0 {
-                    along = 1.0 - along;
-                }
-                let len = p.dist(q).max(1e-9);
-                let room = a.w.min(a.h).min(b.w).min(b.h) / 2.0 - 3.0;
-                let off = off.clamp(-room.max(0.0), room.max(0.0));
-                let n = Point::new(-(q.y - p.y) / len * off, (q.x - p.x) / len * off);
-                p = Point::new(p.x + n.x, p.y + n.y);
-                q = Point::new(q.x + n.x, q.y + n.y);
-            }
+            let (p, q, share, _) = together.next(e, &a, &b);
+            along = share;
             pts = vec![p, q];
             clip_start(&mut pts, from);
             clip_end(&mut pts, to);

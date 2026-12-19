@@ -66,9 +66,8 @@ pub(super) fn read(c: &mut Cursor<'_>, limits: &Limits) -> Result<Option<Block>>
         Err(Error::input(c.problem_at(start, message).hint(hint)))
     };
     let Some(inner) = limits.max_embedded.checked_sub(1) else {
-        return Err(Error::limit(
-            "the nesting of diagrams in diagrams",
-            limits.max_embedded,
+        return Err(Error::Limit(
+            "the nesting of diagrams in nodes of other diagrams is too deep".into(),
         ));
     };
     if let Some(t) = title {
@@ -116,7 +115,10 @@ pub(super) fn read(c: &mut Cursor<'_>, limits: &Limits) -> Result<Option<Block>>
                             p.line += first - 1;
                             p.column += indent;
                         } else {
-                            p.message = format!("in the diagram in \"{id}\": {}", p.message);
+                            p.message = crate::error::printable(&format!(
+                                "in the diagram in \"{id}\": {}",
+                                p.message
+                            ));
                             (p.line, p.column) = c.line_col(start);
                         }
                         p
