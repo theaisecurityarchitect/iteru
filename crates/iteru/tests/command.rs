@@ -54,7 +54,7 @@ fn the_tasks_for_models_can_be_done() {
         for kind in task["kinds"].as_array().unwrap() {
             assert!(known.iter().any(|k| k == kind.as_str().unwrap()), "{kind}");
         }
-        if let Some(given) = task["given"].as_str() {
+        if let Some(given) = task["give"]["given.json"].as_str() {
             let e = iteru::from_json(given, &Limits::default()).unwrap_err();
             assert!(e.to_string().contains("stadium"), "{e}");
         }
