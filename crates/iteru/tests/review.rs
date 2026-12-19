@@ -3149,3 +3149,26 @@ fn chinese_labels_break_between_signs_but_not_before_a_full_stop() {
     assert!(lines.iter().all(|l| !l.starts_with('。')), "{lines:?}");
     assert!(scene.missing_characters().contains(&'使'));
 }
+
+#[test]
+fn the_hand_drawn_look_is_drawn_on_request_and_the_same_every_time() {
+    let with = |config: &str| {
+        svg_of(&format!(
+            "---\nconfig:\n  {config}\n---\nflowchart LR\n  A[One $$x^2$$] --> B((Two))"
+        ))
+    };
+    let plain = with("look: classic");
+    let drawn = with("look: handDrawn");
+    assert!(plain.contains("<rect x=") && plain.contains("<ellipse"));
+    assert_ne!(plain, drawn);
+    assert_eq!(drawn, with("look: handDrawn"));
+    assert_ne!(drawn, with("look: handDrawn\n  handDrawnSeed: 7"));
+    // The places of things and the texts are the same.
+    let size = |s: &str| s[..s.find('>').unwrap()].to_string();
+    assert_eq!(size(&plain), size(&drawn));
+    assert_eq!(
+        plain.matches("<text").count(),
+        drawn.matches("<text").count()
+    );
+    check_svg_is_harmless(&read_xml(&drawn).unwrap()).unwrap();
+}

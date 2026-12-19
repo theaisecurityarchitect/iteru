@@ -834,6 +834,8 @@ impl Config {
 pub struct Config {
     /// Colours and font size.
     pub theme: Theme,
+    /// Drawn as if by hand, with this seed for what is left to chance.
+    pub hand_drawn: Option<u64>,
     /// Room around the diagram.
     pub padding: f64,
     /// Flowchart: room between nodes on a rank.
@@ -1005,8 +1007,11 @@ impl Config {
             Curve::Linear | Curve::Corners(_) => g,
             _ => g.without_hops(),
         });
+        let by_hand = map.get("look").and_then(Value::as_str) == Some("handDrawn");
+        let seed = map.get("handDrawnSeed").and_then(Value::as_f64);
         Self {
             theme,
+            hand_drawn: by_hand.then(|| seed.map_or(0, f64::to_bits)),
             padding: num(flow, "diagramPadding", 8.0, 0.0, 500.0),
             node_spacing: num(flow, "nodeSpacing", 50.0, 1.0, 1000.0),
             rank_spacing: num(flow, "rankSpacing", 50.0, 1.0, 1000.0),

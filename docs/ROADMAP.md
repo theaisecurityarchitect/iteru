@@ -16,7 +16,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Icons in labels and nodes: 181 of our own, those a diagram has with it, SVG files and packs in the format of Iconify handed over by the caller
 - [x] Pictures (PNG, JPEG) in nodes of flowcharts, from the diagram or the caller, in SVG, PNG and the scene
 - [x] Themes (`default`, `neutral`, `dark`, `forest`, `base`) and theme variables, `classDef`, `style`, `linkStyle`, front matter and `init` settings
-- [ ] The hand-drawn look
+- [x] The hand-drawn look (`look: handDrawn`), for every kind
 - [x] Limits for input size, depth, counts, pictures and time, each with a test that reaches it; tests with hostile and mutated input
 - [ ] Fuzzing with coverage feedback, run regularly
 - [x] The same input gives the same bytes

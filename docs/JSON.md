@@ -37,7 +37,7 @@ The rules are the same everywhere:
 | --- | --- |
 | `title` | Shown above the diagram. |
 | `acc_title`, `acc_descr` | Title and description for people who cannot see the picture. They go into the scene and the SVG. |
-| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block`, `architecture`, `treeView`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley`, `railroad`, `json` and `usecase`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
+| `config` | Settings with Mermaid's names: `theme` (`default`, `neutral`, `dark`, `forest`, `base`), `themeVariables`, `fontSize`, `look` (`handDrawn` draws every kind as if by hand, `handDrawnSeed` changes what is left to chance), and the groups `flowchart`, `sequence`, `er`, `class`, `pie`, `gantt`, `xyChart`, `quadrantChart`, `radar`, `timeline`, `journey`, `packet`, `kanban`, `treemap`, `sankey`, `mindmap`, `gitGraph`, `c4`, `block`, `architecture`, `treeView`, `ishikawa`, `venn`, `cynefin`, `eventmodeling`, `wardley`, `railroad`, `json` and `usecase`. Numbers are kept within sensible bounds, and a setting that is unknown or cannot be read is ignored. |
 | `icons`, `pictures` | Drawings and picture files of the diagram's own, by name. See [Icons and pictures](#icons-and-pictures). |
 
 A style, wherever one is allowed, has `fill`, `stroke` (`paint`, `thickness`,

@@ -36,6 +36,7 @@ mod requirement;
 mod sankey;
 mod sequence;
 mod shapes;
+mod sketch;
 mod state;
 mod timeline;
 mod treemap;
@@ -52,6 +53,9 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
     let items = items_of(doc, &cfg, limits, &deadline)?;
     let mut scene = Scene::fit(items, cfg.padding);
     scene.background = Some(cfg.theme.background);
+    if let Some(seed) = cfg.hand_drawn {
+        sketch::sketch(&mut scene.items, seed, cfg.theme.background, &deadline)?;
+    }
     scene.kind = doc.diagram.kind().to_string();
     scene.title = doc
         .meta
