@@ -1211,10 +1211,13 @@ placed in rows and columns instead of by the direction of its lines:
   that points to the sides in `arrows` (`right`, `left`, `up`, `down`).
   `"type": "group"` is a frame with `columns` and `blocks` of its own; it
   shows its `label` if it has one.
-- `edges`, `classes` and `edge_style` work as in a flowchart. An edge is a
-  straight line and runs over what stands in its way, so leave a space
-  between blocks that are joined. No edge joins a group with a block in it.
-- The setting `padding` (8) in the group `block` is the gap between blocks.
+- `edges`, `classes` and `edge_style` work as in a flowchart. Edges are
+  straight lines as long as none runs over another block. Else all of them run
+  around the blocks with right angles, and the blocks stand further apart. No
+  edge joins a group with a block in it.
+- The setting `padding` (8) in the group `block` is the gap between blocks. If
+  it is given and less than 28, there is no way between the blocks and edges
+  stay straight.
 - From Mermaid text, `block` or `block-beta` starts the diagram. Blocks are
   written as in a flowchart, several on one line; `a:2` is two columns wide,
   `columns 3`, `space:2`, `block:name:2 ... end` and

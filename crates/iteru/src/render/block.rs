@@ -5,13 +5,15 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-use super::draw::{Look, clip_end, clip_start, point_along, polygon, rect_points};
+use super::draw::{Look, clip_end, clip_start, crosses, point_along, polygon, rect_points};
 use super::flowchart::{draw_node, edge_items, edge_look, node_size};
 use super::shapes::{shows_text, text_at};
 use crate::error::Result;
 use crate::geom::{Point, Rect};
+use crate::layout::grid;
+use crate::layout::layered::{self, Dir, Graph, Route};
 use crate::limits::Deadline;
-use crate::model::{Block, BlockSide, BlockType, Blocks, Edge, Style};
+use crate::model::{Block, BlockSide, BlockType, Blocks, Edge, EdgeLine, Style};
 use crate::scene::{Group, Item, Role, Shape};
 use crate::text::{RichText, TextBlock, TextStyle};
 use crate::theme::{Config, Curve, num};
@@ -20,6 +22,8 @@ use crate::theme::{Config, Curve, num};
 const PAD: f64 = 12.0;
 /// How far the head of an arrow reaches.
 const HEAD: f64 = 14.0;
+/// The gap between blocks that lines have to pass.
+const PASS: f64 = 40.0;
 
 /// A block that has been measured.
 struct Cell<'a> {
@@ -253,11 +257,17 @@ struct Canvas<'a> {
     out: Vec<Item>,
     /// The outline of every block with a name.
     hulls: HashMap<&'a str, Vec<Point>>,
+    /// Every block that is drawn, as a node of a graph: the group it is in,
+    /// the size of its title, and its box.
+    nodes: Vec<layered::Node>,
+    boxes: Vec<Rect>,
+    /// The node of every block with a name.
+    names: HashMap<&'a str, usize>,
 }
 
-impl Canvas<'_> {
+impl<'a> Canvas<'a> {
     /// Draws the blocks of a grid into a place at least as large as it needs.
-    fn grid(&mut self, g: &Grid, r: &Rect) {
+    fn grid(&mut self, g: &Grid, r: &Rect, parent: Option<usize>) {
         let (cols, rows) = (g.cols.max(1) as f64, g.row_h.len().max(1) as f64);
         let more_w = ((r.w - g.width(self.gap)) / cols).max(0.0);
         let more_h = ((r.h - g.height(self.gap)) / rows).max(0.0);
@@ -275,11 +285,11 @@ impl Canvas<'_> {
                 span as f64 * col_w + (span - 1) as f64 * self.gap,
                 g.row_h[row] + more_h,
             );
-            self.cell(i, &place);
+            self.cell(i, &place, parent);
         }
     }
 
-    fn cell(&mut self, i: usize, r: &Rect) {
+    fn cell(&mut self, i: usize, r: &Rect, parent: Option<usize>) {
         let c = &self.cells[i];
         let b = c.block;
         let mut items = Vec::new();
@@ -321,8 +331,21 @@ impl Canvas<'_> {
                 rect_points(r)
             }
         };
+        let cluster = b.ty == BlockType::Group;
+        let of_title = |v: f64| if cluster { v } else { 0.0 };
+        let node = self.nodes.len();
+        self.boxes.push(bounds(&hull));
+        self.nodes.push(layered::Node {
+            parent,
+            cluster,
+            title_w: of_title(c.text.width),
+            // The router looks for it right below the frame.
+            title_h: of_title(self.gap + c.text.height - 6.0),
+            ..layered::Node::default()
+        });
         if !b.id.is_empty() {
             self.hulls.insert(&b.id, hull);
+            self.names.insert(&b.id, node);
         }
         self.out.push(Item::Group(Group {
             role,
@@ -339,7 +362,7 @@ impl Canvas<'_> {
                 r.h - 2.0 * self.gap - top,
             );
             let grid = std::mem::take(&mut self.cells[i].grid);
-            self.grid(&grid, &inner);
+            self.grid(&grid, &inner, Some(node));
         }
     }
 }
@@ -388,15 +411,16 @@ fn key(e: &Edge) -> (&str, &str) {
     }
 }
 
-pub(super) fn draw(
-    d: &Blocks,
-    cfg: &Config,
-    config: &Map<String, Value>,
-    deadline: &Deadline,
-) -> Result<Vec<Item>> {
-    let theme = &cfg.theme;
-    let settings = config.get("block").and_then(Value::as_object);
-    let gap = num(settings, "padding", 8.0, 0.0, 200.0);
+fn label_of(label: &str, e: &Edge, ts: &TextStyle, cfg: &Config) -> TextBlock {
+    TextBlock::layout(
+        &RichText::parse(label, e.markdown),
+        ts,
+        Some(cfg.wrapping_width),
+    )
+}
+
+/// Puts all blocks in their places, with a gap between them.
+fn arrange<'a>(d: &'a Blocks, cfg: &Config, gap: f64, deadline: &Deadline) -> Result<Canvas<'a>> {
     let mut m = Measure {
         cells: Vec::new(),
         d,
@@ -410,9 +434,120 @@ pub(super) fn draw(
         gap,
         out: Vec::new(),
         hulls: HashMap::new(),
+        nodes: Vec::new(),
+        boxes: Vec::new(),
+        names: HashMap::new(),
     };
     let size = Rect::new(0.0, 0.0, grid.width(gap), grid.height(gap));
-    canvas.grid(&grid, &size);
+    canvas.grid(&grid, &size, None);
+    Ok(canvas)
+}
+
+impl Canvas<'_> {
+    /// The nodes of the ends of an edge between two blocks.
+    fn ends(&self, e: &Edge) -> Option<(usize, usize)> {
+        let (a, b) = (
+            *self.names.get(e.from.as_str())?,
+            *self.names.get(e.to.as_str())?,
+        );
+        (a != b && e.line != EdgeLine::Invisible).then_some((a, b))
+    }
+
+    /// Whether a straight line between two blocks runs over a third one.
+    fn blocked(&self, d: &Blocks, deadline: &Deadline) -> Result<bool> {
+        // Groups come before what is in them.
+        let mut last: Vec<usize> = (0..self.nodes.len()).collect();
+        for i in (0..self.nodes.len()).rev() {
+            if let Some(p) = self.nodes[i].parent {
+                last[p] = last[p].max(last[i]);
+            }
+        }
+        let holds = |a: usize, b: usize| a <= b && b <= last[a];
+        for e in &d.edges {
+            deadline.check()?;
+            let Some((a, b)) = self.ends(e) else { continue };
+            let (p, q) = course(&self.boxes[a], &self.boxes[b]);
+            let over = self.boxes.iter().enumerate().any(|(i, r)| {
+                let apart = !holds(i, a) && !holds(i, b) && !holds(a, i) && !holds(b, i);
+                let r = Rect::new(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0);
+                apart && crosses(p, q, &r)
+            });
+            if over {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Courses of all lines around the blocks, one for each edge. Those that
+    /// are drawn otherwise have no points.
+    fn courses(&self, d: &Blocks, cfg: &Config, deadline: &Deadline) -> Result<Vec<Route>> {
+        let mut of = Vec::new();
+        let mut edges = Vec::new();
+        for (i, e) in d.edges.iter().enumerate() {
+            let Some((from, to)) = self.ends(e) else {
+                continue;
+            };
+            let ts = TextStyle::new(cfg.theme.font_size, cfg.theme.text);
+            let text =
+                (e.label.as_ref()).map_or_else(TextBlock::default, |l| label_of(l, e, &ts, cfg));
+            let pad = if text.is_empty() { 0.0 } else { 6.0 };
+            of.push(i);
+            edges.push(layered::Edge {
+                from,
+                to,
+                label_w: text.width + pad,
+                label_h: text.height,
+                ..layered::Edge::default()
+            });
+        }
+        let g = Graph {
+            nodes: self.nodes.clone(),
+            edges,
+            dir: Dir::Tb,
+            node_sep: 0.0,
+            rank_sep: 0.0,
+            edge_sep: 0.0,
+            cluster_pad: 0.0,
+            lanes: false,
+            max_points: 0,
+        };
+        let mut out = vec![Route::default(); d.edges.len()];
+        for (i, r) in of
+            .into_iter()
+            .zip(grid::Grid::around(&g, &self.boxes, deadline)?)
+        {
+            out[i] = r;
+        }
+        Ok(out)
+    }
+}
+
+pub(super) fn draw(
+    d: &Blocks,
+    cfg: &Config,
+    config: &Map<String, Value>,
+    deadline: &Deadline,
+) -> Result<Vec<Item>> {
+    let theme = &cfg.theme;
+    let settings = config.get("block").and_then(Value::as_object);
+    let gap = num(settings, "padding", 8.0, 0.0, 200.0);
+    let mut canvas = arrange(d, cfg, gap, deadline)?;
+    // Lines that would run over other blocks go around them, and then all
+    // lines have right angles. They need room between the blocks, unless the
+    // diagram says how much there is.
+    let around = canvas.blocked(d, deadline)?;
+    if around && settings.is_none_or(|s| !s.contains_key("padding")) {
+        let texts = d.edges.iter().any(|e| e.label.is_some());
+        let pass = if texts { PASS + 12.0 } else { PASS };
+        canvas = arrange(d, cfg, pass, deadline)?;
+    }
+    let around = around && canvas.gap >= 28.0;
+    let courses = if around {
+        canvas.courses(d, cfg, deadline)?
+    } else {
+        Vec::new()
+    };
     let Canvas { mut out, hulls, .. } = canvas;
 
     // Lines between the same two blocks stand side by side: how many there
@@ -425,7 +560,7 @@ pub(super) fn draw(
         t.2 = t.2.max(if e.label.is_some() { 26.0 } else { 14.0 });
     }
     let mut labels = Vec::new();
-    for e in &d.edges {
+    for (i, e) in d.edges.iter().enumerate() {
         deadline.check()?;
         let (Some(from), Some(to)) = (hulls.get(e.from.as_str()), hulls.get(e.to.as_str())) else {
             continue;
@@ -440,6 +575,8 @@ pub(super) fn draw(
         let mut pts;
         // How far along its line the text stands.
         let mut along = 0.5;
+        let mut place = None;
+        let mut curve = Curve::Linear;
         if e.from == e.to {
             // A loop at the right side,
             // near the top, away from the lines that leave in the middle.
@@ -451,6 +588,12 @@ pub(super) fn draw(
                 Point::new(x + 18.0, y + dy),
                 Point::new(x, y + dy),
             ];
+        } else if let Some(course) = courses.get(i).filter(|c| c.points.len() > 1) {
+            pts = course.points.clone();
+            place = course.label;
+            curve = Curve::Corners(5);
+            clip_start(&mut pts, from);
+            clip_end(&mut pts, to);
         } else {
             let (mut p, mut q) = course(&a, &b);
             if let Some((all, done, apart)) = together.get_mut(&key(e)) {
@@ -476,22 +619,18 @@ pub(super) fn draw(
         if pts.len() < 2 {
             continue;
         }
-        let mid = point_along(&pts, along);
+        let mid = place.unwrap_or_else(|| point_along(&pts, along));
         out.push(Item::Group(Group {
             role: Role::Edge,
             id: e.id.clone(),
             from: Some(e.from.clone()),
             to: Some(e.to.clone()),
-            items: edge_items(e, pts, &stroke, thick, Curve::Linear),
+            items: edge_items(e, pts, &stroke, thick, curve),
             ..Group::default()
         }));
         if let Some(l) = &e.label {
             let ts = TextStyle::new(theme.font_size, look.text);
-            let text = TextBlock::layout(
-                &RichText::parse(l, e.markdown),
-                &ts,
-                Some(cfg.wrapping_width),
-            );
+            let text = label_of(l, e, &ts, cfg);
             if text.is_empty() {
                 continue;
             }

@@ -34,7 +34,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Curved edges (`basis`) and labels on edges with room of their own
 - [x] The other curve styles checked by eye and tested: straight, rounded, right-angled, smooth
 - [ ] Labels that cover nothing in dense diagrams
-- [ ] Faster ranking for very large graphs (thousands of edges within the time limit)
+- [x] Ranking for very large graphs: 2000 nodes with 4000 edges, the most the limits allow, take less than a second
 - [x] Grid layout (`layout: grid`): rows and columns by hand or found, groups with a grid of their own, alignment, stacks in a cell, right-angled lines around the nodes with arcs where they cross
 - [x] Grid layout: `lineHops: gap` leaves a gap, and labels keep clear of other lines where there is room
 - [ ] Tree, radial and force-directed layouts where a kind needs them
@@ -67,7 +67,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] C4 diagrams: the five levels, people, systems, containers and components as boxes, databases and queues, nested boundaries, deployment nodes, relations with technology, numbered relations in dynamic diagrams, styles
 - [x] Sankey diagram: flows as bands as wide as their amounts, things in columns by the order of the flows, four ways to align them, names with amounts that keep clear of each other
 - [x] Block diagram: columns, blocks over several columns, spaces, block arrows to all sides, groups in groups, all shapes of the flowchart, edges with texts, classes and styles
-- [ ] Block diagram: edges that run around the blocks in their way
+- [x] Block diagram: edges that run around the blocks in their way
 - [x] Packet diagram: fields by their bits or by their length, rows of bits with their numbers, texts fitted to their field, sizes and colours from the settings
 - [x] Architecture diagram: services with five pictures of our own, junctions, groups in groups, edges by their sides and at frames, texts on edges, alignments
 - [x] Architecture diagram: pictures handed over by the caller

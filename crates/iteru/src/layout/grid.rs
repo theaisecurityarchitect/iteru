@@ -305,6 +305,15 @@ impl Grid {
         })
     }
 
+    /// The courses of lines around nodes that have their places already.
+    pub(crate) fn around(g: &Graph, nodes: &[Rect], deadline: &Deadline) -> Result<Vec<Route>> {
+        let plain = Map::from_iter([("layout".to_string(), Value::from("grid"))]);
+        match Self::from_map(&plain) {
+            Some(grid) => grid.routes(g, nodes, &parents(g), deadline),
+            None => Ok(Vec::new()),
+        }
+    }
+
     /// Puts the things of one group on its grid. Gives back its size.
     fn place(
         &self,
@@ -653,7 +662,7 @@ impl Grid {
                     edge_of(&nodes[e.to], pts[0]),
                 ]
             };
-            let thin: Vec<Rect> = (lines.iter().filter(|p| p.0 != i))
+            let mut thin: Vec<Rect> = (lines.iter().filter(|p| p.0 != i))
                 .map(|p| {
                     if p.2 {
                         Rect::new(p.4, p.3 - 1.0, p.5 - p.4, 2.0)
@@ -662,6 +671,10 @@ impl Grid {
                     }
                 })
                 .collect();
+            // The arrows at its own ends should be seen.
+            if let [first, .., last] = seen[..] {
+                thin.extend([first, last].map(|p| Rect::centered(p, 24.0, 24.0)));
+            }
             let (w, h) = (e.label_w, e.label_h);
             let at = crate::render::draw::place_on(&seen, w, h, &taken, &thin);
             taken.push(Rect::centered(at, e.label_w, e.label_h));

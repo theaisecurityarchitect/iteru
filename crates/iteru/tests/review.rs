@@ -3465,3 +3465,66 @@ fn subgraphs_have_links_and_tips() {
     let svg = scene_of(src).to_svg_with(iteru::svg::SvgOptions { links: true });
     assert!(svg.contains("href=\"https://example.org/\"") && svg.contains("<title>More"));
 }
+
+#[test]
+fn lines_of_block_diagrams_run_around_blocks() {
+    use iteru::scene::{Item, Role};
+    let src = |config: &str| {
+        format!(
+            "{config}block\n  columns 3\n  A[\"Shop\"] B[\"Basket\"] C[\"Payment\"]\n  D[\"Stock\"] E[\"Orders\"] F[\"Invoices\"]\n  A -- \"pays\" --> C\n  D --> F\n  A --> F\n  B --> E"
+        )
+    };
+    // How many pieces of lines run over a block that is not theirs.
+    let over = |scene: &iteru::Scene| {
+        let mut blocks = Vec::new();
+        let mut lines = Vec::new();
+        for item in &scene.items {
+            let Item::Group(g) = item else { continue };
+            match g.role {
+                Role::Node => blocks.push((g.id.clone(), item.bounds().unwrap())),
+                Role::Edge => {
+                    let Some(Item::Shape(s)) = g.items.first() else {
+                        panic!("an edge without a line")
+                    };
+                    use iteru::scene::{Geom, Seg};
+                    let points: Vec<_> = match &s.geom {
+                        Geom::Line { from, to } => vec![*from, *to],
+                        Geom::Path { segments } => (segments.iter())
+                            .filter_map(|s| match s {
+                                Seg::Move(p) | Seg::Line(p) => Some(*p),
+                                Seg::Quad(_, p) | Seg::Cubic(_, _, p) => Some(*p),
+                                Seg::Close => None,
+                            })
+                            .collect(),
+                        _ => panic!("a line is a line"),
+                    };
+                    lines.push((g.from.clone(), g.to.clone(), points));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((blocks.len(), lines.len()), (6, 4));
+        let mut hits = 0;
+        for (from, to, points) in &lines {
+            for (id, r) in &blocks {
+                if id == from || id == to {
+                    continue;
+                }
+                for w in points.windows(2) {
+                    for k in 0..=50 {
+                        let p = w[0].lerp(w[1], f64::from(k) / 50.0);
+                        hits += usize::from(
+                            p.x > r.x && p.x < r.right() && p.y > r.y && p.y < r.bottom(),
+                        );
+                    }
+                }
+            }
+        }
+        hits
+    };
+    assert_eq!(over(&scene_of(&src(""))), 0);
+    // Who gives the gap between the blocks gets it, and straight lines.
+    let tight = scene_of(&src("---\nconfig:\n  block:\n    padding: 4\n---\n"));
+    assert!(over(&tight) > 0);
+    assert!(tight.width < scene_of(&src("")).width);
+}

@@ -3243,3 +3243,35 @@ fn use_cases_keep_to_the_limits() {
         }
     }
 }
+
+#[test]
+fn the_largest_flowcharts_are_laid_out_in_time() {
+    // As many nodes and edges as the limits allow, from one half to the other
+    // and all over.
+    let limits = Limits {
+        max_dimension: 1e6,
+        ..Limits::default()
+    };
+    for two_halves in [true, false] {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut below = |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n
+        };
+        let mut src = String::from("flowchart TB\n");
+        for _ in 0..limits.max_edges {
+            let (a, b) = if two_halves {
+                (below(1000), 1000 + below(1000))
+            } else {
+                (below(2000), below(2000))
+            };
+            src += &format!(" n{} --> n{}\n", a.min(b), a.max(b));
+        }
+        let doc = iteru::from_mermaid(&src, &limits).unwrap();
+        let started = Instant::now();
+        iteru::render(&doc, &limits).unwrap();
+        assert!(started.elapsed() < limits.max_time);
+    }
+}
