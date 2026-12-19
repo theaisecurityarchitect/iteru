@@ -33,7 +33,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Several edges from a node to itself, each with a loop and a label of its own
 - [x] Curved edges (`basis`) and labels on edges with room of their own
 - [x] The other curve styles checked by eye and tested: straight, rounded, right-angled, smooth
-- [ ] Labels that cover nothing in dense diagrams
+- [x] Labels in dense diagrams move along their line, and ranks or grid gaps grow, until they cover nothing; only in tangles a few still touch a line
 - [x] Ranking for very large graphs: 2000 nodes with 4000 edges, the most the limits allow, take less than a second
 - [x] Grid layout (`layout: grid`): rows and columns by hand or found, groups with a grid of their own, alignment, stacks in a cell, right-angled lines around the nodes with arcs where they cross
 - [x] Grid layout: `lineHops: gap` leaves a gap, and labels keep clear of other lines where there is room

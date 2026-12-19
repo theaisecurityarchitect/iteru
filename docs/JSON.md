@@ -230,7 +230,7 @@ placed in rows and columns instead of by the direction of its lines:
 - In a mind map a name can be there more than once; a list of places is given
   to its nodes in turn.
 - Settings in `grid`: `columns` (0: about as many as rows), `rowGap` and
-  `columnGap` (50), `cellGap` (20), `containerPadding` (20), `titleGap` (8),
+  `columnGap` (50; without a number they grow where texts and lines need it), `cellGap` (20), `containerPadding` (20), `titleGap` (8),
   `horizontalAlign` and `verticalAlign` (`center`), `curve` (`rounded`),
   `edgeCornerRadius` (5), `lineHops` (`arc` where lines cross, `gap` for a gap in
   one of them, `false` for neither).

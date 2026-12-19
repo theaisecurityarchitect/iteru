@@ -71,6 +71,11 @@ pub struct Grid {
     columns: usize,
     row_gap: f64,
     column_gap: f64,
+    /// Whether the diagram says nothing about these two, so that they may grow
+    /// with what has to pass.
+    grows: (bool, bool),
+    /// The distance between lines that run side by side, if there is room.
+    track: f64,
     cell_gap: f64,
     padding: f64,
     title_gap: f64,
@@ -191,6 +196,11 @@ impl Grid {
         Some(Self {
             places,
             columns: crate::theme::num(set, "columns", 0.0, 0.0, 10_000.0) as usize,
+            grows: {
+                let open = |key| set.is_none_or(|s| !s.contains_key(key));
+                (open("rowGap"), open("columnGap"))
+            },
+            track: TRACK,
             row_gap: gap("rowGap", 50.0),
             column_gap: gap("columnGap", 50.0),
             cell_gap: gap("cellGap", 20.0),
@@ -232,6 +242,35 @@ impl Grid {
     /// Lays a graph out. `ids` are the names of its nodes and clusters; those
     /// without one are placed as there is room.
     pub fn layout(&self, g: &Graph, ids: &[&str], deadline: &Deadline) -> Result<Placed> {
+        let mut grid = self.clone();
+        // A text on a line between two columns needs a gap of its width.
+        let widest = g.edges.iter().map(|e| e.label_w).fold(0.0, f64::max);
+        if self.grows.1 && widest > 0.0 {
+            grid.column_gap = (widest + 32.0).clamp(grid.column_gap, 260.0);
+        }
+        let (mut best, mut covered) = grid.attempt(g, ids, deadline)?;
+        for _ in 0..3 {
+            if covered == 0 || self.grows == (false, false) || g.nodes.len() > 200 {
+                break;
+            }
+            grid.track = 1.7 * TRACK;
+            if self.grows.0 {
+                grid.row_gap *= 1.4;
+            }
+            if self.grows.1 {
+                grid.column_gap *= 1.3;
+            }
+            let (other, still) = grid.attempt(g, ids, deadline)?;
+            if still < covered {
+                (best, covered) = (other, still);
+            }
+        }
+        Ok(best)
+    }
+
+    /// Lays a graph out with the gaps as they are, and counts the texts that
+    /// lie on something.
+    fn attempt(&self, g: &Graph, ids: &[&str], deadline: &Deadline) -> Result<(Placed, usize)> {
         let n = g.nodes.len();
         let parent = parents(g);
         let mut cells = self.cells(ids);
@@ -296,20 +335,21 @@ impl Grid {
                 );
             }
         }
-        let edges = self.routes(g, &nodes, &parent, deadline)?;
-        Ok(Placed {
+        let (edges, covered) = self.routes(g, &nodes, &parent, deadline)?;
+        let placed = Placed {
             nodes,
             edges,
             width: size[n].0,
             height: size[n].1,
-        })
+        };
+        Ok((placed, covered))
     }
 
     /// The courses of lines around nodes that have their places already.
     pub(crate) fn around(g: &Graph, nodes: &[Rect], deadline: &Deadline) -> Result<Vec<Route>> {
         let plain = Map::from_iter([("layout".to_string(), Value::from("grid"))]);
         match Self::from_map(&plain) {
-            Some(grid) => grid.routes(g, nodes, &parents(g), deadline),
+            Some(grid) => Ok(grid.routes(g, nodes, &parents(g), deadline)?.0),
             None => Ok(Vec::new()),
         }
     }
@@ -429,14 +469,15 @@ impl Grid {
         Ok((width, height))
     }
 
-    /// Finds the courses of all edges.
+    /// Finds the courses of all edges, and counts the texts on them that lie
+    /// on something.
     fn routes(
         &self,
         g: &Graph,
         nodes: &[Rect],
         parent: &[Option<usize>],
         deadline: &Deadline,
-    ) -> Result<Vec<Route>> {
+    ) -> Result<(Vec<Route>, usize)> {
         let n = nodes.len();
         let above = |i: usize| {
             std::iter::successors(parent[i], |p| parent[*p])
@@ -628,7 +669,7 @@ impl Grid {
             pts.push(inner(&rb, into, q));
             out[i].points = straight(pts);
         }
-        spread(&mut out, deadline)?;
+        spread(&mut out, g, nodes, self.track, deadline)?;
         // Labels keep clear of nodes and of one another.
         let mut taken: Vec<Rect> = (0..n)
             .filter(|i| !g.nodes[*i].cluster)
@@ -643,6 +684,7 @@ impl Grid {
         } else {
             Vec::new()
         };
+        let mut bad = 0;
         for (i, e) in g.edges.iter().enumerate() {
             if e.label_w <= 0.0 || out[i].points.len() < 2 || out[i].label.is_some() {
                 continue;
@@ -677,13 +719,23 @@ impl Grid {
             }
             let (w, h) = (e.label_w, e.label_h);
             let at = crate::render::draw::place_on(&seen, w, h, &taken, &thin);
-            taken.push(Rect::centered(at, e.label_w, e.label_h));
+            let own = Rect::centered(at, e.label_w, e.label_h);
+            let lies = |list: &[Rect]| {
+                list.iter().any(|r| {
+                    r.x < own.right()
+                        && own.x < r.right()
+                        && r.y < own.bottom()
+                        && own.y < r.bottom()
+                })
+            };
+            bad += usize::from(lies(&taken) || lies(&thin));
+            taken.push(own);
             out[i].label = Some(at);
         }
         if self.hops == Hops::Arc {
             hop(&mut out, g, nodes, deadline)?;
         }
-        Ok(out)
+        Ok((out, bad))
     }
 }
 
@@ -766,50 +818,161 @@ fn pieces(routes: &[Route]) -> Vec<Piece> {
     out
 }
 
-/// Moves pieces of lines that lie on one another apart.
-fn spread(routes: &mut [Route], deadline: &Deadline) -> Result<()> {
-    let mut list = pieces(routes);
-    // The first and the last piece of a line end at a node and stay.
-    list.retain(|p| p.1 > 0 && p.1 + 2 < routes[p.0].points.len());
-    list.sort_by(|a, b| {
-        (a.2.cmp(&b.2))
-            .then(a.3.total_cmp(&b.3))
-            .then(a.4.total_cmp(&b.4))
-            .then(a.0.cmp(&b.0))
-    });
-    let mut at = 0;
-    while at < list.len() {
-        deadline.check()?;
-        // All on the same line that touch one another.
-        let mut end = at + 1;
-        let mut reach = list[at].5;
-        while end < list.len()
-            && list[end].2 == list[at].2
-            && (list[end].3 - list[at].3).abs() < 0.5
-            && list[end].4 < reach + 2.0
-        {
-            reach = reach.max(list[end].5);
-            end += 1;
+/// The usual distance between lines that run side by side.
+const TRACK: f64 = 10.0;
+
+/// Moves pieces of lines that lie on one another or close together apart, as
+/// far as the nodes and frames beside them allow.
+fn spread(
+    routes: &mut [Route],
+    g: &Graph,
+    nodes: &[Rect],
+    track: f64,
+    deadline: &Deadline,
+) -> Result<()> {
+    /// What finding neighbours may cost.
+    const MOST: usize = 60_000_000;
+    let mut spent = 0usize;
+    // What lines keep away from, and how far.
+    let walls = |level: bool| -> Vec<(f64, f64, f64, f64)> {
+        // Lower and upper side across the piece, then its reach along it.
+        let mut list = Vec::new();
+        for (r, d) in nodes.iter().zip(&g.nodes) {
+            let (a0, a1, b0, b1) = if level {
+                (r.y, r.bottom(), r.x, r.right())
+            } else {
+                (r.x, r.right(), r.y, r.bottom())
+            };
+            if d.cluster {
+                list.push((a0, a0, b0, b1));
+                list.push((a1, a1, b0, b1));
+            } else {
+                list.push((a0, a1, b0, b1));
+            }
         }
-        let group = &list[at..end];
-        let mut lines: Vec<usize> = group.iter().map(|p| p.0).collect();
-        lines.sort_unstable();
-        lines.dedup();
-        if lines.len() > 1 {
-            let step = (14.0 / (lines.len() - 1) as f64).min(7.0);
-            for p in group {
-                let k = lines.partition_point(|l| *l < p.0) as f64;
-                let by = (k - (lines.len() - 1) as f64 / 2.0) * step;
-                for q in &mut routes[p.0].points[p.1..=p.1 + 1] {
-                    if p.2 {
-                        q.y += by;
+        list
+    };
+    for level in [true, false] {
+        let mut list: Vec<Piece> = (pieces(routes).into_iter())
+            .filter(|p| p.2 == level && p.5 - p.4 > 0.5)
+            .collect();
+        let walls = walls(level);
+        // Whether the first and the last piece of a line end at a node: these
+        // stay where they are.
+        let fixed = |p: &Piece| p.1 == 0 || p.1 + 2 >= routes[p.0].points.len();
+        // Of two that lie on one another the one whose ends lead back goes
+        // before the other, so that they need not cross.
+        let lean = |p: &Piece| {
+            let pts = &routes[p.0].points;
+            let off = |q: Point| if level { q.y - p.3 } else { q.x - p.3 };
+            let mut sum = 0.0;
+            if p.1 > 0 {
+                sum += off(pts[p.1 - 1]).signum();
+            }
+            if let Some(q) = pts.get(p.1 + 2) {
+                sum += off(*q).signum();
+            }
+            sum
+        };
+        list.sort_by(|a, b| {
+            (a.3 * 2.0)
+                .round()
+                .total_cmp(&(b.3 * 2.0).round())
+                .then(lean(a).total_cmp(&lean(b)))
+                .then(a.4.total_cmp(&b.4))
+                .then(a.0.cmp(&b.0))
+        });
+        let m = list.len();
+        if m * (m + walls.len()) > MOST - spent.min(MOST) {
+            continue;
+        }
+        spent += m * (m + walls.len());
+        // From where to where each may move.
+        let room: Vec<(f64, f64)> = (list.iter())
+            .map(|p| {
+                if fixed(p) {
+                    return (p.3, p.3);
+                }
+                let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+                for &(a0, a1, b0, b1) in &walls {
+                    if b1 < p.4 - 4.0 || b0 > p.5 + 4.0 {
+                        continue;
+                    }
+                    if a1 <= p.3 {
+                        lo = lo.max((a1 + 6.0).min(p.3));
+                    } else if a0 >= p.3 {
+                        hi = hi.min((a0 - 6.0).max(p.3));
                     } else {
-                        q.x += by;
+                        return (p.3, p.3);
+                    }
+                }
+                (lo, hi)
+            })
+            .collect();
+        deadline.check()?;
+        let beside: Vec<Vec<usize>> = (0..m)
+            .map(|i| {
+                let a = &list[i];
+                (0..i)
+                    .filter(|&j| {
+                        let b = &list[j];
+                        a.0 != b.0 && a.4 < b.5 + 2.0 && b.4 < a.5 + 2.0
+                    })
+                    .collect()
+            })
+            .collect();
+        deadline.check()?;
+        // Those on one another first go to both sides in equal parts.
+        let mut at: Vec<f64> = list.iter().map(|p| p.3).collect();
+        let mut start = 0;
+        while start < m {
+            let mut end = start + 1;
+            while end < m && (list[end].3 - list[start].3).abs() < 0.6 {
+                end += 1;
+            }
+            // How many of them lie beside one another at most.
+            let mut slot = vec![0usize; end - start];
+            for i in start..end {
+                for &j in beside[i].iter().filter(|j| **j >= start) {
+                    slot[i - start] = slot[i - start].max(slot[j - start] + 1);
+                }
+            }
+            let last = slot.iter().copied().max().unwrap_or(0) as f64;
+            for i in start..end {
+                let by = (slot[i - start] as f64 - last / 2.0) * track;
+                at[i] = (list[i].3 + by).clamp(room[i].0, room[i].1);
+            }
+            start = end;
+        }
+        // Then each keeps its distance, up to the end of its room and back.
+        for _ in 0..3 {
+            for i in 0..m {
+                for &j in &beside[i] {
+                    if at[i] < at[j] + track {
+                        at[i] = (at[j] + track).clamp(room[i].0, room[i].1);
+                    }
+                }
+            }
+            for i in (0..m).rev() {
+                for &j in &beside[i] {
+                    if at[j] > at[i] - track {
+                        at[j] = (at[i] - track).clamp(room[j].0, room[j].1);
                     }
                 }
             }
         }
-        at = end;
+        for (p, at) in list.iter().zip(at) {
+            if (at - p.3).abs() < 1e-9 {
+                continue;
+            }
+            for q in &mut routes[p.0].points[p.1..=p.1 + 1] {
+                if level {
+                    q.y = at;
+                } else {
+                    q.x = at;
+                }
+            }
+        }
     }
     Ok(())
 }

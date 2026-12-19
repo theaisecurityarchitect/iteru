@@ -824,7 +824,29 @@ impl Config {
                 }
                 grid.layout(g, &ids, deadline)
             }
-            _ => layered::layout(g, deadline),
+            _ => {
+                use crate::render::draw::clear_labels;
+                let mut placed = layered::layout(g, deadline)?;
+                let curve = self.line_curve();
+                let mut left = clear_labels(g, &mut placed, curve, deadline)?;
+                // With more room between the ranks lines run steeper there
+                // and leave the texts beside them alone.
+                for more in [1.4, 1.9] {
+                    if left == 0 || self.rank_spacing_given || g.nodes.len() > 300 {
+                        break;
+                    }
+                    let wide = layered::Graph {
+                        rank_sep: g.rank_sep * more,
+                        ..g.clone()
+                    };
+                    let mut other = layered::layout(&wide, deadline)?;
+                    let still = clear_labels(&wide, &mut other, curve, deadline)?;
+                    if still < left {
+                        (placed, left) = (other, still);
+                    }
+                }
+                Ok(placed)
+            }
         }
     }
 }
@@ -842,6 +864,8 @@ pub struct Config {
     pub node_spacing: f64,
     /// Flowchart: room between ranks.
     pub rank_spacing: f64,
+    /// Whether a diagram says how much room there is between ranks.
+    pub rank_spacing_given: bool,
     /// Flowchart: room between a node's text and its outline.
     pub node_padding: f64,
     /// Flowchart: the width at which labels break.
@@ -1014,6 +1038,12 @@ impl Config {
             hand_drawn: by_hand.then(|| seed.map_or(0, f64::to_bits)),
             padding: num(flow, "diagramPadding", 8.0, 0.0, 500.0),
             node_spacing: num(flow, "nodeSpacing", 50.0, 1.0, 1000.0),
+            rank_spacing_given: ["flowchart", "usecase", "c4"].iter().any(|k| {
+                let group = map.get(*k).and_then(Value::as_object);
+                group.is_some_and(|g| {
+                    g.contains_key("rankSpacing") || g.contains_key("c4BoundaryMargin")
+                })
+            }),
             rank_spacing: num(flow, "rankSpacing", 50.0, 1.0, 1000.0),
             node_padding: num(flow, "padding", 15.0, 0.0, 200.0),
             wrapping_width: num(flow, "wrappingWidth", 200.0, 20.0, 4000.0),

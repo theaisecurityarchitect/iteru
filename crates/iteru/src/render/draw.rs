@@ -1,8 +1,10 @@
 //! Drawing helpers shared by the kinds of diagram: outlines of nodes, lines
 //! through points, arrowheads and where a line meets an outline.
 
+use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
 use crate::layout::layered::{Graph, Placed};
+use crate::limits::Deadline;
 use crate::model::Style;
 use crate::scene::{Geom, Group, Item, PathBuilder, Seg, Shape, Stroke};
 use crate::theme::Curve;
@@ -226,20 +228,150 @@ pub fn clip_start(points: &mut Vec<Point>, hull: &[Point]) {
     }
 }
 
+/// How far a point is from a line through points.
+fn distance(points: &[Point], at: Point) -> f64 {
+    (points.windows(2))
+        .map(|w| {
+            let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
+            let len = dx * dx + dy * dy;
+            let t = if len > 0.0 {
+                (((at.x - w[0].x) * dx + (at.y - w[0].y) * dy) / len).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            w[0].lerp(w[1], t).dist(at)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// How far a text on a curve may be from the points that bend it.
+const OFF: f64 = 8.0;
+
 /// The place for the text of a line whose ends were cut off: `at`, if the
 /// line still runs there, else the middle of what is left.
 pub fn still_on(points: &[Point], at: Point) -> Point {
-    let near = points.windows(2).any(|w| {
-        let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
-        let len = dx * dx + dy * dy;
-        let t = if len > 0.0 {
-            (((at.x - w[0].x) * dx + (at.y - w[0].y) * dy) / len).clamp(0.0, 1.0)
+    if distance(points, at) < OFF {
+        at
+    } else {
+        point_along(points, 0.5)
+    }
+}
+
+/// Moves texts that another line runs through along their own line, to the
+/// nearest place where they cover nothing. Where there is none they stay;
+/// the number of these comes back.
+pub(crate) fn clear_labels(
+    g: &Graph,
+    placed: &mut Placed,
+    curve: Curve,
+    deadline: &Deadline,
+) -> Result<usize> {
+    /// What looking for crossings may cost.
+    const MOST: usize = 40_000_000;
+    let size = |i: usize| (g.edges[i].label_w, g.edges[i].label_h);
+    let box_at = |i: usize, at: Point| {
+        let (w, h) = size(i);
+        Rect::centered(at, w + 4.0, h + 4.0)
+    };
+    if !g.edges.iter().any(|e| e.label_w > 0.0) {
+        return Ok(0);
+    }
+    let mut left = 0;
+    let mut lines: Vec<(Rect, Vec<Point>)> = Vec::with_capacity(placed.edges.len());
+    for r in &placed.edges {
+        let line = if r.points.len() < 2 {
+            Vec::new()
         } else {
-            0.0
+            flatten(&line_path(&r.points, curve))
         };
-        w[0].lerp(w[1], t).dist(at) < 1.0
-    });
-    if near { at } else { point_along(points, 0.5) }
+        lines.push((bounds(&line), line));
+    }
+    let nodes: Vec<Rect> = (g.nodes.iter().zip(&placed.nodes))
+        .filter(|(n, _)| !n.cluster)
+        .map(|(_, r)| *r)
+        .collect();
+    let meet = |a: &Rect, b: &Rect| {
+        a.x <= b.right() && b.x <= a.right() && a.y <= b.bottom() && b.y <= a.bottom()
+    };
+    let mut spent = 0;
+    for i in 0..g.edges.len() {
+        let (Some(at), e) = (placed.edges[i].label, &g.edges[i]) else {
+            continue;
+        };
+        if e.label_w <= 0.0 || e.from == e.to || lines[i].1.len() < 2 || spent > MOST {
+            continue;
+        }
+        deadline.check()?;
+        let cut = |r: &Rect, near: &[usize]| {
+            near.iter().any(|&k| {
+                let (b, line) = &lines[k];
+                meet(b, r) && line.windows(2).any(|w| crosses(w[0], w[1], r))
+            })
+        };
+        let here = box_at(i, at);
+        spent += lines.len();
+        let touched: Vec<usize> = (0..lines.len())
+            .filter(|&k| k != i && meet(&lines[k].0, &here))
+            .collect();
+        if !cut(&here, &touched) {
+            continue;
+        }
+        let line = &lines[i].1;
+        let length = polyline_length(line).max(1e-9);
+        // Where on its line it stands now.
+        let steps = ((length / 5.0) as usize).clamp(1, 400);
+        let share = |k: usize| k as f64 / steps as f64;
+        let now = (0..=steps)
+            .min_by(|a, b| {
+                let d = |k: usize| point_along(line, share(k)).dist(at);
+                d(*a).total_cmp(&d(*b))
+            })
+            .unwrap_or(0);
+        let reach = room_of(&lines[i].0, size(i));
+        let near: Vec<usize> = (0..lines.len())
+            .filter(|&k| k != i && meet(&lines[k].0, &reach))
+            .collect();
+        let mut blocks: Vec<Rect> = nodes.iter().filter(|r| meet(r, &reach)).copied().collect();
+        for (k, r) in placed.edges.iter().enumerate() {
+            if let Some(at) = r.label
+                && k != i
+                && g.edges[k].label_w > 0.0
+            {
+                blocks.push(box_at(k, at));
+            }
+        }
+        let points: usize = near.iter().map(|&k| lines[k].1.len()).sum();
+        left += 1;
+        for far in 1..=steps {
+            let mut found = None;
+            for k in [now.checked_add(far), now.checked_sub(far)] {
+                let Some(k) = k.filter(|k| *k <= steps) else {
+                    continue;
+                };
+                let p = point_along(line, share(k));
+                let r = box_at(i, p);
+                spent += blocks.len() + points;
+                if distance(&placed.edges[i].points, p) < OFF - 1.0
+                    && !blocks.iter().any(|b| meet(b, &r))
+                    && !cut(&r, &near)
+                {
+                    found = Some(p);
+                    break;
+                }
+            }
+            if found.is_some() {
+                placed.edges[i].label = found;
+                left -= 1;
+                break;
+            }
+        }
+    }
+    Ok(left)
+}
+
+/// The box around a line with room for a text on it.
+fn room_of(line: &Rect, (w, h): (f64, f64)) -> Rect {
+    Rect::new(line.x - w, line.y - h, line.w + 2.0 * w, line.h + 2.0 * h)
 }
 
 /// The box around an outline or a line.

@@ -3640,3 +3640,73 @@ fn texts_at_the_ends_of_relations_cover_nothing() {
         }
     }
 }
+
+#[test]
+fn texts_on_lines_keep_clear_of_other_lines() {
+    use iteru::geom::{Point, Rect};
+    use iteru::scene::{Geom, Item, Role, Seg};
+    // Whether a straight piece runs through a box.
+    let cuts = |a: Point, b: Point, r: &Rect| {
+        (0..=200).any(|k| {
+            let p = a.lerp(b, f64::from(k) / 200.0);
+            p.x > r.x && p.x < r.right() && p.y > r.y && p.y < r.bottom()
+        })
+    };
+    let mut state = 88_172_645_463_325_252u64;
+    let mut below = |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    for (head, allowed) in [("", 0), ("---\nconfig:\n  layout: grid\n---\n", 13)] {
+        let (mut on_lines, mut on_boxes) = (0, 0);
+        for _ in 0..6 {
+            let mut src = format!("{head}flowchart TB\n");
+            for _ in 0..22 {
+                src += &format!(" N{} -->|goes to| N{}\n", below(13), below(13));
+            }
+            let scene = scene_of(&src);
+            let (mut lines, mut texts, mut boxes) = (Vec::new(), Vec::new(), Vec::new());
+            for item in &scene.items {
+                let Item::Group(g) = item else { continue };
+                match g.role {
+                    Role::Edge => {
+                        let Some(Item::Shape(s)) = g.items.first() else {
+                            continue;
+                        };
+                        let points: Vec<Point> = match &s.geom {
+                            Geom::Line { from, to } => vec![*from, *to],
+                            Geom::Path { segments } => (segments.iter())
+                                .filter_map(|s| match s {
+                                    Seg::Move(p) | Seg::Line(p) => Some(*p),
+                                    Seg::Quad(_, p) | Seg::Cubic(_, _, p) => Some(*p),
+                                    Seg::Close => None,
+                                })
+                                .collect(),
+                            _ => continue,
+                        };
+                        lines.push(((g.from.clone(), g.to.clone()), points));
+                    }
+                    Role::EdgeLabel => {
+                        texts.push(((g.from.clone(), g.to.clone()), item.bounds().unwrap()));
+                    }
+                    Role::Node => boxes.push(item.bounds().unwrap()),
+                    _ => {}
+                }
+            }
+            assert_eq!(texts.len(), 22);
+            for (ends, r) in &texts {
+                let r = Rect::new(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 4.0);
+                on_lines += usize::from(lines.iter().any(|(other, points)| {
+                    other != ends && points.windows(2).any(|w| cuts(w[0], w[1], &r))
+                }));
+                on_boxes += usize::from(boxes.iter().any(|b| {
+                    b.x < r.right() && r.x < b.right() && b.y < r.bottom() && r.y < b.bottom()
+                }));
+            }
+        }
+        assert_eq!(on_boxes, 0, "{head}");
+        assert!(on_lines <= allowed, "{head}: {on_lines}");
+    }
+}
