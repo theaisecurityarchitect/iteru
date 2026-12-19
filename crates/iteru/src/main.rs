@@ -198,6 +198,21 @@ fn note_characters(missing: &[char]) {
     );
 }
 
+/// Says what in a diagram that can be drawn is probably not meant.
+fn note_doubts(doc: &Document, scene: &iteru::Scene) {
+    if scene.items.is_empty() {
+        eprintln!("note: there is nothing in the diagram, so the picture is empty");
+    }
+    let themes = iteru::theme::THEMES;
+    if let Some(name) = doc.meta.config.get("theme").and_then(|t| t.as_str())
+        && !themes.contains(&name)
+    {
+        let name: String = printable(name).chars().take(100).collect();
+        let all = themes.join(", ");
+        eprintln!("note: there is no theme \"{name}\", so default is used; there are {all}");
+    }
+}
+
 /// Says which icons and pictures were not found. The diagram is drawn without
 /// them, so this is no error.
 fn note(missing: &[String]) {
@@ -350,6 +365,7 @@ fn work(
             // picture that would be too large.
             let drawn = iteru::render_with(doc, packs, limits).map_err(fail)?;
             note(&drawn.missing);
+            note_doubts(doc, &drawn.scene);
             note_characters(&drawn.scene.missing_characters());
             drawn.scene.check_pictures(limits).map_err(fail)?;
             eprintln!("ok: {}", doc.diagram.kind());
@@ -382,6 +398,7 @@ fn work(
             });
             let drawn = iteru::render_with(doc, packs, limits).map_err(fail)?;
             note(&drawn.missing);
+            note_doubts(doc, &drawn.scene);
             let mut scene = drawn.scene;
             if a.transparent {
                 scene.background = None;

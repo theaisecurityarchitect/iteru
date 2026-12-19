@@ -3,7 +3,8 @@
 Everything the Mermaid notation can say, Iteru also reads as JSON.
 `iteru convert diagram.mmd` writes the JSON of a diagram, `iteru example pie`
 prints the first example of a kind from this page, `iteru schema pie` the JSON
-Schema of a kind, and `iteru check` says what is wrong with a file.
+Schema of a kind, and `iteru check` says what is wrong with a file. A
+file may have the fence of a Markdown code block around the diagram.
 
 The rules are the same everywhere:
 

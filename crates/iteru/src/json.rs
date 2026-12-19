@@ -96,9 +96,17 @@ fn problem_from(path: &str, message: &str) -> Problem {
             "u8" | "u16" | "u32" | "u64" | "usize" => "a whole number that is not negative",
             "i8" | "i16" | "i32" | "i64" | "isize" => "a whole number",
             "a boolean" | "bool" => "true or false",
+            // The names of types in the code say nothing to anybody else.
+            k if k.starts_with("struct ") || k.starts_with("internally tagged ") => {
+                "an object in braces"
+            }
+            "a sequence" => "a list in square brackets",
             other => other,
         };
         p.message = shown(&format!("{head}, expected {wanted}"), 300);
+    }
+    if p.hint.is_none() && p.message.ends_with("is not a colour") {
+        p.hint = Some("write it as \"#336699\" or by its CSS name".into());
     }
     Problem::at_path(p.path, p.message).hint_opt(p.hint)
 }

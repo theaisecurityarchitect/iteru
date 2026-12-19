@@ -56,8 +56,11 @@ pub fn from_json(text: &str, limits: &Limits) -> Result<Document> {
 }
 
 /// Reads a diagram in either form: text that starts with `{` is JSON,
-/// everything else is the Mermaid notation.
+/// everything else is the Mermaid notation. The fence of a code block in
+/// Markdown around the whole text does no harm.
 pub fn read(text: &str, limits: &Limits) -> Result<Document> {
+    let inner = unfenced(text);
+    let text = inner.as_deref().unwrap_or(text);
     // A byte order mark in front of the text is not part of it; both
     // readers drop it the same way.
     let start = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -66,6 +69,22 @@ pub fn read(text: &str, limits: &Limits) -> Result<Document> {
     } else {
         from_mermaid(text, limits)
     }
+}
+
+/// What stands between the fences of a code block, if the text is one. The
+/// lines keep their numbers.
+fn unfenced(text: &str) -> Option<String> {
+    let start = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let block = start.trim_start();
+    let (fence, inner) = block.strip_prefix("```")?.split_once('\n')?;
+    // Something like mermaid or json stands there, nothing longer.
+    if !fence.trim().chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let inner = inner.trim_end();
+    let inner = inner.strip_suffix("```").unwrap_or(inner);
+    let before = start[..start.len() - block.len()].matches('\n').count();
+    Some("\n".repeat(before + 1) + inner)
 }
 
 /// Lays a diagram out and draws it.

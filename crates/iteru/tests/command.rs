@@ -62,6 +62,60 @@ fn the_tasks_for_models_can_be_done() {
 }
 
 #[test]
+fn a_code_block_is_read_as_what_is_in_it() {
+    let limits = Limits::default();
+    let plain = iteru::read("flowchart LR\n A --> B\n", &limits).unwrap();
+    for text in [
+        "```mermaid\nflowchart LR\n A --> B\n```\n",
+        "\n\n``` mermaid\r\nflowchart LR\r\n A --> B\r\n```",
+        "\u{feff}```\nflowchart LR\n A --> B\n",
+    ] {
+        assert!(iteru::read(text, &limits).unwrap() == plain, "{text:?}");
+    }
+    let json = format!("```json\n{}\n```\n", plain.to_json());
+    assert!(iteru::read(&json, &limits).unwrap() == plain);
+    let titled = "```mermaid\n---\ntitle: T\n---\nflowchart LR\n A --> B\n```";
+    let titled = iteru::read(titled, &limits).unwrap();
+    assert_eq!(titled.meta.title.as_deref(), Some("T"));
+    // Faults are told with the lines of the file.
+    let e = iteru::read("\n```mermaid\nflowchart LR\n A --> (((\n```", &limits).unwrap_err();
+    assert_eq!(e.problems()[0].line, 4, "{e}");
+    for odd in ["```", "```\n", "```\n```", "```a b\nflowchart LR"] {
+        assert!(iteru::read(odd, &limits).is_err(), "{odd:?}");
+    }
+}
+
+#[test]
+fn messages_use_words_for_those_who_write_diagrams() {
+    let said = |rest: &str| {
+        let text = format!(r#"{{"iteru":1,"kind":"flowchart",{rest}}}"#);
+        let e = iteru::from_json(&text, &Limits::default()).unwrap_err();
+        e.to_string()
+    };
+    let e = said(r#""nodes":["a"]"#);
+    assert!(e.contains("expected an object in braces"), "{e}");
+    let e = said(r#""nodes":{"a":1}"#);
+    assert!(e.contains("expected a list in square brackets"), "{e}");
+    let e = said(r#""nodes":[{"id":"a","style":{"fill":"bluish"}}]"#);
+    assert!(e.contains("#336699"), "{e}");
+}
+
+#[test]
+fn doubts_are_told() {
+    let file = std::env::temp_dir().join(format!("iteru-doubts-{}.json", std::process::id()));
+    let check = |text: &str| {
+        std::fs::write(&file, text).unwrap();
+        run(&["check", file.to_str().unwrap()]).2
+    };
+    let said = check(r#"{"iteru":1,"kind":"flowchart","config":{"theme":"pretty"}}"#);
+    assert!(said.contains("picture is empty"), "{said}");
+    assert!(said.contains("no theme \"pretty\""), "{said}");
+    let said = check(r#"{"iteru":1,"kind":"pie","slices":[{"label":"a","value":1}]}"#);
+    assert_eq!(said, "ok: pie\n");
+    std::fs::remove_file(&file).unwrap();
+}
+
+#[test]
 fn a_wrong_kind_says_which_there_are() {
     for command in ["schema", "example"] {
         let (ok, _, said) = run(&[command, "flowchrat"]);
