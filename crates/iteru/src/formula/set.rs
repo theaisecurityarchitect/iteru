@@ -446,9 +446,22 @@ pub fn set(formula: &Formula, size: f64, color: Color, length: usize) -> Option<
     for (at, ink) in piece.items {
         ink.draw(at, font, &mut items);
     }
+    // Negative spaces can move signs out of the room of the formula; a slanted
+    // letter that leans out a little is nothing to mind.
+    let mut width = piece.width.max(0.0);
+    if let Some(b) = crate::scene::bounds_of(&items) {
+        if b.x < -0.3 * size {
+            for item in &mut items {
+                item.shift(-b.x, 0.0);
+            }
+            width = (width - b.x).max(b.w);
+        } else if b.right() > width + 0.3 * size {
+            width = b.right();
+        }
+    }
     Some(Set {
         items,
-        width: piece.width.max(0.0),
+        width,
         ascent: piece.ascent,
         descent: piece.descent,
     })

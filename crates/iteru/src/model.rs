@@ -626,6 +626,12 @@ pub struct Subgraph {
     /// Style of this subgraph alone.
     #[serde(default, skip_serializing_if = "Style::is_empty")]
     pub style: Style,
+    /// A link (`http`, `https` or `mailto`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// A short text shown when pointing at the subgraph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<String>,
 }
 
 /// A flowchart.

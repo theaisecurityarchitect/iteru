@@ -5,6 +5,9 @@
 //! formulas between `$$` and `$$`, and, where the notation says so, Markdown. Every other tag is dropped:
 //! labels are data and nothing in them is ever run.
 
+use std::collections::BTreeMap;
+use std::ops::Range;
+
 use crate::font::{self, ASCENT, DESCENT, Fonts};
 use crate::formula;
 use crate::geom::{Color, Point, Rect};
@@ -752,22 +755,102 @@ fn keep_direction(runs: &mut [TextRun], rtl: bool) {
 }
 
 impl BlockLine {
-    fn keep_direction(&mut self, rtl: bool) {
-        keep_direction(&mut self.runs, rtl);
-        for item in &mut self.drawn {
-            if let Item::Text(t) = item {
-                keep_direction(&mut t.runs, rtl);
+    /// The same for a line in which the direction changes: a formula counts
+    /// as one sign of the text around it, which says where it stands.
+    fn with_turned_formulas(
+        &mut self,
+        sets: Vec<(usize, Box<formula::Set>)>,
+        size: f64,
+        rtl: bool,
+    ) {
+        const SIGN: char = '\u{fffc}';
+        let fonts = Fonts::get();
+        let (mut above, mut below) = (self.baseline, self.height - self.baseline);
+        let mut sets: BTreeMap<usize, Box<formula::Set>> = sets.into_iter().collect();
+        // The whole line, and which run each part of it is.
+        let mut line = String::new();
+        let mut parts: Vec<(Range<usize>, usize)> = Vec::new();
+        for (i, run) in self.runs.iter().enumerate() {
+            let from = line.len();
+            if sets.contains_key(&i) {
+                line.push(SIGN);
+                parts.push((from..line.len(), i));
+                // The space behind it is text.
+                if run.text.ends_with(' ') {
+                    line.push(' ');
+                    parts.push((line.len() - 1..line.len(), i));
+                }
+            } else {
+                line.push_str(&font::cleaned(&run.text));
+                parts.push((from..line.len(), i));
             }
         }
+        let mut x = 0.0;
+        let mut drawn = Vec::new();
+        for (range, back) in font::visual_parts(&line, rtl) {
+            // What is cut out of the runs, and the formulas between.
+            let mut pieces: Vec<(usize, &str)> = parts
+                .iter()
+                .filter_map(|(p, run)| {
+                    let (from, to) = (p.start.max(range.start), p.end.min(range.end));
+                    line.get(from..to)
+                        .filter(|t| !t.is_empty())
+                        .map(|t| (*run, t))
+                })
+                .collect();
+            if back {
+                pieces.reverse();
+            }
+            // Runs side by side stay one line of text.
+            for group in pieces.chunk_by(|a, b| !a.1.contains(SIGN) && !b.1.contains(SIGN)) {
+                let (first, text) = group[0];
+                if text.contains(SIGN) {
+                    let Some(set) = sets.remove(&first) else {
+                        continue;
+                    };
+                    above = above.max(set.ascent + 0.2 * size);
+                    below = below.max(set.descent + 0.2 * size);
+                    for mut item in set.items {
+                        item.shift(x, 0.0);
+                        drawn.push(item);
+                    }
+                    x += set.width;
+                    continue;
+                }
+                let mut runs: Vec<TextRun> = group
+                    .iter()
+                    .map(|(run, text)| TextRun {
+                        text: (*text).to_string(),
+                        width: fonts.width(text, size, self.runs[*run].bold),
+                        ..self.runs[*run].clone()
+                    })
+                    .collect();
+                if back {
+                    runs.reverse();
+                }
+                let width = runs.iter().map(|r| r.width).sum();
+                keep_direction(&mut runs, back);
+                drawn.push(Item::Text(TextLine {
+                    x,
+                    y: 0.0,
+                    anchor: Anchor::Start,
+                    size,
+                    width,
+                    rotate: 0.0,
+                    runs,
+                }));
+                x += width;
+            }
+        }
+        self.height = above + below;
+        self.baseline = above;
+        self.drawn = drawn;
     }
 
     /// Puts the set formulas at the place of their runs, the other runs
     /// between them, and makes the line as high as they need.
-    fn with_formulas(&mut self, sets: Vec<(usize, Box<formula::Set>)>, size: f64, rtl: bool) {
+    fn with_formulas(&mut self, sets: Vec<(usize, Box<formula::Set>)>, size: f64) {
         let mut sets = sets.into_iter().peekable();
-        let whole: f64 = self.runs.iter().map(|r| r.width).sum();
-        // From right to left, what comes first stands at the right.
-        let place = |from: f64, width: f64| if rtl { whole - from - width } else { from };
         let mut x = 0.0;
         let mut words: Vec<TextRun> = Vec::new();
         let mut drawn = Vec::new();
@@ -775,7 +858,7 @@ impl BlockLine {
             let width: f64 = words.iter().map(|r| r.width).sum();
             if !words.is_empty() {
                 drawn.push(Item::Text(TextLine {
-                    x: place(end - width, width),
+                    x: end - width,
                     y: 0.0,
                     anchor: Anchor::Start,
                     size,
@@ -789,9 +872,8 @@ impl BlockLine {
         for (i, run) in self.runs.iter().enumerate() {
             if let Some((_, set)) = sets.next_if(|(at, _)| *at == i) {
                 flush(&mut words, x, &mut drawn);
-                let at = if rtl { place(x, set.width) } else { x };
                 for mut item in set.items {
-                    item.shift(at, 0.0);
+                    item.shift(x, 0.0);
                     drawn.push(item);
                 }
                 above = above.max(set.ascent + 0.2 * size);
@@ -954,11 +1036,13 @@ impl TextBlock {
                     baseline,
                     drawn: Vec::new(),
                 };
-                if !sets.is_empty() {
-                    made.with_formulas(sets, size, rtl);
+                if !sets.is_empty() && turning {
+                    made.with_turned_formulas(sets, size, rtl);
+                } else if !sets.is_empty() {
+                    made.with_formulas(sets, size);
                 }
                 if turning {
-                    made.keep_direction(rtl);
+                    keep_direction(&mut made.runs, rtl);
                 }
                 lines.push(made);
                 line.clear();

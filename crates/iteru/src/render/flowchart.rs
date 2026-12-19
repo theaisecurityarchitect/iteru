@@ -663,6 +663,8 @@ fn draw_as(
         out.push(Item::Group(Group {
             role: Role::Cluster,
             id: Some(f.subgraphs[i].id.clone()),
+            link: safe_link(f.subgraphs[i].link.as_ref()),
+            tooltip: f.subgraphs[i].tooltip.clone(),
             items,
             ..Group::default()
         }));

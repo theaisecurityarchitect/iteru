@@ -17,8 +17,6 @@ use crate::error::{Error, Problem, Result};
 const MAX_FACES: u32 = 128;
 /// The longest family name that is kept.
 const MAX_NAME: usize = 100;
-/// How many fonts of one family are asked for a character.
-const PER_FAMILY: usize = 2;
 /// The weights of normal and of bold text.
 const WEIGHTS: [f32; 2] = [400.0, 700.0];
 
@@ -66,8 +64,8 @@ impl FontFile {
                 drawable = false;
                 continue;
             }
-            for font in weights(font) {
-                out.extend(Self::from_font(font));
+            for (font, weight) in weights(font) {
+                out.extend(Self::from_font(font, weight));
             }
         }
         if !out.is_empty() {
@@ -81,17 +79,14 @@ impl FontFile {
         }
     }
 
-    pub(super) fn from_font(font: Font) -> Option<Self> {
+    /// `weight` is what the font was set to, if it can be varied.
+    pub(super) fn from_font(font: Font, weight: Option<f32>) -> Option<Self> {
         let upem = f64::from(font.units_per_em());
         if upem <= 0.0 {
             return None;
         }
         let looks = font.default_attributes();
-        // A font that was given a weight does not say so itself.
-        let given = (!font.normalized_coords().is_empty())
-            .then_some(WEIGHTS[1])
-            .or_else(|| weight_axis(&font).map(|(_, usual, _)| usual));
-        let weight = given.unwrap_or(looks.weight.value());
+        let weight = weight.unwrap_or(looks.weight.value());
         let map = font.charmap();
         let ascii = (' '..='~').all(|c| map.map_unicode(c).is_some());
         Some(Self(Arc::new(Face {
@@ -138,20 +133,19 @@ fn weight_axis(font: &Font) -> Option<(f32, f32, f32)> {
 }
 
 /// The font itself, or a normal and a bold one if its weight can be varied.
-fn weights(font: Font) -> Vec<Font> {
-    let Some((_, usual, max)) = weight_axis(&font) else {
-        return vec![font];
+fn weights(font: Font) -> Vec<(Font, Option<f32>)> {
+    let Some((min, _, max)) = weight_axis(&font) else {
+        return vec![(font, None)];
     };
-    let mut out = Vec::new();
-    if max >= 600.0 && usual < 600.0 {
-        out.push(
-            font.instance_builder()
-                .variations([("wght", max.min(WEIGHTS[1]))])
-                .build(),
-        );
-    }
-    out.insert(0, font);
-    out
+    let mut wanted = WEIGHTS.map(|w| w.clamp(min, max)).to_vec();
+    wanted.dedup();
+    wanted
+        .into_iter()
+        .map(|w| {
+            let one = font.instance_builder().variations([("wght", w)]).build();
+            (one, Some(w))
+        })
+        .collect()
 }
 
 /// The name of the family without anything that means something in a list of
@@ -238,7 +232,9 @@ impl FontSet {
 pub(super) fn order(faces: &[FontFile], bold: bool) -> Vec<usize> {
     let mut families: Vec<(&str, Vec<usize>)> = Vec::new();
     for (i, face) in faces.iter().enumerate() {
-        match families.iter_mut().find(|(name, _)| *name == face.family()) {
+        // Fonts that do not say their name have nothing in common.
+        let same = |name: &str| !name.is_empty() && name == face.family();
+        match families.iter_mut().find(|(name, _)| same(name)) {
             Some((_, list)) => list.push(i),
             None => families.push((face.family(), vec![i])),
         }
@@ -252,7 +248,6 @@ pub(super) fn order(faces: &[FontFile], bold: bool) -> Vec<usize> {
                 let (a, b) = (far(*a), far(*b));
                 a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
             });
-            list.truncate(PER_FAMILY);
             list
         })
         .collect()

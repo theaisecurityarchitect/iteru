@@ -105,14 +105,29 @@ fn hand_over(doc: &mut Document, a: &Args) -> Result<Vec<IconPack>, String> {
                 .file_stem()
                 .and_then(|n| n.to_str())
                 .ok_or_else(|| format!("{path} gives no name for the icon"))?;
+            if let Some(other) =
+                (doc.meta.icons.keys()).find(|n| *n != name && iteru::icons::same_name(n, name))
+            {
+                return Err(format!(
+                    "{path}: there is an icon \"{other}\" already, which is the same name"
+                ));
+            }
             let icon = iteru::icons::from_svg(name, &text).map_err(within)?;
             doc.meta.icons.insert(name.to_string(), icon);
         }
     }
     for given in &a.pictures {
-        let (name, path) = given
-            .split_once('=')
-            .filter(|(name, _)| !name.is_empty())
+        // A name can be an address with a = in it, and so can a file: the
+        // first split that leads to a file counts.
+        let splits = || {
+            given
+                .match_indices('=')
+                .map(|(i, _)| (&given[..i], &given[i + 1..]))
+                .filter(|(name, _)| !name.is_empty())
+        };
+        let (name, path) = splits()
+            .find(|(_, path)| std::path::Path::new(path).is_file())
+            .or_else(|| splits().next())
             .ok_or("--picture is written as <name>=<file>")?;
         let picture =
             Picture::new(&read_file(path, MAX_FILE)?).map_err(|e| format!("{path}: {e}"))?;
@@ -197,7 +212,13 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         };
         match arg.as_str() {
             "-o" | "--output" => a.output = Some(value("-o")?),
-            "-f" | "--format" => a.format = Some(value("--format")?),
+            "-f" | "--format" => {
+                let format = value("--format")?;
+                if !["svg", "png", "scene"].contains(&format.as_str()) {
+                    return Err(format!("{format} is not a format; use svg, png or scene"));
+                }
+                a.format = Some(format);
+            }
             "--scale" => {
                 a.scale = value("--scale")?
                     .parse::<f64>()
@@ -280,11 +301,20 @@ fn work(
             // picture that would be too large.
             let drawn = iteru::render_with(doc, packs, limits).map_err(fail)?;
             note(&drawn.missing);
+            note_characters(&drawn.scene.missing_characters());
+            drawn.scene.check_pictures(limits).map_err(fail)?;
             eprintln!("ok: {}", doc.diagram.kind());
             Ok(())
         }
         "convert" => {
-            let mut json = doc.to_json();
+            // The icons of the packs that are used go with the diagram.
+            let mut json = if packs.is_empty() {
+                doc.to_json()
+            } else {
+                iteru::include_icons(doc, packs, limits)
+                    .map_err(fail)?
+                    .to_json()
+            };
             json.push('\n');
             write_output(a.output.as_deref(), json.as_bytes()).map_err(|m| (1, m))
         }
@@ -316,6 +346,7 @@ fn work(
                     scene.to_png(a.scale, limits).map_err(fail)?
                 }
                 "scene" => {
+                    note_characters(&scene.missing_characters());
                     let mut s = scene.to_json();
                     s.push('\n');
                     s.into_bytes()

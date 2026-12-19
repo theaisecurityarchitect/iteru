@@ -852,14 +852,14 @@ impl Parser {
             }
             "tag" | "label" | "ref" | "eqref" => {
                 return wrong_hint(
-                    format!("\\{name} is not used in Medu"),
-                    "give the \"equation\" a \"label\" and a \"numbering\", and refer to it with a \"ref\" element",
+                    format!("\\{name} is not possible: formulas in labels have no numbers"),
+                    "write the number as text beside the formula",
                 );
             }
             "newcommand" | "renewcommand" | "def" | "let" | "DeclareMathOperator" => {
                 return wrong_hint(
                     format!("\\{name} is not possible: formulas have no commands of their own"),
-                    "use \"let\" and \"for\" of the document to repeat things",
+                    "write out what it stands for",
                 );
             }
             "over" | "choose" | "atop" => {
@@ -1360,11 +1360,13 @@ fn length(s: &str) -> Option<(f64, bool)> {
         "em" => (value, false),
         "mu" => (value / 18.0, false),
         "ex" => (value * 0.45, false),
-        "pt" => (value, true),
-        "mm" => (value * 72.0 / 25.4, true),
-        "cm" => (value * 72.0 / 2.54, true),
-        "in" => (value * 72.0, true),
+        // Counted for text of 16 pixels, which is 12 points, so that they
+        // shrink with a formula that is set smaller.
+        "pt" => (value / 12.0, false),
+        "mm" => (value * 6.0 / 25.4, false),
+        "cm" => (value * 6.0 / 2.54, false),
+        "in" => (value * 6.0, false),
         _ => return None,
     };
-    (w.is_finite() && w.abs() <= 2000.0).then_some((w, points))
+    (w.is_finite() && w.abs() <= 100.0).then_some((w, points))
 }

@@ -113,12 +113,37 @@ fn picture(out: &mut String, s: &Shape, p: &crate::picture::Picture) {
         return;
     };
     out.push_str("<image");
-    attr(out, "x", r.x);
-    attr(out, "y", r.y);
-    attr(out, "width", r.w);
-    attr(out, "height", r.h);
+    if p.turn() == 1 {
+        attr(out, "x", r.x);
+        attr(out, "y", r.y);
+        attr(out, "width", r.w);
+        attr(out, "height", r.h);
+    } else {
+        // The stored picture is one wide and one high, and is turned into its
+        // place: x = a·u + c·v + e, y = b·u + d·v + f.
+        let m: [f64; 6] = match p.turn() {
+            2 => [-1.0, 0.0, 0.0, 1.0, 1.0, 0.0],
+            3 => [-1.0, 0.0, 0.0, -1.0, 1.0, 1.0],
+            4 => [1.0, 0.0, 0.0, -1.0, 0.0, 1.0],
+            5 => [0.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+            6 => [0.0, 1.0, -1.0, 0.0, 1.0, 0.0],
+            7 => [0.0, -1.0, -1.0, 0.0, 1.0, 1.0],
+            _ => [0.0, -1.0, 1.0, 0.0, 0.0, 1.0],
+        };
+        attr(out, "width", 1.0);
+        attr(out, "height", 1.0);
+        out.push_str(" transform=\"matrix(");
+        for (i, v) in m.into_iter().enumerate() {
+            let (long, from) = if i % 2 == 0 { (r.w, r.x) } else { (r.h, r.y) };
+            if i > 0 {
+                out.push(' ');
+            }
+            num(out, v * long + if i > 3 { from } else { 0.0 });
+        }
+        out.push_str(")\"");
+    }
     out.push_str(" preserveAspectRatio=\"none\" href=\"");
-    out.push_str(&p.to_uri());
+    out.push_str(&p.plain_uri());
     out.push_str("\"/>");
 }
 
@@ -229,6 +254,7 @@ fn text(out: &mut String, t: &TextLine) {
     }
     // One look for the whole line goes on the element itself.
     let uniform = t.runs.len() == 1;
+    let fonts = Fonts::get();
     let look = |out: &mut String, r: &crate::scene::TextRun| {
         color_attr(out, "fill", r.color);
         if r.bold {
@@ -244,17 +270,33 @@ fn text(out: &mut String, t: &TextLine) {
             (false, false) => {}
         }
     };
+    let words = |out: &mut String, r: &crate::scene::TextRun| {
+        for (part, family) in fonts.named_parts(&r.text, r.bold) {
+            match family {
+                None => escape(out, part),
+                Some(name) => {
+                    let _ = write!(
+                        out,
+                        "<tspan font-family=\"'{name}', {}\">",
+                        fonts.svg_family()
+                    );
+                    escape(out, part);
+                    out.push_str("</tspan>");
+                }
+            }
+        }
+    };
     if uniform {
         look(out, &t.runs[0]);
         out.push('>');
-        escape(out, &t.runs[0].text);
+        words(out, &t.runs[0]);
     } else {
         out.push('>');
         for r in &t.runs {
             out.push_str("<tspan");
             look(out, r);
             out.push('>');
-            escape(out, &r.text);
+            words(out, r);
             out.push_str("</tspan>");
         }
     }

@@ -7,9 +7,10 @@ use crate::error::{Error, Problem, Result, suggest};
 use crate::layout::grid::Grid;
 use crate::limits::Limits;
 use crate::model::{
-    ArrowHead, ClassDiagram, Diagram, Direction, Document, Embedded, Er, Flowchart, Journey,
-    Kanban, MindNode, Mindmap, Node, NotePosition, Packet, Pie, Quadrant, Radar, Sankey, SeqEvent,
-    Sequence, StateDiagram, StateKind, Style, Timeline, Treemap, TreemapNode, XyChart,
+    ArrowHead, ClassDiagram, Diagram, Direction, Document, Embedded, Er, Flowchart, IconForm,
+    Journey, Kanban, LabelPosition, MindNode, Mindmap, Node, NotePosition, Packet, Pie, Quadrant,
+    Radar, Sankey, SeqEvent, Sequence, StateDiagram, StateKind, Style, Timeline, Treemap,
+    TreemapNode, XyChart,
 };
 
 /// The longest name a node, participant or class may have, in characters.
@@ -125,6 +126,56 @@ impl Checker<'_> {
                 );
             }
         }
+        // What changes nothing was meant for something else.
+        let (icon, picture) = (n.icon.is_some(), n.picture.is_some());
+        for (field, given, works, needs) in [
+            ("icon_size", n.icon_size.is_some(), icon, "an icon"),
+            (
+                "icon_form",
+                n.icon_form != IconForm::default(),
+                icon,
+                "an icon",
+            ),
+            (
+                "picture_width",
+                n.picture_width.is_some(),
+                picture,
+                "a picture",
+            ),
+            (
+                "picture_height",
+                n.picture_height.is_some(),
+                picture,
+                "a picture",
+            ),
+            ("keep_ratio", n.keep_ratio, picture, "a picture"),
+            (
+                "label_position",
+                n.label_position != LabelPosition::default(),
+                icon || picture,
+                "an icon or a picture",
+            ),
+            (
+                "icon",
+                icon && n.diagram.is_some(),
+                false,
+                "no diagram in it",
+            ),
+            (
+                "picture",
+                picture && n.diagram.is_some(),
+                false,
+                "no diagram in it",
+            ),
+        ] {
+            if given && !works {
+                self.problem(
+                    format!("{path}/{field}"),
+                    format!("\"{field}\" only works on a node with {needs}"),
+                    Some("take it away".into()),
+                );
+            }
+        }
         let Some(name) = &n.picture else {
             return Ok(());
         };
@@ -144,7 +195,19 @@ impl Checker<'_> {
     /// Checks the icons a diagram has with it.
     fn icons(&mut self, icons: &BTreeMap<String, crate::icons::Icon>) -> Result<()> {
         Limits::check("the number of icons", icons.len(), self.limits.max_nodes)?;
+        let mut names: BTreeMap<String, &str> = BTreeMap::new();
         for (name, icon) in icons {
+            if let Some(other) = names.insert(crate::icons::bare_key(name), name) {
+                self.problem(
+                    "/icons".into(),
+                    format!(
+                        "\"{}\" and \"{}\" are the same name",
+                        short(other),
+                        short(name)
+                    ),
+                    Some("capitals, spaces, - and _ make no difference".into()),
+                );
+            }
             let path = format!("/icons/{}", name.replace('~', "~0").replace('/', "~1"));
             self.id(&path, name);
             if let Err((at, why)) = icon.ready() {
@@ -270,6 +333,8 @@ impl Checker<'_> {
                 );
             }
             self.opt_label(&format!("/subgraphs/{i}/label"), s.label.as_ref())?;
+            self.opt_label(&format!("/subgraphs/{i}/tooltip"), s.tooltip.as_ref())?;
+            self.opt_link(&format!("/subgraphs/{i}/link"), s.link.as_ref())?;
             self.style(&format!("/subgraphs/{i}/style"), &s.style);
             Limits::check("the number of classes of a subgraph", s.classes.len(), 32)?;
             Limits::check(

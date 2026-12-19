@@ -3200,3 +3200,268 @@ fn lines_down_a_gantt_chart_leave_the_texts_free() {
     g.hide_today = true;
     assert_eq!(pieces(&doc), [2]);
 }
+
+#[test]
+fn a_turned_photo_stands_upright() {
+    let limits = Limits::default();
+    // Stored lying, with the note of the camera to turn it by a quarter.
+    let photo = iteru::picture::Picture::new(include_bytes!("pictures/turned.jpg")).unwrap();
+    assert_eq!(photo.turn(), 6);
+    assert!(photo.height() > photo.width());
+    let src = "flowchart LR\n  A@{ img: \"p\", w: 80, h: 120 }";
+    let mut doc = iteru::read(src, &limits).unwrap();
+    doc.meta.pictures.insert("p".into(), photo);
+    let scene = iteru::render(&doc, &limits).unwrap();
+    let png = read_png(&scene.to_png(1.0, &limits).unwrap());
+    let (x, y) = (png.width / 2, png.height / 2);
+    let near = |a: [u8; 4], b: [u8; 3]| (0..3).all(|i| a[i].abs_diff(b[i]) < 70);
+    assert!(near(png.pixel(x - 20, y), [0, 200, 0]));
+    assert!(near(png.pixel(x + 20, y - 30), [255, 0, 0]));
+    assert!(near(png.pixel(x + 20, y + 30), [0, 0, 255]));
+    // Viewers differ in whether they follow the note, so the SVG turns the
+    // picture itself and the note is gone.
+    let svg = scene.to_svg();
+    check_svg_is_harmless(&read_xml(&svg).unwrap()).unwrap();
+    assert!(svg.contains("transform=\"matrix("));
+    let uri = svg
+        .split('"')
+        .find(|s| s.starts_with("data:image/jpeg"))
+        .unwrap();
+    assert_eq!(iteru::picture::Picture::from_uri(uri).unwrap().turn(), 1);
+}
+
+#[test]
+fn a_damaged_picture_is_an_error_in_a_png() {
+    let limits = Limits::default();
+    let mut file = two_pixels();
+    let at = file.windows(4).position(|w| w == b"IDAT").unwrap();
+    file[at + 6] ^= 0xff;
+    let mut doc = iteru::read("flowchart LR\n  A@{ img: \"p\" }", &limits).unwrap();
+    let picture = iteru::picture::Picture::new(&file).unwrap();
+    doc.meta.pictures.insert("p".into(), picture);
+    let scene = iteru::render(&doc, &limits).unwrap();
+    assert!(scene.check_pictures(&limits).is_err());
+    assert!(scene.to_png(1.0, &limits).is_err());
+}
+
+#[test]
+fn icons_have_a_limit_for_all_their_pieces() {
+    let path = format!("M0 0{}", "L9 9L3 4".repeat(50));
+    let src = format!(
+        "{{\"iteru\":1,\"kind\":\"flowchart\",\"icons\":{{\"a\":{{\"path\":\"{path}\"}}}},\"nodes\":[{{\"id\":\"n\",\"label\":\"{}\"}}]}}",
+        "fa:fa-a ".repeat(50)
+    );
+    let mut limits = Limits::default();
+    draw(&src, &limits).unwrap();
+    limits.max_icon_pieces = 2_000;
+    is_limit(draw(&src, &limits), "icons");
+}
+
+#[test]
+fn outlines_of_icons_stay_in_their_area() {
+    let doc = |icon: &str| {
+        format!(
+            "{{\"iteru\":1,\"kind\":\"flowchart\",\"icons\":{{\"mark\":{icon}}},\"nodes\":[{{\"id\":\"a\",\"icon\":\"mark\"}}]}}"
+        )
+    };
+    svg_of(&doc("{\"path\":\"M-2 0H26V24Z\"}"));
+    let e = error_of(&doc("{\"path\":\"M0 0H900V24Z\"}"));
+    assert!(
+        e.contains("/icons/mark/path") && e.contains("out of the area"),
+        "{e}"
+    );
+    let e = error_of(&doc(
+        "{\"shapes\":[{\"path\":\"M0 0H9V9Z\",\"opacity\":1.5}]}",
+    ));
+    assert!(e.contains("/icons/mark/shapes/0/opacity"), "{e}");
+    let svg = svg_of(&doc(
+        "{\"shapes\":[{\"path\":\"M0 0H9V9Z\",\"fill\":\"#010203\",\"opacity\":0.5}]}",
+    ));
+    assert!(svg.contains("#010203") && svg.contains("opacity=\"0.5"));
+    let line = |round: &str| {
+        svg_of(&doc(&format!(
+            "{{\"shapes\":[{{\"path\":\"M2 2H9\",\"stroke\":{{\"thickness\":2}}{round}}}]}}"
+        )))
+    };
+    assert!(line("").contains("stroke-linecap=\"round\""));
+    assert!(!line(",\"round\":false").contains("stroke-linecap=\"round\""));
+}
+
+#[test]
+fn names_of_icons_that_are_the_same_are_refused() {
+    let e = error_of(
+        "{\"iteru\":1,\"kind\":\"flowchart\",\"icons\":{\"my_icon\":{\"path\":\"M0 0H9\"},\"My-Icon\":{\"path\":\"M0 0V9\"}},\"nodes\":[{\"id\":\"a\"}]}",
+    );
+    assert!(e.contains("/icons") && e.contains("same name"), "{e}");
+    assert!(iteru::icons::same_name("my_icon", "My-Icon"));
+}
+
+#[test]
+fn fields_that_change_nothing_are_refused() {
+    for (field, value) in [
+        ("icon_size", "20"),
+        ("icon_form", "\"circle\""),
+        ("picture_width", "20"),
+        ("picture_height", "20"),
+        ("keep_ratio", "true"),
+        ("label_position", "\"top\""),
+    ] {
+        let e = error_of(&format!(
+            "{{\"iteru\":1,\"kind\":\"flowchart\",\"nodes\":[{{\"id\":\"a\",\"{field}\":{value}}}]}}"
+        ));
+        assert!(
+            e.contains(&format!("/nodes/0/{field}")) && e.contains("only works"),
+            "{e}"
+        );
+    }
+}
+
+#[test]
+fn packs_turn_and_hide_what_they_say() {
+    let text = "\u{feff}{\"prefix\":\"p\",\"width\":24,\"height\":12,\"icons\":{\
+        \"a\":{\"body\":\"<path d='M2 1h6v3H2z'/>\"},\
+        \"hid\":{\"body\":\"<rect display='none' width='9' height='9'/><g visibility='hidden'><rect width='9' height='9'/></g><path d='M1 1h2v2z'/>\"},\
+        \"dim\":{\"body\":\"<g opacity='0.5'><path fill-opacity='0.5' d='M1 1h2v2z'/></g>\"},\
+        \"star\":{\"body\":\"<path fill-rule='evenodd' d='M12 1L18 11 1 4H23L6 11z'/>\"},\
+        \"ring\":{\"body\":\"<path fill-rule='evenodd' d='M0 0h12v12H0zM3 3h6v6H3z'/>\"}},\
+        \"aliases\":{\"across\":{\"parent\":\"a\",\"hFlip\":true},\"down\":{\"parent\":\"a\",\"vFlip\":true},\
+        \"quarter\":{\"parent\":\"a\",\"rotate\":1},\"both\":{\"parent\":\"quarter\",\"rotate\":3},\
+        \"part\":{\"parent\":\"a\",\"left\":2,\"width\":6}}}";
+    let pack = iteru::icons::IconPack::from_json(text).unwrap();
+    let limits = Limits::default();
+    let icon = |name: &str| {
+        let doc = iteru::read(
+            &format!("flowchart LR\n  A@{{ icon: \"p:{name}\" }}"),
+            &limits,
+        )
+        .unwrap();
+        iteru::include_icons(&doc, std::slice::from_ref(&pack), &limits)
+            .map(|d| d.meta.icons.into_values().next().unwrap())
+            .map_err(|e| e.to_string())
+    };
+    // The box around an outline, by the corners it goes through.
+    let frame = |name: &str| {
+        let i = icon(name).unwrap();
+        let doc = format!(
+            "{{\"iteru\":1,\"kind\":\"flowchart\",\"icons\":{{\"x\":{}}},\"nodes\":[{{\"id\":\"a\",\"icon\":\"x\",\"icon_size\":{}}}]}}",
+            serde_json::to_string(&i).unwrap(),
+            i.view[1]
+        );
+        let scene = scene_of(&doc);
+        let b = scene
+            .items
+            .iter()
+            .find_map(iteru::scene::Item::bounds)
+            .unwrap();
+        let round = |v: f64| v.round() as i64;
+        (i.view.map(round), round(b.w), round(b.h))
+    };
+    assert_eq!(frame("a"), ([24, 12], 6, 3));
+    assert_eq!(frame("quarter"), ([12, 24], 3, 6));
+    assert_eq!(frame("both"), ([24, 12], 6, 3));
+    assert_eq!(frame("part").0, [6, 12]);
+    let path = |name: &str| {
+        let i = icon(name).unwrap();
+        i.path.clone().unwrap_or_else(|| i.shapes[0].path.clone())
+    };
+    assert!(path("a").starts_with("M2 1"), "{}", path("a"));
+    assert!(path("across").starts_with("M22 1"), "{}", path("across"));
+    assert!(path("down").starts_with("M2 11"), "{}", path("down"));
+    assert!(path("quarter").starts_with("M11 2"), "{}", path("quarter"));
+    assert_eq!(path("both"), path("a"));
+    assert_eq!(icon("hid").unwrap().shapes.len(), 1);
+    assert_eq!(icon("dim").unwrap().shapes[0].opacity, Some(0.25));
+    icon("ring").unwrap();
+    let e = icon("star").unwrap_err();
+    assert!(e.contains("even-odd"), "{e}");
+}
+
+#[test]
+fn sizes_below_zero_in_a_drawing_give_no_outline() {
+    for shape in [
+        "<rect width='-5' height='5' rx='2'/>",
+        "<circle r='-4'/>",
+        "<ellipse rx='3' ry='0'/>",
+    ] {
+        let text =
+            format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'>{shape}</svg>");
+        let e = iteru::icons::from_svg("x", &text).unwrap_err().to_string();
+        assert!(e.contains("no outlines"), "{shape}: {e}");
+    }
+    let many = format!("<svg viewBox='0 0 9 9'>{}</svg>", "<!>".repeat(300_000));
+    let started = Instant::now();
+    let _ = iteru::icons::from_svg("x", &many);
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn a_formula_keeps_its_place_between_words_from_right_to_left() {
+    // In a line from left to right, two Hebrew words around a formula change
+    // places: the second stands left of it.
+    let mut doc = iteru::from_mermaid("flowchart LR\n A", &Limits::default()).unwrap();
+    let iteru::Diagram::Flowchart(f) = &mut doc.diagram else {
+        panic!("not a flowchart")
+    };
+    f.nodes[0].label = Some("see אבג $$x$$ דהו now".into());
+    let scene = iteru::render(&doc, &Limits::default()).unwrap();
+    fn texts(items: &[iteru::scene::Item], out: &mut Vec<(f64, String)>) {
+        for i in items {
+            match i {
+                iteru::scene::Item::Group(g) => texts(&g.items, out),
+                iteru::scene::Item::Text(t) => out.push((
+                    i.bounds().unwrap().x,
+                    t.runs.iter().map(|r| r.text.as_str()).collect(),
+                )),
+                _ => {}
+            }
+        }
+    }
+    let mut all = Vec::new();
+    texts(&scene.items, &mut all);
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let line: String = all.iter().map(|(_, t)| t.as_str()).collect();
+    let at = |word: &str| {
+        line.find(word)
+            .unwrap_or_else(|| panic!("{word}: {line:?}"))
+    };
+    assert!(at("see") < at("דהו") && at("דהו") < at("אבג") && at("אבג") < at("now"));
+}
+
+#[test]
+fn spaces_in_formulas_stay_in_the_box() {
+    for formula in [
+        "\\hspace{-20em}abcdef",
+        "\\hspace{600pt}x",
+        "x\\hspace{-5em}y",
+    ] {
+        let scene = scene_of(&format!("flowchart LR\n A[\"$${formula}$$\"]"));
+        for item in &scene.items {
+            if let Some(b) = item.bounds() {
+                assert!(
+                    b.x >= 0.0 && b.right() <= scene.width,
+                    "{formula}: {b:?} in {}",
+                    scene.width
+                );
+            }
+        }
+    }
+    // Widths in points follow the size of the text.
+    let wide = |size: u32| {
+        scene_of(&format!(
+            "---\nconfig:\n  fontSize: {size}\n---\nflowchart LR\n A[\"$$x\\hspace{{90pt}}y$$\"]"
+        ))
+        .width
+    };
+    assert!(wide(32) > wide(16) + 90.0);
+    error_of("flowchart LR\n A[\"$$\\hspace{9000pt}x$$\"]");
+}
+
+#[test]
+fn subgraphs_have_links_and_tips() {
+    let src = "flowchart LR\n  subgraph s [Group]\n    A\n  end\n  click s \"https://example.org/\" \"More\"";
+    let doc = model(src);
+    assert_eq!(doc["subgraphs"][0]["link"], "https://example.org/");
+    assert_eq!(doc["subgraphs"][0]["tooltip"], "More");
+    let svg = scene_of(src).to_svg_with(iteru::svg::SvgOptions { links: true });
+    assert!(svg.contains("href=\"https://example.org/\"") && svg.contains("<title>More"));
+}

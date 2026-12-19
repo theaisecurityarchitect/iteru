@@ -32,6 +32,9 @@ pub struct Limits {
     /// The most bytes of picture files in the finished scene. A picture that is
     /// shown twice counts twice.
     pub max_picture_bytes: usize,
+    /// The most pieces of outlines (lines and curves) of all icons together, as
+    /// often as they are drawn.
+    pub max_icon_pieces: usize,
     /// The largest width or height of the finished picture in pixels, and the
     /// largest number of pixels a PNG may have on one side after scaling.
     pub max_dimension: f64,
@@ -57,6 +60,7 @@ impl Default for Limits {
             max_layout_points: 100_000,
             max_scene_items: 400_000,
             max_picture_bytes: 32 << 20,
+            max_icon_pieces: 1_000_000,
             max_dimension: 32_000.0,
             max_pixels: 64_000_000,
             max_time: Duration::from_secs(20),

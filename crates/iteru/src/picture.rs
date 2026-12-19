@@ -24,6 +24,11 @@ pub struct Picture {
     format: Format,
     width: u32,
     height: u32,
+    /// How the stored rows have to be turned to stand upright, in the numbers
+    /// of Exif: 1 is as they are.
+    turn: u8,
+    /// Where in the file that number is, and whether its low byte is first.
+    turn_at: Option<(usize, bool)>,
     data: Arc<[u8]>,
 }
 
@@ -34,6 +39,7 @@ impl std::fmt::Debug for Picture {
             width,
             height,
             data,
+            ..
         } = self;
         write!(f, "{format:?} {width}x{height}, {} bytes", data.len())
     }
@@ -47,23 +53,31 @@ impl Picture {
     /// whether the rest can be read shows when it is drawn.
     pub fn new(data: &[u8]) -> Result<Self> {
         let wrong = |why: &str| Err(Error::input(Problem::at_path("", why.to_string())));
-        let (format, size) = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-            (Format::Png, png_size(data))
+        let (format, size, turn_at) = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            (Format::Png, png_size(data), None)
         } else if data.starts_with(&[0xff, 0xd8]) {
-            (Format::Jpeg, jpeg_size(data))
+            let (size, turn_at) = jpeg_size(data);
+            (Format::Jpeg, size, turn_at)
         } else {
             return wrong("a picture is a PNG or a JPEG file");
         };
-        let Some((width, height)) = size else {
+        let turn = turn_at.map_or(1, |(at, low_first)| data[at + usize::from(!low_first)]);
+        let turn = if (1..=8).contains(&turn) { turn } else { 1 };
+        let Some((mut width, mut height)) = size else {
             return wrong("the picture file is damaged: it does not say how large it is");
         };
         if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
             return wrong("a picture is at most 16384 pixels wide and high");
         }
+        if turn > 4 {
+            std::mem::swap(&mut width, &mut height);
+        }
         Ok(Self {
             format,
             width,
             height,
+            turn,
+            turn_at,
             data: data.into(),
         })
     }
@@ -96,6 +110,22 @@ impl Picture {
         out
     }
 
+    /// The file with its rows said to be upright as they are stored. Who shows
+    /// it has to turn it as [`Picture::turn`] says; some viewers would do so
+    /// by themselves and others not.
+    pub(crate) fn plain_uri(&self) -> String {
+        match self.turn_at.filter(|_| self.turn != 1) {
+            None => self.to_uri(),
+            Some((at, low_first)) => {
+                let mut data = self.data.to_vec();
+                data[at..at + 2].copy_from_slice(if low_first { &[1, 0] } else { &[0, 1] });
+                let mut out = format!("data:{};base64,", self.mime());
+                encode(&data, &mut out);
+                out
+            }
+        }
+    }
+
     /// The name of the kind of file, such as `image/png`.
     pub fn mime(&self) -> &'static str {
         match self.format {
@@ -107,6 +137,14 @@ impl Picture {
     /// The kind of file.
     pub fn format(&self) -> Format {
         self.format
+    }
+
+    /// How the stored rows have to be turned to stand upright, in the numbers
+    /// that Exif uses in photos: 1 not at all, 3 half around, 6 a quarter with
+    /// the clock, 8 a quarter against it, and 2, 4, 5 and 7 mirrored. The width
+    /// and the height are those of the upright picture.
+    pub fn turn(&self) -> u8 {
+        self.turn
     }
 
     /// The bytes of the file.
@@ -132,8 +170,35 @@ impl Picture {
         }
         match self.format {
             Format::Png => self.png_pixels(count as usize),
-            Format::Jpeg => self.jpeg_pixels(count as usize),
+            Format::Jpeg => Some(self.upright(self.jpeg_pixels(count as usize)?)),
         }
+    }
+
+    /// Turns stored rows as the file says.
+    fn upright(&self, stored: Vec<u8>) -> Vec<u8> {
+        if self.turn == 1 {
+            return stored;
+        }
+        let (w, h) = (self.width as usize, self.height as usize);
+        // The length of a stored row and the number of rows.
+        let (sw, sh) = if self.turn > 4 { (h, w) } else { (w, h) };
+        let pixels = stored.as_chunks::<4>().0;
+        let mut out = Vec::with_capacity(stored.len());
+        for y in 0..h {
+            for x in 0..w {
+                let (sx, sy) = match self.turn {
+                    2 => (sw - 1 - x, y),
+                    3 => (sw - 1 - x, sh - 1 - y),
+                    4 => (x, sh - 1 - y),
+                    5 => (y, x),
+                    6 => (y, sh - 1 - x),
+                    7 => (sw - 1 - y, sh - 1 - x),
+                    _ => (sw - 1 - y, x),
+                };
+                out.extend_from_slice(&pixels[sy * sw + sx]);
+            }
+        }
+        out
     }
 
     fn png_pixels(&self, count: usize) -> Option<Vec<u8>> {
@@ -199,7 +264,46 @@ fn png_size(data: &[u8]) -> Option<(u32, u32)> {
     Some((at(16)?, at(20)?))
 }
 
-fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {
+/// The stored width and height, and where the file says how it is turned.
+type Head = (Option<(u32, u32)>, Option<(usize, bool)>);
+
+fn jpeg_size(data: &[u8]) -> Head {
+    let mut turn_at = None;
+    (jpeg_marks(data, &mut turn_at), turn_at)
+}
+
+/// Where a part with Exif data holds the number for the turn.
+fn exif_turn(data: &[u8], from: usize, to: usize) -> Option<(usize, bool)> {
+    let part = data.get(from..to)?;
+    let tiff = part.strip_prefix(b"Exif\0\0")?;
+    let low_first = match tiff.get(..4)? {
+        b"II*\0" => true,
+        b"MM\0*" => false,
+        _ => return None,
+    };
+    let two = |at: usize| {
+        let b: [u8; 2] = tiff.get(at..at.checked_add(2)?)?.try_into().ok()?;
+        Some(if low_first {
+            u16::from_le_bytes(b)
+        } else {
+            u16::from_be_bytes(b)
+        })
+    };
+    let b: [u8; 4] = tiff.get(4..8)?.try_into().ok()?;
+    let list = if low_first {
+        u32::from_le_bytes(b)
+    } else {
+        u32::from_be_bytes(b)
+    } as usize;
+    (0..usize::from(two(list)?)).find_map(|i| {
+        let entry = list + 2 + 12 * i;
+        // The turn is one short number.
+        (two(entry)? == 0x0112 && two(entry + 2)? == 3 && two(entry + 8).is_some())
+            .then_some((from + 6 + entry + 8, low_first))
+    })
+}
+
+fn jpeg_marks(data: &[u8], turn_at: &mut Option<(usize, bool)>) -> Option<(u32, u32)> {
     let mut i = 2;
     loop {
         // Any number of 0xff may stand in front of a mark.
@@ -222,6 +326,11 @@ fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {
             }
             0x01 | 0xd0..=0xd8 => i += 2,
             0xd9 | 0xda => return None,
+            0xe1 if turn_at.is_none() => {
+                let long = (two(i + 2)? as usize).max(2);
+                *turn_at = exif_turn(data, i + 4, i + 2 + long);
+                i += 2 + long;
+            }
             _ => i += 2 + (two(i + 2)? as usize).max(2),
         }
     }

@@ -66,6 +66,10 @@ or among words, as in Mermaid:
 - These places show the source and not a formula: names, members and edge texts
   of class diagrams, git graphs, Sankey diagrams, tree views, railroad
   diagrams, event models and data.
+- Widths in `pt`, `mm`, `cm` and `in` are those beside text of 16 pixels and
+  follow the size of the text. One space is at most 100 times as wide as the
+  text is high. Signs that negative spaces push out of the formula still count
+  for its width.
 - All formulas of a diagram have at most 20000 characters (bytes of UTF-8).
 
 ### Icons and pictures
@@ -99,19 +103,30 @@ outline, with its label under or over it:
   and `view`, the width and height of the area it is drawn in (24 by 24). With
   neither `fill` nor `stroke` it is filled with the colour of the text; a
   `stroke` without `paint` has that colour. Several outlines go into `shapes`,
-  each with `path`, `fill` and `stroke`. These icons go before all others.
+  each with `path`, `fill` and `stroke`, and with `opacity` (0 to 1) and `round`
+  (`false` for lines with straight ends and sharp corners). These icons go before
+  all others. An outline that reaches out of the area by more than a quarter of
+  it is an error, and so are two names that differ only in capitals, spaces, `-`
+  and `_`. All icons together may have a million pieces of outline, counted as
+  often as they are drawn.
 - `icon_form` is `none`, `square`, `rounded` or `circle`, `icon_size` the height
   (48). `label_position` is `bottom` or `top`. Without a `label` there is none.
 - `picture` names one of `pictures`, whose values are whole PNG or JPEG files as
   `data:image/png;base64,…`; the file may also stand in `picture` itself. With
   one of `picture_width` and `picture_height` the other follows. With both the
   picture is stretched, or fitted if `keep_ratio` is true. Without both it has
-  its own size, up to 300.
+  its own size, up to 300. A photo that its camera marked as turned stands
+  upright, and its width and height are those of the upright photo. A file that
+  is damaged further in is an error when a PNG is made.
+- A field that would change nothing, such as `icon_size` without `icon`, is an
+  error.
 - **Nothing is ever loaded.** An address such as `https://…/photo.png` is only a
   name. The program that uses Iteru, or `--icons` and `--picture` on the command
   line, hand over what belongs to it: SVG files, packs in the JSON format of
   Iconify, PNG and JPEG files. Of an SVG only plain outlines are read; gradients,
-  texts and clipping are refused with the reason.
+  texts, clipping and outlines that cross themselves under the even-odd rule are
+  refused with the reason. `iteru convert --icons pack.json` writes the icons a
+  diagram uses into its JSON, which then needs the pack no more.
 - An icon that does not exist is left out of a label. A node shows its name in a
   dashed frame. The command line names what was missing.
 - In the notation: `A@{ icon: "fa:user", form: circle, label: "Me", pos: t, h: 60 }`
@@ -254,8 +269,8 @@ placed in rows and columns instead of by the direction of its lines:
   Mermaid's other names for these shapes are read as well. The small marks
   `sm-circ`, `fr-circ`, `f-circ`, `fork`, `hourglass`, `bolt` and `cross-circ`
   show no text.
-- A node also takes `markdown`, `style`, `link` and `tooltip`. A link is kept
-  as data and is not written into the SVG.
+- A node also takes `markdown`, `style`, `link` and `tooltip`, and so does a
+  subgraph. Links go into the SVG only when they are asked for (`--links`).
 - Edge `line`: `solid` (default), `dotted`, `thick`, `invisible`.
   `arrow_start` and `arrow_end`: `none`, `arrow`, `circle`, `cross`; an edge
   ends in an arrow unless told otherwise. `length` asks for more ranks between

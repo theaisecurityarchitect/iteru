@@ -3,6 +3,9 @@
 //! Text is drawn from the outlines of the bundled font, so the picture looks
 //! the same on every machine.
 
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use zeno::{Cap, Command, Fill, Join, Mask, Stroke as PenStroke, Style, Vector};
 
 use crate::error::{Error, Result};
@@ -38,6 +41,64 @@ struct Canvas {
     scale: f64,
     /// The most pixels of a picture in the scene.
     max_pixels: u64,
+    /// Pictures that were read, by their place in memory and how many pixels
+    /// in a row were made one.
+    read: HashMap<(usize, usize), Rc<Pixels>>,
+}
+
+/// A picture ready to be painted.
+struct Pixels {
+    width: usize,
+    data: Vec<u8>,
+}
+
+/// How many bytes of pictures are kept for the next time they are shown.
+const KEPT: usize = 128 << 20;
+
+/// The pixels of a picture, or why there are none.
+pub(crate) fn read_picture(p: &Picture, max_pixels: u64) -> Result<Vec<u8>> {
+    if u64::from(p.width()) * u64::from(p.height()) > max_pixels {
+        return Err(Error::limit(
+            "the number of pixels of a picture in a PNG",
+            max_pixels,
+        ));
+    }
+    p.pixels(max_pixels).ok_or_else(|| {
+        Error::Output(format!(
+            "a picture of {} by {} pixels cannot be read: its file is damaged",
+            p.width(),
+            p.height()
+        ))
+    })
+}
+
+/// Makes `by` times `by` pixels one.
+fn reduce(from: &Pixels, by: usize) -> Pixels {
+    let width = from.width.div_ceil(by);
+    let row = from.width * 4;
+    let mut data = Vec::new();
+    for rows in from.data.chunks(row * by) {
+        let mut sums = vec![[0u64; 5]; width];
+        for line in rows.chunks_exact(row) {
+            for (x, px) in line.as_chunks::<4>().0.iter().enumerate() {
+                let sum = &mut sums[x / by];
+                let a = u64::from(px[3]);
+                for c in 0..3 {
+                    sum[c] += u64::from(px[c]) * a;
+                }
+                sum[3] += a;
+                sum[4] += 1;
+            }
+        }
+        for s in sums {
+            let a = s[3].max(1);
+            let part = |v: u64| ((v + a / 2) / a).min(255) as u8;
+            let count = s[4].max(1);
+            let cover = ((s[3] + count / 2) / count) as u8;
+            data.extend_from_slice(&[part(s[0]), part(s[1]), part(s[2]), cover]);
+        }
+    }
+    Pixels { width, data }
 }
 
 /// Maps a point of the scene to pixels.
@@ -412,35 +473,62 @@ impl Canvas {
 
     /// Draws a picture into the box of an outline. One that is damaged leaves
     /// a grey box.
-    fn picture(&mut self, s: &Shape, p: &Picture) {
-        let Some(r) = s.geom.bounds() else { return };
+    /// The pixels of a picture, made coarser by a whole number.
+    fn pixels(&mut self, p: &Picture, by: usize) -> Result<Rc<Pixels>> {
+        let file = p.data().as_ptr() as usize;
+        if let Some(known) = self.read.get(&(file, by)) {
+            return Ok(known.clone());
+        }
+        let made = if by > 1 {
+            reduce(&*self.pixels(p, 1)?, by)
+        } else {
+            let data = read_picture(p, self.max_pixels)?;
+            Pixels {
+                width: p.width() as usize,
+                data,
+            }
+        };
+        let held: usize = self.read.values().map(|p| p.data.len()).sum();
+        if held + made.data.len() > KEPT {
+            self.read.clear();
+        }
+        let made = Rc::new(made);
+        self.read.insert((file, by), made.clone());
+        Ok(made)
+    }
+
+    fn picture(&mut self, s: &Shape, p: &Picture) -> Result<()> {
+        let Some(r) = s.geom.bounds() else {
+            return Ok(());
+        };
         let k = self.scale;
         let (left, top) = (r.x * k, r.y * k);
         let (wide, high) = (r.w * k, r.h * k);
         if !(wide >= 0.5 && high >= 0.5 && left.is_finite() && top.is_finite()) {
-            return;
+            return Ok(());
         }
-        let Some(pixels) = p.pixels(self.max_pixels) else {
-            self.shape_filled(&s.geom, Color::hex(0xcccccc));
-            return;
-        };
-        let (pw, ph) = (p.width() as usize, p.height() as usize);
+        let (full_w, full_h) = (f64::from(p.width()), f64::from(p.height()));
+        // Much too large pictures are made smaller once and not each time.
+        let by = ((full_w / wide).min(full_h / high) / 2.0).floor().max(1.0) as usize;
+        let pixels = self.pixels(p, by)?;
+        let pw = pixels.width;
+        let (count_w, count_h) = (full_w / by as f64, full_h / by as f64);
         // Which pixels of the file one pixel of the result covers, with the
         // share of each: at least two, so that a picture made larger is soft.
         let spans =
-            |from: f64, size: f64, count: usize, end: usize| -> Vec<(usize, Vec<(usize, f32)>)> {
+            |from: f64, size: f64, count: f64, end: usize| -> Vec<(usize, Vec<(usize, f32)>)> {
                 let first = from.floor().max(0.0) as usize;
                 let last = ((from + size).ceil().max(0.0) as usize).min(end);
-                let step = count as f64 / size;
+                let step = count / size;
                 let reach = step.max(1.0);
                 (first..last)
                     .map(|i| {
-                        let mid = ((i as f64 + 0.5 - from) * step).clamp(0.0, count as f64);
+                        let mid = ((i as f64 + 0.5 - from) * step).clamp(0.0, count);
                         let (lo, hi) = (mid - reach / 2.0, mid + reach / 2.0);
                         let shares = (lo.floor() as i64..hi.ceil() as i64)
                             .map(|j| {
                                 let cover = (hi.min(j as f64 + 1.0) - lo.max(j as f64)).max(0.0);
-                                let j = j.clamp(0, count as i64 - 1) as usize;
+                                let j = j.clamp(0, count.ceil() as i64 - 1) as usize;
                                 (j, (cover / reach) as f32)
                             })
                             .collect();
@@ -448,12 +536,12 @@ impl Canvas {
                     })
                     .collect()
             };
-        let columns = spans(left, wide, pw, self.width);
-        for (y, rows) in spans(top, high, ph, self.height) {
+        let columns = spans(left, wide, count_w, self.width);
+        for (y, rows) in spans(top, high, count_h, self.height) {
             // The rows together first, then the columns.
             let mut line = vec![[0.0f32; 4]; pw];
             for (row, share) in rows {
-                let source = &pixels[row * pw * 4..(row + 1) * pw * 4];
+                let source = &pixels.data[row * pw * 4..(row + 1) * pw * 4];
                 for (sum, px) in line.iter_mut().zip(source.as_chunks::<4>().0) {
                     let a = f32::from(px[3]) * share;
                     for c in 0..3 {
@@ -484,19 +572,7 @@ impl Canvas {
                 blend(&mut self.data[i..i + 4], color, 255);
             }
         }
-    }
-
-    fn shape_filled(&mut self, geom: &Geom, color: Color) {
-        let map = Map {
-            scale: self.scale,
-            turn: None,
-        };
-        self.paint(
-            &mut commands_of(geom, &map),
-            Style::Fill(Fill::NonZero),
-            1.0,
-            color,
-        );
+        Ok(())
     }
 
     fn text(&mut self, t: &TextLine) {
@@ -580,7 +656,7 @@ impl Canvas {
                 Item::Shape(s) => {
                     self.shape(s, deadline)?;
                     if let Some(p) = &s.picture {
-                        self.picture(s, p);
+                        self.picture(s, p)?;
                     }
                 }
                 Item::Text(t) => self.text(t),
@@ -687,6 +763,7 @@ pub fn to_png(scene: &Scene, scale: f64, limits: &Limits) -> Result<Vec<u8>> {
         data: vec![0; width * height * 4],
         scale,
         max_pixels: limits.max_pixels,
+        read: HashMap::new(),
     };
     if let Some(bg) = scene.background
         && bg.a > 0

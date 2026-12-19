@@ -87,30 +87,67 @@ pub struct Drawn {
 /// which go before the ones Iteru brings along. The icons and pictures the
 /// diagram has with it, in its [`model::Meta`], go before both.
 pub fn render_with(doc: &Document, packs: &[icons::IconPack], limits: &Limits) -> Result<Drawn> {
-    let mut scene = render(doc, limits)?;
-    let mut asked = icons::asked();
+    let scene = render(doc, limits)?;
+    let asked = icons::asked();
     // Which icons are needed is known once the diagram is drawn.
-    let mut more = doc.clone();
-    for name in asked.keys() {
-        if icons::has(&doc.meta.icons, name) {
-            continue;
-        }
+    let Some(more) = with_icons(doc, packs, &asked)? else {
+        return Ok(Drawn::new(scene, asked));
+    };
+    let scene = render(&more, limits)?;
+    Ok(Drawn::new(scene, icons::asked()))
+}
+
+/// The diagram with the icons it asks for taken out of packs, so that it can
+/// be handed on without them.
+pub fn include_icons(
+    doc: &Document,
+    packs: &[icons::IconPack],
+    limits: &Limits,
+) -> Result<Document> {
+    render(doc, limits)?;
+    Ok(with_icons(doc, packs, &icons::asked())?.unwrap_or_else(|| doc.clone()))
+}
+
+/// The diagram with more icons, if the packs have some that are asked for.
+fn with_icons(
+    doc: &Document,
+    packs: &[icons::IconPack],
+    asked: &std::collections::BTreeMap<String, bool>,
+) -> Result<Option<Document>> {
+    if packs.is_empty() {
+        return Ok(None);
+    }
+    let own = icons::Names::of(&doc.meta.icons);
+    let mut found = Vec::new();
+    for name in asked.keys().filter(|name| !own.has(name)) {
         if let Some(icon) = packs.iter().find_map(|p| p.icon(name)) {
-            more.meta.icons.insert(name.clone(), icon?);
+            found.push((name.clone(), icon?));
         }
     }
-    if more.meta.icons.len() > doc.meta.icons.len() {
-        scene = render(&more, limits)?;
-        asked = icons::asked();
+    Ok((!found.is_empty()).then(|| {
+        let mut more = doc.clone();
+        let mut known = std::collections::BTreeSet::new();
+        for (name, icon) in found {
+            // Other spellings of one name are one icon.
+            if known.insert(icons::bare_key(&name)) {
+                more.meta.icons.insert(name, icon);
+            }
+        }
+        more
+    }))
+}
+
+impl Drawn {
+    fn new(scene: Scene, asked: std::collections::BTreeMap<String, bool>) -> Self {
+        Self {
+            scene,
+            missing: asked
+                .into_iter()
+                .filter(|(_, found)| !found)
+                .map(|(name, _)| name)
+                .collect(),
+        }
     }
-    Ok(Drawn {
-        scene,
-        missing: asked
-            .into_iter()
-            .filter(|(_, found)| !found)
-            .map(|(name, _)| name)
-            .collect(),
-    })
 }
 
 /// The JSON Schema of the diagram format.

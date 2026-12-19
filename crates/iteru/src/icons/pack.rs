@@ -19,6 +19,9 @@ const MAX_GROUPS: usize = 32;
 
 /// The outline of an ellipse.
 pub(super) fn ellipse(x: f64, y: f64, rx: f64, ry: f64) -> String {
+    if rx <= 0.0 || ry <= 0.0 {
+        return String::new();
+    }
     format!(
         "M{} {y}A{rx} {ry} 0 1 1 {} {y}A{rx} {ry} 0 1 1 {} {y}Z",
         x - rx,
@@ -29,6 +32,9 @@ pub(super) fn ellipse(x: f64, y: f64, rx: f64, ry: f64) -> String {
 
 /// The outline of a box with round corners.
 pub(super) fn rect(x: f64, y: f64, w: f64, h: f64, rx: f64, ry: f64) -> String {
+    if w <= 0.0 || h <= 0.0 {
+        return String::new();
+    }
     let (rx, ry) = (rx.clamp(0.0, w / 2.0), ry.clamp(0.0, h / 2.0));
     if rx <= 0.0 || ry <= 0.0 {
         return format!("M{x} {y}H{}V{}H{x}Z", x + w, y + h);
@@ -69,17 +75,60 @@ struct Drawing {
     top: Option<f64>,
     width: Option<f64>,
     height: Option<f64>,
+    #[serde(flatten)]
+    turn: Turn,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 struct Alias {
     parent: String,
+    left: Option<f64>,
+    top: Option<f64>,
+    width: Option<f64>,
+    height: Option<f64>,
+    #[serde(flatten)]
+    turn: Turn,
+}
+
+/// How a drawing is turned over and around: first mirrored, then turned by
+/// quarters with the clock.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+struct Turn {
+    #[serde(default, rename = "hFlip")]
+    across: bool,
+    #[serde(default, rename = "vFlip")]
+    down: bool,
+    #[serde(default, rename = "rotate")]
+    quarters: i64,
+}
+
+impl Turn {
+    /// Both one after the other, as Iconify counts them.
+    fn and(self, o: Self) -> Self {
+        Self {
+            across: self.across != o.across,
+            down: self.down != o.down,
+            quarters: (self.quarters.rem_euclid(4) + o.quarters.rem_euclid(4)) % 4,
+        }
+    }
+
+    /// Where a point of a drawing of the given size comes to lie.
+    fn at(self, p: Point, w: f64, h: f64) -> Point {
+        let x = if self.across { w - p.x } else { p.x };
+        let y = if self.down { h - p.y } else { p.y };
+        match self.quarters.rem_euclid(4) {
+            0 => Point::new(x, y),
+            1 => Point::new(h - y, x),
+            2 => Point::new(w - x, h - y),
+            _ => Point::new(y, w - x),
+        }
+    }
 }
 
 impl IconPack {
     /// Reads a pack from JSON.
     pub fn from_json(text: &str) -> Result<Self> {
-        serde_json::from_str(text).map_err(|e| {
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| {
             Error::input(
                 Problem::at(
                     e.line(),
@@ -105,18 +154,32 @@ impl IconPack {
         let key = super::bare_key(name);
         let short = key.strip_prefix(&format!("{}:", self.prefix))?;
         let mut short = short;
+        let mut turn = Turn::default();
+        // What an alias says wins over what it stands for.
+        let mut given = [None; 4];
         for _ in 0..8 {
             if let Some(d) = self.icons.get(short) {
                 let size = |own: Option<f64>, all: Option<f64>| own.or(all).unwrap_or(16.0);
+                let [left, top, width, height] = given;
                 let view = [
-                    d.left.or(self.left).unwrap_or(0.0),
-                    d.top.or(self.top).unwrap_or(0.0),
-                    size(d.width, self.width),
-                    size(d.height, self.height),
+                    left.or(d.left).or(self.left).unwrap_or(0.0),
+                    top.or(d.top).or(self.top).unwrap_or(0.0),
+                    size(width.or(d.width), self.width),
+                    size(height.or(d.height), self.height),
                 ];
-                return Some(drawing(&d.body, Some(view)).map_err(|why| cannot(name, &why)));
+                let turn = turn.and(d.turn);
+                return Some(drawing(&d.body, Some(view), turn).map_err(|why| cannot(name, &why)));
             }
-            short = &self.aliases.get(short)?.parent;
+            let alias = self.aliases.get(short)?;
+            turn = turn.and(alias.turn);
+            for (held, own) in
+                given
+                    .iter_mut()
+                    .zip([alias.left, alias.top, alias.width, alias.height])
+            {
+                *held = held.or(own);
+            }
+            short = &alias.parent;
         }
         None
     }
@@ -132,7 +195,7 @@ fn cannot(name: &str, why: &str) -> Error {
 
 /// Reads an SVG file as an icon. `name` is for messages.
 pub fn from_svg(name: &str, text: &str) -> Result<Icon> {
-    drawing(text, None).map_err(|why| cannot(name, &why))
+    drawing(text, None, Turn::default()).map_err(|why| cannot(name, &why))
 }
 
 /// A change of place: x' = a·x + c·y + e, y' = b·x + d·y + f.
@@ -221,6 +284,14 @@ struct Look {
     even_odd: bool,
     fill_opacity: f64,
     line_opacity: f64,
+    /// Of this and everything around it.
+    opacity: f64,
+    /// What `currentColor` means, if not the colour of the text.
+    current: Option<Color>,
+    round: bool,
+    /// Neither it nor anything in it is drawn.
+    gone: bool,
+    hidden: bool,
     matrix: Matrix,
 }
 
@@ -249,7 +320,12 @@ impl Look {
         match name {
             "fill" => (self.fill, self.filled) = paint()?,
             "stroke" => (self.line, self.lined) = paint()?,
-            "color" if value != "currentColor" => {}
+            "color" => {
+                if let (Some(c), _) = paint()? {
+                    self.current = Some(c);
+                }
+            }
+            "stroke-linecap" | "stroke-linejoin" if value == "round" => self.round = true,
             "stroke-width" => self.thickness = length(value).unwrap_or(1.0),
             "stroke-dasharray" => {
                 self.dash = if value == "none" {
@@ -262,18 +338,13 @@ impl Look {
             "fill-rule" => self.even_odd = value == "evenodd",
             "fill-opacity" => self.fill_opacity = share(),
             "stroke-opacity" => self.line_opacity = share(),
-            "opacity" => {
-                self.fill_opacity *= share();
-                self.line_opacity *= share();
-            }
+            "opacity" => self.opacity *= share(),
             "transform" => {
                 let m = Matrix::read(value).ok_or("a transform in it cannot be read")?;
                 self.matrix = self.matrix.then(m);
             }
-            "display" if value == "none" => {
-                self.filled = false;
-                self.lined = false;
-            }
+            "display" if value == "none" => self.gone = true,
+            "visibility" => self.hidden = matches!(value, "hidden" | "collapse"),
             "clip-path" | "mask" | "filter" if value != "none" => {
                 return Err(format!("it uses {name}, which is not drawn"));
             }
@@ -318,9 +389,6 @@ fn next_tag(text: &str) -> std::result::Result<Option<(Tag<'_>, &str)>, Wrong> {
             rest = skip("?>")?;
         } else if rest.starts_with("<!") {
             rest = skip(">")?;
-            if rest.contains("<!ENTITY") {
-                return Err("it declares entities".into());
-            }
         } else {
             break;
         }
@@ -365,9 +433,12 @@ fn next_tag(text: &str) -> std::result::Result<Option<(Tag<'_>, &str)>, Wrong> {
 
 /// Reads a drawing. `view` is its area, if the drawing is the inside of an
 /// SVG and not a whole one.
-fn drawing(text: &str, view: Option<[f64; 4]>) -> std::result::Result<Icon, Wrong> {
+fn drawing(text: &str, view: Option<[f64; 4]>, turn: Turn) -> std::result::Result<Icon, Wrong> {
     if text.len() > MAX_SVG {
         return Err(format!("it has more than {MAX_SVG} bytes"));
+    }
+    if text.contains("<!ENTITY") {
+        return Err("it declares entities".into());
     }
     let mut area = view;
     let mut shapes: Vec<(Vec<Seg>, Look)> = Vec::new();
@@ -382,6 +453,11 @@ fn drawing(text: &str, view: Option<[f64; 4]>) -> std::result::Result<Icon, Wron
         even_odd: false,
         fill_opacity: 1.0,
         line_opacity: 1.0,
+        opacity: 1.0,
+        current: None,
+        round: false,
+        gone: false,
+        hidden: false,
         matrix: Matrix::NONE,
     }];
     // The text in elements that only describe the picture is passed over.
@@ -467,7 +543,7 @@ fn drawing(text: &str, view: Option<[f64; 4]>) -> std::result::Result<Icon, Wron
             }
             continue;
         };
-        if !(look.filled || look.lined) || path.trim().is_empty() {
+        if !(look.filled || look.lined) || look.gone || look.hidden || path.trim().is_empty() {
             continue;
         }
         let segs = path::parse(&path)?;
@@ -485,50 +561,60 @@ fn drawing(text: &str, view: Option<[f64; 4]>) -> std::result::Result<Icon, Wron
         return Err("it has no outlines".into());
     }
     let origin = Point::new(x, y);
-    let shapes = shapes
-        .into_iter()
-        .flat_map(|(segs, look)| {
-            let segs = path::map(&segs, |p| look.matrix.at(p) - origin);
-            let segs = if look.even_odd {
-                path::for_non_zero(&segs)
-            } else {
-                segs
-            };
-            // Half see-through in the colour of the text cannot be said in
-            // an icon; such parts are drawn in full.
-            let seen = |c: Color, share: f64| {
-                if share < 1.0 { c.with_alpha(share) } else { c }
-            };
-            let path = path::write(&segs);
-            let stroke = look.lined.then(|| StrokeParts {
-                paint: look.line.map(|c| seen(c, look.line_opacity)),
-                thickness: Some(look.thickness * look.matrix.scale()),
-                dash: (!look.dash.is_empty()).then(|| look.dash.clone()),
-            });
-            let fill = look.fill.map(|c| seen(c, look.fill_opacity));
-            if look.filled && fill.is_none() && stroke.is_some() {
-                // Filled in the colour of the text, with a line around it.
-                let inside = IconShape {
-                    path: path.clone(),
-                    ..IconShape::default()
-                };
-                let line = IconShape {
-                    path,
-                    stroke,
-                    fill: None,
-                };
-                return vec![inside, line];
+    let mut out: Vec<IconShape> = Vec::with_capacity(shapes.len());
+    // What may be spent on looking for outlines that cross.
+    let mut left = 20_000_000;
+    for (segs, look) in shapes {
+        let segs = path::map(&segs, |p| look.matrix.at(p) - origin);
+        let segs = if look.even_odd && look.filled {
+            path::for_non_zero(&segs, &mut left).ok_or(
+                "an outline filled by the even-odd rule crosses itself, which is not drawn",
+            )?
+        } else {
+            segs
+        };
+        let path = path::write(&path::map(&segs, |p| turn.at(p, w, h)));
+        let part = |share: f64| Some(share * look.opacity).filter(|v| *v < 1.0);
+        let stroke = look.lined.then(|| StrokeParts {
+            paint: look.line.or(look.current),
+            thickness: Some(look.thickness * look.matrix.scale()),
+            dash: (!look.dash.is_empty()).then(|| {
+                let k = look.matrix.scale();
+                look.dash.iter().map(|d| d * k).collect()
+            }),
+        });
+        let fill = look.fill.or(look.current);
+        let inside = IconShape {
+            path: path.clone(),
+            fill,
+            opacity: part(look.fill_opacity),
+            ..IconShape::default()
+        };
+        let line = IconShape {
+            path,
+            stroke,
+            opacity: part(look.line_opacity),
+            round: (!look.round).then_some(false),
+            ..IconShape::default()
+        };
+        match (look.filled, look.lined) {
+            // One shape can say both if nothing is left to the text.
+            (true, true) if fill.is_some() && inside.opacity == line.opacity => {
+                out.push(IconShape { fill, ..line });
             }
-            vec![IconShape {
-                path,
-                fill: fill.filter(|_| look.filled),
-                stroke,
-            }]
-        })
-        .collect();
+            (true, true) => out.extend([inside, line]),
+            (true, false) => out.push(inside),
+            _ => out.push(line),
+        }
+    }
+    let (w, h) = if turn.quarters.rem_euclid(2) == 1 {
+        (h, w)
+    } else {
+        (w, h)
+    };
     let icon = Icon {
         view: [w, h],
-        shapes,
+        shapes: out,
         ..Icon::default()
     };
     icon.ready().map_err(|(_, why)| why)?;

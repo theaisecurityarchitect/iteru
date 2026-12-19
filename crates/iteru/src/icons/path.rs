@@ -375,8 +375,9 @@ const MAX_PARTS: usize = 200;
 
 /// Turns the parts of an outline drawn for the even-odd rule so that the
 /// non-zero rule fills the same: what lies in an odd number of others runs the
-/// other way round. Parts that cross one another are not cut.
-pub fn for_non_zero(segs: &[Seg]) -> Vec<Seg> {
+/// other way round. `None` if outlines cross, which would have to be cut, or
+/// if there are too many to look at. `left` is what may be spent on looking.
+pub fn for_non_zero(segs: &[Seg], left: &mut usize) -> Option<Vec<Seg>> {
     let mut parts: Vec<Vec<Seg>> = Vec::new();
     for seg in segs {
         if matches!(seg, Seg::Move(_)) || parts.is_empty() {
@@ -387,9 +388,12 @@ pub fn for_non_zero(segs: &[Seg]) -> Vec<Seg> {
         }
     }
     if parts.len() > MAX_PARTS {
-        return segs.to_vec();
+        return None;
     }
     let flat: Vec<Vec<Point>> = parts.iter().map(|p| flatten(p)).collect();
+    if crossing(&flat, left)? {
+        return None;
+    }
     let mut out = Vec::with_capacity(segs.len());
     for (i, part) in parts.iter().enumerate() {
         let Some(&at) = flat[i].first() else { continue };
@@ -409,11 +413,37 @@ pub fn for_non_zero(segs: &[Seg]) -> Vec<Seg> {
             out.extend(backwards(part));
         }
     }
-    out
+    Some(out)
+}
+
+/// Whether two sides of closed outlines truly cross. `None` if there are too
+/// many sides.
+fn crossing(parts: &[Vec<Point>], left: &mut usize) -> Option<bool> {
+    let sides: Vec<(Point, Point)> = parts
+        .iter()
+        .flat_map(|p| p.iter().copied().zip(p.iter().copied().cycle().skip(1)))
+        .filter(|(a, b)| a.dist(*b) > 1e-9)
+        .collect();
+    *left = left.checked_sub(sides.len() * sides.len() / 2)?;
+    let size = sides
+        .iter()
+        .map(|(a, _)| a.x.abs().max(a.y.abs()))
+        .fold(0.0, f64::max);
+    // Outlines that only touch, or overlap by a hair, look the same.
+    let hair = 1e-3 * size;
+    let off = |a: Point, b: Point, p: Point| {
+        ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / a.dist(b)
+    };
+    let parted = |x: f64, y: f64| (x > hair && y < -hair) || (x < -hair && y > hair);
+    Some(sides.iter().enumerate().any(|(i, (a, b))| {
+        sides[i + 1..].iter().any(|(c, d)| {
+            parted(off(*a, *b, *c), off(*a, *b, *d)) && parted(off(*c, *d, *a), off(*c, *d, *b))
+        })
+    }))
 }
 
 /// The corners of one part, curves in short straight pieces.
-fn flatten(part: &[Seg]) -> Vec<Point> {
+pub(super) fn flatten(part: &[Seg]) -> Vec<Point> {
     let mut out = Vec::new();
     let mut last = Point::default();
     for seg in part {
@@ -502,7 +532,7 @@ mod tests {
     fn holes_run_the_other_way() {
         // Two squares that run the same way, one in the other.
         let segs = parse("M0 0H9V9H0ZM3 3H6V6H3Z").unwrap();
-        let turned = for_non_zero(&segs);
+        let turned = for_non_zero(&segs, &mut 10_000).unwrap();
         assert_eq!(turned[..5], segs[..5]);
         assert_eq!(write(&turned[5..]), "M3 6L6 6L6 3L3 3Z");
     }

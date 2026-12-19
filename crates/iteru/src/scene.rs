@@ -627,6 +627,30 @@ fn whole(v: f64) -> f64 {
 }
 
 impl Scene {
+    /// Reads every picture in the scene once, and fails if one is damaged or
+    /// has too many pixels for a PNG.
+    pub fn check_pictures(&self, limits: &crate::Limits) -> crate::Result<()> {
+        fn walk<'a>(items: &'a [Item], depth: usize, out: &mut Vec<&'a Picture>) {
+            for item in items {
+                match item {
+                    Item::Group(g) if depth < 64 => walk(&g.items, depth + 1, out),
+                    Item::Shape(s) => out.extend(&s.picture),
+                    _ => {}
+                }
+            }
+        }
+        let mut all = Vec::new();
+        walk(&self.items, 0, &mut all);
+        all.sort_by_key(|p| p.data().as_ptr());
+        all.dedup_by_key(|p| p.data().as_ptr());
+        let deadline = crate::limits::Deadline::start(limits.max_time);
+        for p in all {
+            deadline.check()?;
+            crate::png::read_picture(p, limits.max_pixels)?;
+        }
+        Ok(())
+    }
+
     /// Characters in the texts that none of the fonts in use has. A PNG does
     /// not show them; an SVG leaves the choice of a font to its viewer.
     pub fn missing_characters(&self) -> Vec<char> {

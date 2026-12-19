@@ -109,7 +109,8 @@ fn figure(
         node.picture_height = length("h")?;
         node.keep_ratio = text("constraint") == Some("on");
     }
-    if let Some(place) = text("pos") {
+    let shown = node.icon.is_some() || node.picture.is_some();
+    if let Some(place) = text("pos").filter(|_| shown) {
         node.label_position = LabelPosition::parse(place).ok_or_else(|| {
             (
                 format!("\"{}\" is no place for a label", excerpt(place)),
@@ -1219,6 +1220,14 @@ impl<'a, 'c> Parser<'a, 'c> {
                 }
                 if tooltip.is_some() {
                     n.tooltip = tooltip;
+                }
+            } else if let Some(&i) = self.subs.get(&target) {
+                let s = &mut self.chart.subgraphs[i];
+                if link.is_some() {
+                    s.link = link;
+                }
+                if tooltip.is_some() {
+                    s.tooltip = tooltip;
                 }
             }
         }

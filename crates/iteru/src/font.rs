@@ -49,6 +49,8 @@ const CONTEXT: usize = 5;
 /// The fonts Iteru measures and draws text with.
 pub struct Fonts {
     faces: Vec<FontFile>,
+    /// How many of them come before the others of the caller.
+    others: usize,
     /// For normal and for bold text: the fonts in the order they are asked
     /// for a character. Never empty.
     order: [Vec<usize>; 2],
@@ -113,7 +115,7 @@ impl Fonts {
                 .into_iter()
                 .map(|data| {
                     Font::new(data, 0)
-                        .and_then(FontFile::from_font)
+                        .and_then(|f| FontFile::from_font(f, None))
                         .expect("the bundled fonts are valid")
                 })
                 .collect()
@@ -137,6 +139,7 @@ impl Fonts {
         Self {
             order: [file::order(&faces, false), file::order(&faces, true)],
             faces,
+            others: main.len() + own.len(),
             widths: Default::default(),
             family,
         }
@@ -145,6 +148,33 @@ impl Fonts {
     /// The font families an SVG names, in order.
     pub fn svg_family(&self) -> &str {
         &self.family
+    }
+
+    /// Cuts a run of text where the font changes to one that a viewer of an
+    /// SVG would not take by itself, because others come before it in
+    /// [`Fonts::svg_family`]. Gives each part with the name it needs.
+    pub fn named_parts<'t>(&self, text: &'t str, bold: bool) -> Vec<(&'t str, Option<&str>)> {
+        if self.faces.len() <= self.others || text.is_ascii() {
+            return vec![(text, None)];
+        }
+        let mut out: Vec<(&str, Option<&str>)> = Vec::new();
+        let (mut from, mut at) = (0, 0);
+        let mut open: Option<&str> = None;
+        while at < text.len() {
+            let len = cluster(&text[at..]);
+            let font = self.font_for(&text[at..at + len], bold);
+            let name = (font >= self.others)
+                .then(|| self.faces[font].family())
+                .filter(|n| !n.is_empty());
+            if name != open && at > from {
+                out.push((&text[from..at], open));
+                from = at;
+            }
+            open = name;
+            at += len;
+        }
+        out.push((&text[from..], open));
+        out
     }
 
     fn main(&self, bold: bool) -> usize {
@@ -492,7 +522,10 @@ pub fn turns(text: &str) -> bool {
 /// Whether a text as a whole is read from right to left, which its first
 /// letter decides.
 pub fn starts_rtl(text: &str) -> bool {
-    turns(text) && unicode_bidi::get_base_direction(text) == unicode_bidi::Direction::Rtl
+    turns(text) && {
+        let shown: String = text.chars().filter_map(clean).collect();
+        unicode_bidi::get_base_direction(shown.as_str()) == unicode_bidi::Direction::Rtl
+    }
 }
 
 /// Whether a line may end between two characters without a space: between
@@ -515,6 +548,31 @@ pub(crate) fn may_part(before: char, after: char) -> bool {
 fn is_ideograph(c: char) -> bool {
     matches!(c, '\u{2e80}'..='\u{312f}' | '\u{3190}'..='\u{a4cf}' | '\u{f900}'..='\u{faff}'
         | '\u{ff01}'..='\u{ff9f}' | '\u{20000}'..='\u{3fffd}')
+}
+
+/// The parts of a line in the order they are seen from left to right, each
+/// with whether it runs from right to left. Within such a part, what is read
+/// first stands at the right.
+pub(crate) fn visual_parts(line: &str, rtl: bool) -> Vec<(Range<usize>, bool)> {
+    let base = if rtl {
+        unicode_bidi::Level::rtl()
+    } else {
+        unicode_bidi::Level::ltr()
+    };
+    let info = ParagraphBidiInfo::new(line, Some(base));
+    let (levels, parts) = info.visual_runs(0..line.len());
+    parts
+        .into_iter()
+        .map(|p| {
+            let rtl = levels.get(p.start).is_some_and(|l| l.is_rtl());
+            (p, rtl)
+        })
+        .collect()
+}
+
+/// The text without what is not shown and what turns the direction around.
+pub(crate) fn cleaned(text: &str) -> String {
+    text.chars().filter_map(clean).collect()
 }
 
 /// The character as it is shaped: nothing for those that are not text or

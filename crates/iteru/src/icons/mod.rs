@@ -2,13 +2,15 @@
 //! of packs a program hands over. Nothing is ever loaded from elsewhere.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::error::Error;
 use crate::geom::{Color, Point, Rect};
+use crate::limits::Limits;
 use crate::model::{Meta, StrokeParts};
 use crate::picture::Picture;
 use crate::scene::{Geom, Item, Seg, Shape, Stroke};
@@ -87,13 +89,28 @@ pub struct IconShape {
     /// text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<StrokeParts>,
+    /// How much of it is seen, from 0 to 1. Without it, all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+    /// Whether the ends and corners of the line are round. They are, unless
+    /// this says `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<bool>,
 }
 
 /// An icon whose paths are read.
 #[derive(Debug, Clone)]
 pub(crate) struct Ready {
     view: [f64; 2],
-    shapes: Vec<(Vec<Seg>, Paint, Option<Line>)>,
+    shapes: Rc<[Outline]>,
+}
+
+#[derive(Debug)]
+struct Outline {
+    segs: Vec<Seg>,
+    fill: Paint,
+    line: Option<Line>,
+    opacity: f64,
 }
 
 /// What an outline is filled with.
@@ -109,19 +126,20 @@ struct Line {
     paint: Option<Color>,
     thickness: f64,
     dash: Vec<f64>,
+    round: bool,
 }
 
 impl Ready {
     /// Whether a part of the icon has the colour of the text.
     pub fn needs_ink(&self) -> bool {
-        self.shapes.iter().any(|(_, fill, line)| {
+        self.shapes.iter().any(|Outline { fill, line, .. }| {
             *fill == Paint::Ink || line.as_ref().is_some_and(|l| l.paint.is_none())
         })
     }
 
     /// Whether the icon has colours of its own.
     pub fn coloured(&self) -> bool {
-        self.shapes.iter().any(|(_, fill, line)| {
+        self.shapes.iter().any(|Outline { fill, line, .. }| {
             matches!(fill, Paint::Own(_)) || line.as_ref().is_some_and(|l| l.paint.is_some())
         })
     }
@@ -131,23 +149,40 @@ impl Ready {
         self.view[0] / self.view[1]
     }
 
-    /// Draws the icon as large as it fits into a box, in its middle.
+    /// Draws the icon as large as it fits into a box, in its middle. Once the
+    /// limit for all icons is reached it draws nothing, and [`Open::check`]
+    /// says so.
     pub fn draw(&self, r: Rect, ink: Color, out: &mut Vec<Item>) {
+        let pieces: usize = self.shapes.iter().map(|o| o.segs.len() + 1).sum();
+        let room = SHELF.with_borrow_mut(|s| {
+            s.drawn = s.drawn.saturating_add(pieces);
+            s.own.is_empty() || s.drawn <= s.most
+        });
+        if !room {
+            return;
+        }
         let k = (r.w / self.view[0]).min(r.h / self.view[1]);
         let c = r.center();
         let from = Point::new(c.x - self.view[0] * k / 2.0, c.y - self.view[1] * k / 2.0);
-        for (segs, fill, line) in &self.shapes {
-            let segments = path::map(segs, |p| Point::new(from.x + p.x * k, from.y + p.y * k));
-            let fill = match fill {
-                Paint::None => None,
-                Paint::Ink => Some(ink),
-                Paint::Own(c) => Some(*c),
+        for o in self.shapes.iter() {
+            let seen = |c: Color| {
+                if o.opacity < 1.0 {
+                    c.with_alpha(c.alpha() * o.opacity)
+                } else {
+                    c
+                }
             };
-            let stroke = line.as_ref().map(|l| Stroke {
-                paint: l.paint.unwrap_or(ink),
+            let segments = path::map(&o.segs, |p| Point::new(from.x + p.x * k, from.y + p.y * k));
+            let fill = match o.fill {
+                Paint::None => None,
+                Paint::Ink => Some(seen(ink)),
+                Paint::Own(c) => Some(seen(c)),
+            };
+            let stroke = o.line.as_ref().map(|l| Stroke {
+                paint: seen(l.paint.unwrap_or(ink)),
                 thickness: l.thickness * k,
                 dash: l.dash.iter().map(|d| d * k).collect(),
-                round: true,
+                round: l.round,
             });
             out.push(Item::Shape(Shape::new(
                 Geom::Path { segments },
@@ -172,6 +207,7 @@ impl Icon {
             path: self.path.clone().unwrap_or_default(),
             fill: self.fill,
             stroke: self.stroke.clone(),
+            ..IconShape::default()
         };
         let shapes = match (&self.path, self.shapes.as_slice()) {
             (Some(_), []) => std::slice::from_ref(&one),
@@ -196,10 +232,12 @@ impl Icon {
                 }
             };
             let segs = path::parse(&s.path).map_err(|e| (at("path"), e))?;
+            let round = s.round != Some(false);
             let line = s.stroke.as_ref().map(|s| Line {
                 paint: s.paint,
                 thickness: s.thickness.unwrap_or(LINE),
                 dash: s.dash.clone().unwrap_or_default(),
+                round,
             });
             if let Some(l) = &line
                 && (!(0.0..=1.0e4).contains(&l.thickness)
@@ -216,11 +254,32 @@ impl Icon {
                 (None, None) => Paint::Ink,
                 (None, Some(_)) => Paint::None,
             };
-            out.push((segs, fill, line));
+            let opacity = s.opacity.unwrap_or(1.0);
+            if !(0.0..=1.0).contains(&opacity) {
+                return Err((at("opacity"), "an opacity is a number from 0 to 1".into()));
+            }
+            // What lies outside the area would cover other things.
+            let [w, h] = self.view;
+            let over = 0.25 * w.max(h);
+            if path::flatten(&segs)
+                .iter()
+                .any(|p| p.x < -over || p.y < -over || p.x > w + over || p.y > h + over)
+            {
+                return Err((
+                    at("path"),
+                    format!("the outline reaches far out of the area of the icon ({w} by {h})"),
+                ));
+            }
+            out.push(Outline {
+                segs,
+                fill,
+                line,
+                opacity,
+            });
         }
         Ok(Ready {
             view: self.view,
-            shapes: out,
+            shapes: out.into(),
         })
     }
 }
@@ -301,6 +360,9 @@ struct Shelf {
     own: Vec<Rc<BTreeMap<String, Ready>>>,
     pictures: Vec<BTreeMap<String, Picture>>,
     asked: BTreeMap<String, bool>,
+    /// The pieces of outlines drawn so far, and how many may be.
+    drawn: usize,
+    most: usize,
 }
 
 thread_local! {
@@ -312,7 +374,7 @@ pub(crate) struct Open(());
 
 impl Open {
     /// Puts the icons of a diagram where its labels find them.
-    pub fn new(meta: &Meta) -> Self {
+    pub fn new(meta: &Meta, limits: &Limits) -> Self {
         let ready = meta
             .icons
             .iter()
@@ -321,11 +383,18 @@ impl Open {
         SHELF.with_borrow_mut(|s| {
             if s.own.is_empty() {
                 s.asked.clear();
+                s.drawn = 0;
+                s.most = limits.max_icon_pieces;
             }
             s.own.push(Rc::new(ready));
             s.pictures.push(meta.pictures.clone());
         });
         Self(())
+    }
+
+    /// Fails if the icons took more than they may.
+    pub fn check(&self) -> Result<(), Error> {
+        SHELF.with_borrow(|s| Limits::check("the number of pieces in all icons", s.drawn, s.most))
     }
 }
 
@@ -346,7 +415,7 @@ pub(crate) fn asked() -> BTreeMap<String, bool> {
 
 /// How the name of a caller's icon is compared: `fa:fa-car`, `fa fa-car` and
 /// `fa:car` are the same.
-fn bare_key(name: &str) -> String {
+pub(crate) fn bare_key(name: &str) -> String {
     let name = name.trim().to_ascii_lowercase().replace([' ', '_'], "-");
     match name.split_once(':') {
         Some((pack, rest)) => {
@@ -373,14 +442,25 @@ pub(crate) fn find_own(name: &str) -> Option<Ready> {
     })
 }
 
-/// Whether there is an icon with the name among these.
-pub(crate) fn has(icons: &BTreeMap<String, Icon>, name: &str) -> bool {
-    let key = bare_key(name);
-    let short = key.rsplit(':').next().unwrap_or(&key);
-    icons.keys().any(|own| {
-        let own = bare_key(own);
-        own == key || own == short
-    })
+/// The names of icons as they are compared.
+pub(crate) struct Names(BTreeSet<String>);
+
+impl Names {
+    pub fn of(icons: &BTreeMap<String, Icon>) -> Self {
+        Self(icons.keys().map(|name| bare_key(name)).collect())
+    }
+
+    /// Whether there is an icon with the name among these.
+    pub fn has(&self, name: &str) -> bool {
+        let key = bare_key(name);
+        let short = key.rsplit(':').next().unwrap_or(&key);
+        self.0.contains(&key) || self.0.contains(short)
+    }
+}
+
+/// Whether two names mean the same icon, such as `my_icon` and `my-icon`.
+pub fn same_name(a: &str, b: &str) -> bool {
+    bare_key(a) == bare_key(b)
 }
 
 /// Finds a picture by its name, or reads the one that the name holds.
@@ -487,10 +567,13 @@ mod tests {
             fill: Some(Color::BLACK),
             ..Icon::default()
         };
-        let open = Open::new(&Meta {
-            icons: BTreeMap::from([("fa:fa-user".to_string(), icon)]),
-            ..Meta::default()
-        });
+        let open = Open::new(
+            &Meta {
+                icons: BTreeMap::from([("fa:fa-user".to_string(), icon)]),
+                ..Meta::default()
+            },
+            &Limits::default(),
+        );
         assert!(find("fa fa-user").unwrap().coloured());
         assert!(!find("mdi:user").unwrap().coloured());
         assert!(find("nothing").is_none());

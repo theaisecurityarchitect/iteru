@@ -114,7 +114,7 @@ fn items_of(
     limits: &Limits,
     deadline: &Deadline,
 ) -> Result<Vec<Item>> {
-    let _icons = crate::icons::Open::new(&doc.meta);
+    let icons = crate::icons::Open::new(&doc.meta, limits);
     let mut items = match &doc.diagram {
         Diagram::Flowchart(f) => flowchart::draw(f, cfg, limits, deadline)?,
         Diagram::Sequence(s) => sequence::draw(s, cfg, deadline)?,
@@ -179,5 +179,6 @@ fn items_of(
             }),
         );
     }
+    icons.check()?;
     Ok(items)
 }
