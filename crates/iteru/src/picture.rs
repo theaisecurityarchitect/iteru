@@ -87,7 +87,9 @@ impl Picture {
                     || turn_in(&bare, turn_at) != turn
                     || bare_jpeg(&bare, turn) != bare
                 {
-                    return wrong("the picture file is damaged: its parts are in disorder");
+                    return wrong(
+                        "the picture file is damaged: its parts are in disorder or not whole",
+                    );
                 }
                 (bare, turn_at)
             }
@@ -332,7 +334,9 @@ fn exif_turn(data: &[u8], from: usize, to: usize) -> Option<(usize, bool)> {
     } else {
         u32::from_be_bytes(b)
     } as usize;
-    (0..usize::from(two(list)?)).find_map(|i| {
+    // The list may claim more entries than the part has room for.
+    let room = tiff.len().saturating_sub(list.saturating_add(2)) / 12;
+    (0..usize::from(two(list)?).min(room)).find_map(|i| {
         let entry = list + 2 + 12 * i;
         // The turn is one short number.
         (two(entry)? == 0x0112 && two(entry + 2)? == 3 && two(entry + 8).is_some())
@@ -378,9 +382,9 @@ fn jpeg_marks(data: &[u8], turn_at: &mut Option<(usize, bool)>) -> Option<(u8, u
     }
 }
 
-/// The PNG with only the parts that say how its pixels look. A part the file
-/// does not have whole stays as it is: the picture is damaged then, and that
-/// shows when it is drawn.
+/// The PNG with only the parts that say how its pixels look. A part that is
+/// not there whole ends it, since nobody can tell what its bytes are: the
+/// picture is damaged then, and that shows when it is drawn.
 fn bare_png(data: &[u8]) -> Vec<u8> {
     const KEPT: [&[u8]; 12] = [
         b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"cICP",
@@ -390,10 +394,6 @@ fn bare_png(data: &[u8]) -> Vec<u8> {
     while let Some(long) = rest.first_chunk::<4>() {
         let whole = (u32::from_be_bytes(*long) as usize).saturating_add(12);
         let Some(part) = rest.get(..whole) else {
-            // Only pixels that break off are worth keeping.
-            if rest.get(4..8).is_some_and(|name| KEPT.contains(&name)) {
-                out.extend_from_slice(rest);
-            }
             break;
         };
         let name = &part[4..8];
@@ -448,25 +448,36 @@ fn bare_jpeg(data: &[u8], turn: u8) -> Vec<u8> {
         let long = data
             .get(i + 2..i + 4)
             .map_or(0, |b| usize::from(u16::from_be_bytes([b[0], b[1]])));
-        let end = (i + 2 + long.max(2)).min(data.len());
-        let part = &data[i..end];
-        let kept = match mark {
-            // JFIF without its small copy of the picture, colours, and how the
-            // colours are mixed.
-            0xe0 => part[4.min(part.len())..].starts_with(b"JFIF\0"),
-            0xe2 => part[4.min(part.len())..].starts_with(b"ICC_PROFILE\0"),
-            0xee => part[4.min(part.len())..].starts_with(b"Adobe"),
-            0xe1..=0xef | 0xfe => false,
-            _ => true,
+        let end = i + 2 + long.max(2);
+        // A part that breaks off ends the picture, as in a PNG.
+        let Some(part) = data.get(i..end) else {
+            break;
         };
-        if mark == 0xe0 && kept && part.len() >= 18 {
-            out.extend_from_slice(&[0xff, 0xe0, 0, 16]);
-            out.extend_from_slice(&part[4..16]);
-            out.extend([0, 0]);
-        } else if kept && mark != 0xe0 {
-            // What says how the picture is turned stands before the rest.
-            out.append(&mut exif);
-            out.extend_from_slice(part);
+        let holds = part.get(4..).unwrap_or_default();
+        match mark {
+            // JFIF without its small copy of the picture.
+            0xe0 if holds.starts_with(b"JFIF\0") && holds.len() >= 14 => {
+                out.extend_from_slice(&[0xff, 0xe0, 0, 16]);
+                out.extend_from_slice(&holds[..12]);
+                out.extend([0, 0]);
+            }
+            // How the colours are mixed: twelve bytes, whatever follows.
+            0xee if holds.starts_with(b"Adobe") && holds.len() >= 12 => {
+                out.append(&mut exif);
+                out.extend_from_slice(&[0xff, 0xee, 0, 14]);
+                out.extend_from_slice(&holds[..12]);
+            }
+            // Frames, tables, pixels and the profile of the colours.
+            0xc0..=0xcf | 0xda..=0xdd | 0xe2
+                if mark != 0xc8 && (mark != 0xe2 || holds.starts_with(b"ICC_PROFILE\0")) =>
+            {
+                // What says how the picture is turned stands before the rest.
+                out.append(&mut exif);
+                out.extend_from_slice(part);
+            }
+            // Everything else is not about the pixels, or nobody knows what
+            // it is about.
+            _ => {}
         }
         i = end;
     }
@@ -587,6 +598,9 @@ mod tests {
         let jpeg = [
             0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 0, 5, 0, 7,
         ];
+        // The part with the size breaks off.
+        assert!(Picture::new(&jpeg).is_err());
+        let jpeg = [&jpeg[..], &[3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0]].concat();
         let p = Picture::new(&jpeg).unwrap();
         assert_eq!((p.width(), p.height()), (7, 5));
         assert!(p.pixels(1000).is_none());

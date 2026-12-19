@@ -140,7 +140,8 @@ fn most_nesting(limits: &Limits) -> usize {
     wanted.min(MOST_NESTING)
 }
 
-/// What the stack of a thread with 512 KiB holds, whatever the limits say.
+/// What the stack of a thread with 512 KiB holds, whatever the limits say. A
+/// build without optimisation needs 1 MiB when diagrams stand in diagrams.
 const MOST_NESTING: usize = 150;
 
 /// How deep brackets stand in brackets, outside of texts.
@@ -323,6 +324,13 @@ pub(crate) fn document(value: Data) -> Result<Document> {
 /// Writes a diagram as JSON: the version and the kind first, then the keys in
 /// the order of the model.
 pub fn to_json(doc: &Document) -> String {
+    // Nothing in a diagram can fail to be written: its keys are texts and its
+    // depth is limited.
+    written(doc).expect("a diagram can be written as JSON")
+}
+
+/// The same for a diagram inside another one.
+pub(crate) fn written(doc: &Document) -> serde_json::Result<String> {
     #[derive(serde::Serialize)]
     struct Out<'a, T: serde::Serialize> {
         iteru: u32,
@@ -332,14 +340,14 @@ pub fn to_json(doc: &Document) -> String {
         #[serde(flatten)]
         diagram: &'a T,
     }
-    fn write<T: serde::Serialize>(doc: &Document, diagram: &T) -> String {
+    fn write<T: serde::Serialize>(doc: &Document, diagram: &T) -> serde_json::Result<String> {
         let out = Out {
             iteru: FORMAT_VERSION,
             kind: doc.diagram.kind(),
             meta: &doc.meta,
             diagram,
         };
-        serde_json::to_string_pretty(&out).unwrap_or_else(|_| "{}".into())
+        serde_json::to_string_pretty(&out)
     }
     match &doc.diagram {
         Diagram::Flowchart(d) => write(doc, d),

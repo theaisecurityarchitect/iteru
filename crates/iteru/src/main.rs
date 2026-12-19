@@ -56,13 +56,15 @@ fn read_input(path: &str, limits: &Limits) -> Result<String, String> {
     } else {
         std::fs::File::open(path).and_then(|f| f.take(cap).read_to_end(&mut data))
     };
-    result.map_err(|e| format!("cannot read {path}: {e}"))?;
-    String::from_utf8(data).map_err(|_| format!("{path} is not UTF-8 text"))
+    result.map_err(|e| format!("cannot read {}: {e}", printable(path)))?;
+    String::from_utf8(data).map_err(|_| format!("{} is not UTF-8 text", printable(path)))
 }
 
 fn write_output(path: Option<&str>, data: &[u8]) -> Result<(), String> {
     match path {
-        Some(p) => std::fs::write(p, data).map_err(|e| format!("cannot write {p}: {e}")),
+        Some(p) => {
+            std::fs::write(p, data).map_err(|e| format!("cannot write {}: {e}", printable(p)))
+        }
         None => match std::io::stdout().lock().write_all(data) {
             // The reader has seen enough and closed the pipe: not an error.
             Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
@@ -80,9 +82,9 @@ fn read_file(path: &str, most: u64) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| f.take(most + 1).read_to_end(&mut data))
-        .map_err(|e| format!("cannot read {path}: {e}"))?;
+        .map_err(|e| format!("cannot read {}: {e}", printable(path)))?;
     if data.len() as u64 > most {
-        return Err(format!("{path} has more than {most} bytes"));
+        return Err(format!("{} has more than {most} bytes", printable(path)));
     }
     Ok(data)
 }
@@ -93,8 +95,8 @@ fn hand_over(doc: &mut Document, a: &Args) -> Result<Vec<IconPack>, String> {
     let mut packs = Vec::new();
     for path in &a.icons {
         let text = String::from_utf8(read_file(path, MAX_FILE)?)
-            .map_err(|_| format!("{path} is not UTF-8 text"))?;
-        let within = |e: Error| format!("{path}: {e}");
+            .map_err(|_| format!("{} is not UTF-8 text", printable(path)))?;
+        let within = |e: Error| format!("{}: {e}", printable(path));
         if text
             .trim_start_matches('\u{feff}')
             .trim_start()
@@ -105,12 +107,14 @@ fn hand_over(doc: &mut Document, a: &Args) -> Result<Vec<IconPack>, String> {
             let name = std::path::Path::new(path)
                 .file_stem()
                 .and_then(|n| n.to_str())
-                .ok_or_else(|| format!("{path} gives no name for the icon"))?;
+                .ok_or_else(|| format!("{} gives no name for the icon", printable(path)))?;
             if let Some(other) =
                 (doc.meta.icons.keys()).find(|n| *n != name && iteru::icons::same_name(n, name))
             {
                 return Err(format!(
-                    "{path}: there is an icon \"{other}\" already, which is the same name"
+                    "{}: there is an icon \"{}\" already, which is the same name",
+                    printable(path),
+                    printable(other)
                 ));
             }
             let icon = iteru::icons::from_svg(name, &text).map_err(within)?;
@@ -130,8 +134,8 @@ fn hand_over(doc: &mut Document, a: &Args) -> Result<Vec<IconPack>, String> {
             .find(|(_, path)| std::path::Path::new(path).is_file())
             .or_else(|| splits().next())
             .ok_or("--picture is written as <name>=<file>")?;
-        let picture =
-            Picture::new(&read_file(path, MAX_FILE)?).map_err(|e| format!("{path}: {e}"))?;
+        let picture = Picture::new(&read_file(path, MAX_FILE)?)
+            .map_err(|e| format!("{}: {e}", printable(path)))?;
         doc.meta.pictures.insert(name.to_string(), picture);
     }
     if let (Some(day), iteru::Diagram::Gantt(g)) = (&a.today, &mut doc.diagram)
@@ -148,7 +152,7 @@ fn fonts(a: &Args) -> Result<FontSet, String> {
         let mut all = Vec::new();
         for path in paths {
             let found = FontFile::read(read_file(path, MAX_FONT_FILE)?);
-            all.extend(found.map_err(|e| format!("{path}: {e}"))?);
+            all.extend(found.map_err(|e| format!("{}: {e}", printable(path)))?);
         }
         Ok(all)
     };
@@ -217,7 +221,10 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             "-f" | "--format" => {
                 let format = value("--format")?;
                 if !["svg", "png", "scene"].contains(&format.as_str()) {
-                    return Err(format!("{format} is not a format; use svg, png or scene"));
+                    return Err(format!(
+                        "{} is not a format; use svg, png or scene",
+                        printable(&format)
+                    ));
                 }
                 a.format = Some(format);
             }
@@ -235,10 +242,12 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             "--today" => a.today = Some(value("--today")?),
             "--links" => a.links = true,
             "--transparent" => a.transparent = true,
-            s if s.starts_with('-') && s != "-" => return Err(format!("unknown option {s}")),
+            s if s.starts_with('-') && s != "-" => {
+                return Err(format!("unknown option {}", printable(s)));
+            }
             s => {
                 if a.input.is_some() {
-                    return Err(format!("unexpected argument {s}"));
+                    return Err(format!("unexpected argument {}", printable(s)));
                 }
                 a.input = Some(s.to_string());
             }
@@ -267,7 +276,12 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let text = match args.get(1).map(String::as_str) {
                 None | Some("diagram") => iteru::schema(),
                 Some("scene") => iteru::json::scene_schema(),
-                Some(other) => return Err(usage(format!("there is no schema called {other}"))),
+                Some(other) => {
+                    return Err(usage(format!(
+                        "there is no schema called {}",
+                        printable(other)
+                    )));
+                }
             };
             println!("{text}");
             Ok(())
@@ -283,7 +297,10 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let set = fonts(&a).map_err(|m| (1, m))?;
             set.with(|| work(command, &a, &doc, &packs, &limits))
         }
-        other => Err(usage(format!("there is no command called {other}"))),
+        other => Err(usage(format!(
+            "there is no command called {}",
+            printable(other)
+        ))),
     }
 }
 
@@ -369,8 +386,9 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err((code, message)) => {
-            // The names of files and the words of the command line are quoted
-            // as well, and they may come from somebody else.
+            // Names of files and words of the command line may come from
+            // somebody else. They were made printable where they are quoted,
+            // so that they cannot add a line; this is for all the rest.
             for line in message.trim_end().lines() {
                 eprintln!("{}", printable(line));
             }

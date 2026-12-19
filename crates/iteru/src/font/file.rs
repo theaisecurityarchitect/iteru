@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use harfrust::font::Blob;
 use harfrust::font::attribute::Style;
+use harfrust::font::glyph::outline::{DrawMemory, DrawOptions, PathSink};
 use harfrust::font::name::NameId;
 use harfrust::{Font, Tag};
 use read_fonts::TableProvider;
@@ -116,13 +117,44 @@ impl FontFile {
 }
 
 /// Whether glyphs can be drawn as shapes. Fonts with colourful pictures often
-/// carry empty outlines beside them.
+/// carry empty outlines beside them. Those whose colours are made of shapes
+/// may have whole letters too, which are drawn in one colour then.
 fn has_outlines(font: &Font) -> bool {
     let tables = font.tables();
     font.outline_glyphs().source().is_some()
         && tables.sbix().is_err()
         && tables.cbdt().is_err()
-        && tables.colr().is_err()
+        && (tables.colr().is_err() || mostly_drawn(font))
+}
+
+/// Whether most characters have an outline that is not empty.
+fn mostly_drawn(font: &Font) -> bool {
+    struct Any(bool);
+    impl PathSink for Any {
+        fn move_to(&mut self, _: f32, _: f32) {}
+        fn line_to(&mut self, _: f32, _: f32) {
+            self.0 = true;
+        }
+        fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {
+            self.0 = true;
+        }
+        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {
+            self.0 = true;
+        }
+        fn close(&mut self) {}
+    }
+    let glyphs = font.outline_glyphs();
+    let (mut asked, mut drawn) = (0, 0);
+    let map = font.charmap();
+    let visible = ('!'..='\u{1ffff}').filter(|c| !c.is_whitespace() && !c.is_control());
+    for glyph in visible.filter_map(|c| map.map_unicode(c)).take(2000) {
+        let mut any = Any(false);
+        let outline = glyphs.get(glyph);
+        let done = outline.map(|g| g.draw(&DrawOptions::new(), DrawMemory::Scratch, &mut any));
+        asked += 1;
+        drawn += usize::from(any.0 && done.is_some_and(|d| d.is_ok()));
+    }
+    drawn * 2 > asked
 }
 
 /// The lightest, usual and heaviest weight of a font that can be varied.

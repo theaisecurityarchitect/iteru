@@ -3,9 +3,9 @@
 use std::fmt::{self, Write};
 
 /// The text in one line and without characters that mean something to a
-/// terminal or turn the direction of text around. Messages quote the input,
-/// and the input must not be able to colour them, hide them or add lines that
-/// look like messages of Iteru.
+/// terminal, turn the direction of text around or cannot be seen. Messages
+/// quote the input, and the input must not be able to colour them, hide
+/// something in them or add lines that look like messages of Iteru.
 pub fn printable(text: &str) -> String {
     text.chars().map(shown).collect()
 }
@@ -18,8 +18,19 @@ fn shown(c: char) -> char {
         '\u{200e}' | '\u{200f}' | '\u{61c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
             char::REPLACEMENT_CHARACTER
         }
+        c if unseen(c) => char::REPLACEMENT_CHARACTER,
         c => c,
     }
+}
+
+/// Characters that show nothing and could carry words only a program reads.
+/// Those that join letters, or choose between two looks of a sign, are part of
+/// how words and emoji are written and stay.
+fn unseen(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{2060}'..='\u{206f}' | '\u{3164}'
+        | '\u{fe00}'..='\u{fe0d}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+        | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 /// Passes on what is written to it as [`printable`] text.

@@ -192,6 +192,32 @@ fn texts_and_loops_of_block_diagrams_leave_the_blocks_free() {
 }
 
 #[test]
+fn many_lines_from_a_block_to_itself_leave_the_next_block_free() {
+    for loops in [1, 4, 5, 9, 20] {
+        check(&format!(
+            "block-beta\n columns 2\n a b\n{} a --> b\n",
+            " a -- \"loop\" --> a\n".repeat(loops)
+        ));
+    }
+}
+
+#[test]
+fn a_mind_map_all_around_fits_into_a_png() {
+    for n in [10, 60, 100, 200, 390] {
+        let mut src = String::from("---\nconfig:\n  layout: radial\n---\nmindmap\n  root\n");
+        for i in 0..n {
+            src.push_str(&format!("    Branch {i}\n"));
+        }
+        let scene = scene_of(&src);
+        let pixels = (scene.width * 2.0).ceil() * (scene.height * 2.0).ceil();
+        assert!(
+            pixels <= Limits::default().max_pixels as f64,
+            "{n} branches"
+        );
+    }
+}
+
+#[test]
 fn curves_keep_clear_of_nodes() {
     check(
         "classDiagram\ndirection RL\nnamespace N0 {\nclass C1\nclass C4 {\n+int a\n}\n}\nnamespace N1 {\nclass C0 {\n+int a\n}\nclass C2\n}\nC1 o-- C2\nC1 \"1\" o-- \"many\" C3",

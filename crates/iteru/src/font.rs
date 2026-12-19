@@ -587,6 +587,35 @@ fn clean(c: char) -> Option<char> {
     }
 }
 
+/// Whether the character only says which way the text around it goes.
+pub(crate) fn is_direction_mark(c: char) -> bool {
+    matches!(c, '\u{200e}' | '\u{200f}' | '\u{61c}')
+}
+
+/// Whether the text has marks for its direction and no letter that is read
+/// from right to left. Such marks do nothing but make it read as something it
+/// is not: 5 - 3 as 3 - 5.
+pub(crate) fn misleads<'a>(parts: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut marks = false;
+    for c in parts.into_iter().flat_map(str::chars) {
+        if is_direction_mark(c) {
+            marks = true;
+        } else if is_rtl(c) {
+            return false;
+        }
+    }
+    marks
+}
+
+/// The text without marks for a direction it does not have.
+pub(crate) fn honest(text: &str) -> std::borrow::Cow<'_, str> {
+    if misleads([text]) {
+        text.replace(is_direction_mark, "").into()
+    } else {
+        text.into()
+    }
+}
+
 /// Characters that are not text at all.
 fn is_control(ch: char) -> bool {
     matches!(ch, '\u{0}'..='\u{8}' | '\u{a}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
@@ -743,6 +772,47 @@ mod tests {
         assert!(FontFile::read(Vec::new()).is_err());
         assert!(FontFile::read(b"ttcf\0\x01\0\0\xff\xff\xff\xff".to_vec()).is_err());
         assert!(FontFile::read(b"<svg/>".to_vec()).is_err());
+    }
+
+    /// The font with one table more, or with another content for one.
+    fn with_table(font: &[u8], tag: &[u8; 4], table: &[u8]) -> Vec<u8> {
+        let count = usize::from(u16::from_be_bytes([font[4], font[5]]));
+        let mut tables: Vec<([u8; 4], Vec<u8>)> = (0..count)
+            .map(|i| {
+                let r = &font[12 + 16 * i..][..16];
+                let at = |k: usize| u32::from_be_bytes(r[k..k + 4].try_into().unwrap()) as usize;
+                (r[..4].try_into().unwrap(), font[at(8)..][..at(12)].to_vec())
+            })
+            .filter(|(t, _)| t != tag)
+            .collect();
+        tables.push((*tag, table.to_vec()));
+        tables.sort();
+        let mut out = font[..4].to_vec();
+        out.extend((tables.len() as u16).to_be_bytes());
+        out.extend([0; 6]);
+        let mut at = 12 + 16 * tables.len();
+        for (t, data) in &tables {
+            out.extend(t);
+            out.extend([0; 4]);
+            out.extend((at as u32).to_be_bytes());
+            out.extend((data.len() as u32).to_be_bytes());
+            at += data.len().next_multiple_of(4);
+        }
+        for (_, data) in &tables {
+            out.extend(data);
+            out.resize(out.len().next_multiple_of(4), 0);
+        }
+        out
+    }
+
+    #[test]
+    fn fonts_with_colours_need_whole_letters() {
+        let colours = [0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 14, 0, 0];
+        let font = with_table(REGULAR, b"COLR", &colours);
+        assert_eq!(FontFile::read(font.clone()).unwrap().len(), 1);
+        // The same without any outline: every glyph begins where it ends.
+        let loca = vec![0; 4 * 65_536];
+        assert!(FontFile::read(with_table(&font, b"loca", &loca)).is_err());
         // Whatever is broken in a file, nothing panics or runs on.
         let mut seed = 7_u32;
         for _ in 0..60 {

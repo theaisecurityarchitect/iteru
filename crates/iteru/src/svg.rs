@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 
-use crate::font::{Fonts, turns};
+use crate::font::{Fonts, honest, turns};
 use crate::geom::Color;
 use crate::scene::{Anchor, Geom, Group, Item, Role, Scene, Seg, Shape, Stroke, TextLine};
 
@@ -359,7 +359,7 @@ fn group(out: &mut String, g: &Group, depth: usize, links: bool) {
     out.push('>');
     if let Some(tip) = &g.tooltip {
         out.push_str("<title>");
-        escape(out, tip);
+        escape(out, &honest(tip));
         out.push_str("</title>");
     }
     items(out, &g.items, depth + 1, links && link.is_none());
@@ -443,12 +443,12 @@ pub fn to_svg(scene: &Scene, options: SvgOptions) -> String {
     out.push('>');
     if let Some(t) = &scene.title {
         let _ = write!(out, "<title id=\"iteru-title-{mark}\">");
-        escape(&mut out, t);
+        escape(&mut out, &honest(t));
         out.push_str("</title>");
     }
     if let Some(d) = &scene.description {
         let _ = write!(out, "<desc id=\"iteru-desc-{mark}\">");
-        escape(&mut out, d);
+        escape(&mut out, &honest(d));
         out.push_str("</desc>");
     }
     if let Some(bg) = scene.background {

@@ -536,10 +536,11 @@ impl Canvas<'_> {
         Ok(false)
     }
 
-    /// How much wider the gaps have to be, across and down, for the texts of
-    /// lines between blocks side by side and for lines from a block to itself.
-    fn lacks(&self, d: &Blocks, cfg: &Config, deadline: &Deadline) -> Result<(f64, f64)> {
-        let mut more = (0.0f64, 0.0f64);
+    /// How much wider the gaps have to be: across and down for the texts of
+    /// lines between blocks side by side, and across for lines from a block to
+    /// itself.
+    fn lacks(&self, d: &Blocks, cfg: &Config, deadline: &Deadline) -> Result<(f64, f64, f64)> {
+        let mut more = (0.0f64, 0.0f64, 0.0f64);
         let mut loops: HashMap<&str, f64> = HashMap::new();
         let mut together = Together::new(d);
         for e in &d.edges {
@@ -554,7 +555,7 @@ impl Canvas<'_> {
                 let wide = text.map_or(0.0, |t| t.width + 6.0);
                 let reach = loops.entry(&e.from).or_default();
                 *reach += loop_room(wide);
-                more.0 = more.0.max(*reach + 6.0 - self.gap.across);
+                more.2 = more.2.max(*reach + 6.0 - self.gap.across);
                 continue;
             }
             let (Some((a, b)), Some(text)) = (self.ends(e), text) else {
@@ -649,12 +650,19 @@ pub(super) fn draw(
         }
         // Texts should not hide the blocks their lines lead to.
         let more = canvas.lacks(d, cfg, deadline)?;
-        if more.0 > 0.0 || more.1 > 0.0 {
-            wide.across = (wide.across + more.0.max(0.0)).min(MOST_GAP.max(wide.across));
+        if more.0.max(more.1).max(more.2) > 0.0 {
+            let texts = (wide.across + more.0.max(0.0)).min(MOST_GAP.max(wide.across));
+            // Lines from a block to itself would run over the next one, so
+            // they get what they need as long as a picture can be that wide.
+            let loops = wide.across + more.2.max(0.0);
             wide.down = (wide.down + more.1.max(0.0)).min(MOST_GAP.max(wide.down));
-            let other = arrange(d, cfg, wide, deadline)?;
-            if other.fits(cfg.max_dimension) {
-                canvas = other;
+            for across in [texts.max(loops), texts.max(loops.min(MOST_GAP))] {
+                wide.across = across;
+                let other = arrange(d, cfg, wide, deadline)?;
+                if other.fits(cfg.max_dimension) {
+                    canvas = other;
+                    break;
+                }
             }
         }
     }

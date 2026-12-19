@@ -251,7 +251,7 @@ pub(super) fn draw(
         // With very many branches the circle gets larger than a picture may
         // be. Then they stay on both sides.
         let before: Vec<(f64, f64)> = nodes.iter().map(|n| (n.x, n.y)).collect();
-        let round = all_around(&mut nodes, cfg.max_dimension, deadline)?;
+        let round = all_around(&mut nodes, cfg, deadline)?;
         if !round {
             for (n, at) in nodes.iter_mut().zip(before) {
                 (n.x, n.y) = at;
@@ -407,7 +407,8 @@ pub(super) fn draw(
 /// the circle as large as what is on it, and the branches of one node are all
 /// as far out as it takes for nothing to lie on anything else. Says whether
 /// all that fits into a picture of size `most`.
-fn all_around(nodes: &mut [Placed], most: f64, deadline: &Deadline) -> Result<bool> {
+fn all_around(nodes: &mut [Placed], cfg: &Config, deadline: &Deadline) -> Result<bool> {
+    let most = cfg.max_dimension;
     use std::f64::consts::{PI, TAU};
     const WIDER: f64 = 1.7;
     let size = |n: &Placed| n.w.hypot(n.h) * 0.5 + n.h * 0.5 + BETWEEN;
@@ -511,5 +512,8 @@ fn all_around(nodes: &mut [Placed], most: f64, deadline: &Deadline) -> Result<bo
         hi - lo
     };
     let room = 400.0f64.min(most / 4.0);
-    Ok(reach(&|n| (n.x, n.w)).max(reach(&|n| (n.y, n.h))) + room <= most)
+    let wide = reach(&|n| (n.x, n.w)) + room;
+    let high = reach(&|n| (n.y, n.h)) + room;
+    // A PNG usually has two pixels for one unit each way.
+    Ok(wide.max(high) <= most && wide * high * 4.0 <= cfg.max_pixels)
 }

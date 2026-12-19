@@ -3940,9 +3940,13 @@ pub struct Embedded(pub Document);
 
 impl Serialize for Embedded {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let text = crate::json::to_json(&self.0);
-        let data: crate::data::Data =
-            serde_json::from_str(&text).map_err(serde::ser::Error::custom)?;
+        let wrong = serde::ser::Error::custom::<serde_json::Error>;
+        let text = crate::json::written(&self.0).map_err(wrong)?;
+        // Iteru wrote this text itself: it is as deep as the diagram, whose
+        // depth is limited, and it may be deeper than the reader likes.
+        let mut reader = serde_json::Deserializer::from_str(&text);
+        reader.disable_recursion_limit();
+        let data = crate::data::Data::deserialize(&mut reader).map_err(wrong)?;
         data.serialize(s)
     }
 }

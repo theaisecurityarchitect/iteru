@@ -55,14 +55,20 @@ struct Pixels {
 /// How many bytes of pictures are kept for the next time they are shown.
 const KEPT: usize = 128 << 20;
 
-/// The pixels of a picture, or why there are none.
-pub(crate) fn read_picture(p: &Picture, max_pixels: u64) -> Result<Vec<u8>> {
-    if u64::from(p.width()) * u64::from(p.height()) > max_pixels {
+/// Whether a picture has no more pixels than are allowed.
+pub(crate) fn check_pixels(p: &Picture, most: u64) -> Result<()> {
+    if u64::from(p.width()) * u64::from(p.height()) > most {
         return Err(Error::limit(
-            "the number of pixels of a picture in a PNG",
-            max_pixels,
+            "the number of pixels of a picture in a diagram",
+            most,
         ));
     }
+    Ok(())
+}
+
+/// The pixels of a picture, or why there are none.
+pub(crate) fn read_picture(p: &Picture, max_pixels: u64) -> Result<Vec<u8>> {
+    check_pixels(p, max_pixels)?;
     p.pixels(max_pixels).ok_or_else(|| {
         Error::Output(format!(
             "a picture of {} by {} pixels cannot be read: its file is damaged",

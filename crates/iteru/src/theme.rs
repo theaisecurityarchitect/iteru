@@ -937,6 +937,8 @@ pub struct Config {
     pub grid: Option<Grid>,
     /// The largest width or height a picture may have.
     pub max_dimension: f64,
+    /// The most pixels a picture may have.
+    pub max_pixels: f64,
     /// All settings as they were given.
     pub all: Map<String, Value>,
 }
@@ -1056,6 +1058,7 @@ impl Config {
             padding: num(flow, "diagramPadding", 8.0, 0.0, 500.0),
             node_spacing: num(flow, "nodeSpacing", 50.0, 1.0, 1000.0),
             max_dimension: crate::limits::Limits::default().max_dimension,
+            max_pixels: crate::limits::Limits::default().max_pixels as f64,
             rank_spacing_given: ["flowchart", "usecase", "c4"].iter().any(|k| {
                 let group = map.get(*k).and_then(Value::as_object);
                 group.is_some_and(|g| {

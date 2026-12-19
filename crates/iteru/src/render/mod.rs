@@ -56,6 +56,7 @@ pub fn render(doc: &Document, limits: &Limits) -> Result<Scene> {
 pub(crate) fn render_until(doc: &Document, limits: &Limits, deadline: &Deadline) -> Result<Scene> {
     let mut cfg = Config::from_map(&doc.meta.config);
     cfg.max_dimension = limits.max_dimension;
+    cfg.max_pixels = limits.max_pixels as f64;
     let items = items_of(doc, &cfg, limits, deadline)?;
     let mut scene = Scene::fit(items, cfg.padding);
     if cfg.grid.as_ref().is_some_and(|g| g.leaves_gaps()) {
@@ -96,6 +97,7 @@ pub(crate) fn render_until(doc: &Document, limits: &Limits, deadline: &Deadline)
         picture_bytes(&scene.items),
         limits.max_picture_bytes,
     )?;
+    check_pixels(&scene.items, limits.max_pixels)?;
     // Written so that a size that is not a number is refused too.
     if !(scene.width <= limits.max_dimension && scene.height <= limits.max_dimension) {
         return Err(Error::limit(
@@ -104,6 +106,18 @@ pub(crate) fn render_until(doc: &Document, limits: &Limits, deadline: &Deadline)
         ));
     }
     Ok(scene)
+}
+
+/// A small file can hold a picture that takes whoever opens the result a lot
+/// of memory, in an SVG as well.
+fn check_pixels(items: &[Item], most: u64) -> Result<()> {
+    items.iter().try_for_each(|i| match i {
+        Item::Group(g) => check_pixels(&g.items, most),
+        Item::Shape(s) => {
+            (s.picture.as_ref()).map_or(Ok(()), |p| crate::png::check_pixels(p, most))
+        }
+        Item::Text(_) => Ok(()),
+    })
 }
 
 fn picture_bytes(items: &[Item]) -> usize {

@@ -130,6 +130,13 @@ impl Builder {
         while self.lines.len() > 1 && line_is_blank(&self.lines[0]) {
             self.lines.remove(0);
         }
+        for line in &mut self.lines {
+            if font::misleads(line.iter().map(|s| s.text.as_str())) {
+                for span in line {
+                    span.text = span.text.replace(font::is_direction_mark, "");
+                }
+            }
+        }
         RichText { lines: self.lines }
     }
 }
