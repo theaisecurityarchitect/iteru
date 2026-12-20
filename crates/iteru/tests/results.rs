@@ -42,6 +42,7 @@ const ZENUML: &str = include_str!("fixtures/zenuml.mmd");
 const DATA: &str = include_str!("fixtures/data.mmd");
 const USECASE: &str = include_str!("fixtures/usecase.mmd");
 const C4: &str = include_str!("fixtures/c4.mmd");
+const C4_PLACES: &str = include_str!("fixtures/c4_places.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
 const ALL: &[(&str, &str)] = &[
@@ -66,6 +67,7 @@ const ALL: &[(&str, &str)] = &[
     ("gitgraph", GITGRAPH),
     ("requirement", REQUIREMENT),
     ("c4", C4),
+    ("c4_places", C4_PLACES),
     ("usecase", USECASE),
     ("data", DATA),
     ("zenuml", ZENUML),
@@ -2267,6 +2269,67 @@ fn c4_diagram_shows_what_was_written() {
         assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
         read_png(&scene.to_png(1.0, &limits).unwrap());
     }
+}
+
+#[test]
+fn c4_elements_stand_where_the_diagram_says() {
+    let scene = sound(C4_PLACES, &["Calls", "All day long", "[HTTPS]", "Web shop"]);
+    let at = |name: &str| box_of(&scene, Role::Node, name);
+    let level = |a: &str, b: &str| {
+        let (a, b) = (at(a), at(b));
+        assert!((a.center().y - b.center().y).abs() < 1.0);
+        assert!(a.right() + 30.0 < b.x);
+    };
+    level("web", "api");
+    level("api", "db");
+    level("bank", "buyer");
+    assert!(at("q").y > at("api").bottom());
+
+    // Relations that lead in a circle, to a thing itself, to a frame and
+    // into another frame: nothing overlaps.
+    let odd = sound(
+        "C4Context\nSystem(a)\nSystem(b)\nSystem(c)\nBoundary(f, \"F\") {\nSystem(d)\n}\nRel_R(a, b, \"1\")\nRel_R(b, c, \"2\")\nRel_R(c, a, \"3\")\nRel_L(a, a, \"4\")\nRel_R(a, f, \"5\")\nRel_L(a, d, \"6\")",
+        &["1", "2", "3", "4", "5", "6"],
+    );
+    let boxes = boxes_of(&odd, Role::Node);
+    for (i, a) in boxes.iter().enumerate() {
+        assert!(boxes[..i].iter().all(|b| apart(a.1, b.1)), "{boxes:?}");
+    }
+
+    // Rows of a given length, the boundaries under the elements.
+    let mut src =
+        String::from("C4Context\nBoundary(f, \"F\") {\nSystem(in)\n}\nBoundary(g) {\n}\n");
+    for i in 0..5 {
+        src.push_str(&format!("System(s{i})\n"));
+    }
+    src.push_str(
+        "Rel(s4, s0, \"x\")\nUpdateLayoutConfig($c4ShapeInRow=\"2\", $c4BoundaryInRow=\"1\")",
+    );
+    let rows = sound(&src, &["x"]);
+    let at = |name: &str| box_of(&rows, Role::Node, name);
+    assert!(apart(at("s0"), at("s1")) && (at("s0").y - at("s1").y).abs() < 1.0);
+    assert!(at("s2").y > at("s0").bottom() && at("s4").y > at("s2").bottom());
+    let frame = |name: &str| box_of(&rows, Role::Cluster, name);
+    assert!(frame("f").y > at("s4").bottom() && frame("g").y > frame("f").bottom());
+    let (f, inner) = (frame("f"), at("in"));
+    assert!(f.x < inner.x && f.right() > inner.right() && f.bottom() > inner.bottom());
+
+    // Texts move by what the offset says.
+    let label = |more: &str| {
+        let s = scene_of(&format!(
+            "C4Context\nSystem(a)\nSystem(b)\nRel(a, b, \"text\")\n{more}"
+        ));
+        let (text, a) = (
+            boxes_of(&s, Role::EdgeLabel)[0].1,
+            box_of(&s, Role::Node, "a"),
+        );
+        (text.x - a.x, text.y - a.y)
+    };
+    let (plain, moved) = (
+        label(""),
+        label("UpdateRelStyle(a, b, $offsetX=\"-30\", $offsetY=\"12px\")"),
+    );
+    assert!((plain.0 - moved.0 - 30.0).abs() < 0.1 && (moved.1 - plain.1 - 12.0).abs() < 0.1);
 }
 
 /// Draws a diagram and checks what holds for every kind: the texts are

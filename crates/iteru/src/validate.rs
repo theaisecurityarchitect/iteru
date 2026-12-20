@@ -17,6 +17,8 @@ use crate::model::{
 pub const MAX_ID_CHARS: usize = 256;
 
 /// The most problems that are reported at once.
+/// How far the texts of a relation in a C4 diagram can be moved.
+const MAX_C4_OFFSET: f64 = 2000.0;
 const MAX_PROBLEMS: usize = 20;
 
 /// A field by its key.
@@ -1487,6 +1489,15 @@ impl Checker<'_> {
         Ok(())
     }
 
+    /// Checks the names of the classes of one thing of a C4 diagram.
+    fn c4_classes(&mut self, path: &str, classes: &[String]) -> Result<()> {
+        Limits::check("the number of classes of one thing", classes.len(), 32)?;
+        for (j, class) in classes.iter().enumerate() {
+            self.id(&format!("{path}/classes/{j}"), class);
+        }
+        Ok(())
+    }
+
     fn c4(&mut self, d: &crate::model::C4) -> Result<()> {
         let l = self.limits;
         Limits::check(
@@ -1495,6 +1506,23 @@ impl Checker<'_> {
             l.max_nodes,
         )?;
         Limits::check("the number of relations", d.relations.len(), l.max_edges)?;
+        Limits::check("the number of classes", d.classes.len(), l.max_nodes)?;
+        for (name, st) in &d.classes {
+            self.id(&format!("/classes/{name}"), name);
+            self.style(&format!("/classes/{name}"), st);
+        }
+        for (key, n) in [
+            ("columns", d.columns),
+            ("boundary_columns", d.boundary_columns),
+        ] {
+            if n.is_some_and(|n| !(1..=1000).contains(&n)) {
+                self.problem(
+                    format!("/{key}"),
+                    format!("\"{key}\" is a number from 1 to 1000"),
+                    None,
+                );
+            }
+        }
         let mut names: HashSet<&str> = HashSet::new();
         for (i, e) in d.elements.iter().enumerate() {
             let path = format!("/elements/{i}");
@@ -1510,10 +1538,12 @@ impl Checker<'_> {
                 ("label", &e.label),
                 ("technology", &e.technology),
                 ("description", &e.description),
+                ("icon", &e.icon),
                 ("link", &e.link),
             ] {
                 self.opt_label(&format!("{path}/{key}"), text.as_ref())?;
             }
+            self.c4_classes(&path, &e.classes)?;
             self.style(&format!("{path}/style"), &e.style);
         }
         for (i, b) in d.boundaries.iter().enumerate() {
@@ -1530,10 +1560,12 @@ impl Checker<'_> {
                 ("label", &b.label),
                 ("type", &b.ty),
                 ("description", &b.description),
+                ("icon", &b.icon),
                 ("link", &b.link),
             ] {
                 self.opt_label(&format!("{path}/{key}"), text.as_ref())?;
             }
+            self.c4_classes(&path, &b.classes)?;
             self.style(&format!("{path}/style"), &b.style);
         }
         for (i, r) in d.relations.iter().enumerate() {
@@ -1552,8 +1584,20 @@ impl Checker<'_> {
                 ("label", &r.label),
                 ("technology", &r.technology),
                 ("description", &r.description),
+                ("icon", &r.icon),
+                ("link", &r.link),
             ] {
                 self.opt_label(&format!("{path}/{key}"), text.as_ref())?;
+            }
+            self.c4_classes(&path, &r.classes)?;
+            if r.offset
+                .is_some_and(|o| !o.iter().all(|v| v.abs() <= MAX_C4_OFFSET))
+            {
+                self.problem(
+                    format!("{path}/offset"),
+                    format!("an offset is two numbers from -{MAX_C4_OFFSET} to {MAX_C4_OFFSET}"),
+                    Some("write it like [10, -20]: to the right and down".into()),
+                );
             }
             self.style(&format!("{path}/style"), &r.style);
         }

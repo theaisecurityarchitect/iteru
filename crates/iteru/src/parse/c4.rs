@@ -60,10 +60,18 @@ const CALLS: &[&str] = &[
     "UpdateRelStyle",
     "UpdateBoundaryStyle",
     "UpdateLayoutConfig",
+    "AddElementTag",
+    "AddPersonTag",
+    "AddSystemTag",
+    "AddContainerTag",
+    "AddComponentTag",
+    "AddNodeTag",
+    "AddBoundaryTag",
+    "AddRelTag",
 ];
 
 /// The arguments that can be given by name. Those Iteru has no use for, such
-/// as `sprite`, are read and left out.
+/// as `shadowing`, are read and left out.
 const NAMES: &[&str] = &[
     "label",
     "techn",
@@ -123,10 +131,14 @@ fn arguments(text: &str) -> std::result::Result<(Args<'_>, &str), &'static str> 
     };
     let mut start = 0;
     let mut quoted = false;
+    // Values such as `DashedLine()` have brackets of their own.
+    let mut inner = 0usize;
     for (i, ch) in text.char_indices() {
         match ch {
             '"' => quoted = !quoted,
-            ',' | ')' if !quoted => {
+            '(' if !quoted => inner += 1,
+            ')' if !quoted && inner > 0 => inner -= 1,
+            ',' | ')' if !quoted && inner == 0 => {
                 let part = text[start..i].trim();
                 start = i + 1;
                 if args.plain.len() + args.named.len() >= 32 {
@@ -153,6 +165,10 @@ fn arguments(text: &str) -> std::result::Result<(Args<'_>, &str), &'static str> 
     })
 }
 
+/// The colours of things with an area, and of lines, in their order.
+const AREA: [Option<&str>; 3] = [Some("bgColor"), Some("fontColor"), Some("borderColor")];
+const LINE: [Option<&str>; 3] = [None, Some("textColor"), Some("lineColor")];
+
 /// What the name of a call says about an element.
 fn element_kind(call: &str) -> Option<(C4Type, C4Shape, bool)> {
     let (base, external) = match call.strip_suffix("_Ext") {
@@ -176,35 +192,84 @@ fn element_kind(call: &str) -> Option<(C4Type, C4Shape, bool)> {
     Some((ty, shape, external))
 }
 
-/// The colours of an `Update...Style` call as a style, or the text that is
-/// not a colour.
-fn colours(
-    fill: Option<String>,
-    text: Option<String>,
-    line: Option<String>,
-) -> std::result::Result<Style, String> {
-    let read = |c: Option<String>| match c {
-        Some(c) => Color::parse(&c).map(Some).ok_or(c),
-        None => Ok(None),
+/// What a call says about colours and lines, as a style, or what is wrong
+/// with it. `first` is the place of the first of the colours in `names`: of
+/// the area, the text and the line.
+fn style_of(
+    args: &Args<'_>,
+    names: [Option<&str>; 3],
+    first: usize,
+    line: &str,
+) -> std::result::Result<Style, (String, &'static str)> {
+    let mut place = first;
+    let mut colour = |name: Option<&str>| {
+        let Some(name) = name else { return Ok(None) };
+        place += 1;
+        match args.get(name, place - 1) {
+            Some(c) => match Color::parse(&c) {
+                Some(c) => Ok(Some(c)),
+                None => Err((
+                    format!("\"{}\" is not a colour", excerpt(&c)),
+                    "write a name such as red, or #rrggbb",
+                )),
+            },
+            None => Ok(None),
+        }
     };
+    let (fill, color, paint) = (colour(names[0])?, colour(names[1])?, colour(names[2])?);
+    let mut thickness = None;
+    if let Some(t) = args.get(&format!("{line}Thickness"), usize::MAX) {
+        let n = t.trim().trim_end_matches("px").parse::<f64>().ok();
+        thickness = n.filter(|n| (0.0..=100.0).contains(n));
+        if thickness.is_none() {
+            return Err((
+                format!("\"{}\" is not a thickness", excerpt(&t)),
+                "write a number from 0 to 100",
+            ));
+        }
+    }
+    let mut dash = None;
+    if let Some(t) = args.get(&format!("{line}Style"), usize::MAX) {
+        match t.trim().trim_end_matches("()").to_lowercase().as_str() {
+            "dashedline" | "dashed" => dash = Some(vec![7.0, 5.0]),
+            "dottedline" | "dotted" => dash = Some(vec![2.0, 4.0]),
+            "solidline" | "solid" => dash = Some(Vec::new()),
+            "boldline" | "bold" => thickness = thickness.or(Some(3.0)),
+            _ => {
+                return Err((
+                    format!("\"{}\" is not a kind of line", excerpt(&t)),
+                    "one of SolidLine(), DashedLine(), DottedLine(), BoldLine()",
+                ));
+            }
+        }
+    }
+    let stroke =
+        (paint.is_some() || thickness.is_some() || dash.is_some()).then_some(StrokeParts {
+            paint,
+            thickness,
+            dash,
+        });
     Ok(Style {
-        fill: read(fill)?,
-        color: read(text)?,
-        stroke: read(line)?.map(|paint| StrokeParts {
-            paint: Some(paint),
-            ..StrokeParts::default()
-        }),
+        fill,
+        color,
+        stroke,
         ..Style::default()
     })
 }
 
-fn no_colour<T>(c: &mut Cursor<'_>, at: usize, text: &str) -> Result<T> {
-    fail(
-        c,
-        at,
-        format!("\"{}\" is not a colour", excerpt(text)),
-        "write a name such as red, or #rrggbb",
-    )
+/// The classes that tags, joined by `+`, name.
+fn tags(text: Option<String>) -> Vec<String> {
+    let text = text.unwrap_or_default();
+    let list = text.split('+').map(str::trim).filter(|t| !t.is_empty());
+    list.take(33).map(str::to_string).collect()
+}
+
+/// The name of the icon a sprite stands for, without its size and colour.
+fn sprite(text: Option<String>) -> Option<String> {
+    let text = text?;
+    let name = text.split([',', '{']).next()?.trim();
+    let name = name.trim_start_matches('&');
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 #[derive(Clone, Copy)]
@@ -338,7 +403,9 @@ pub(super) fn parse(
                     args.get("techn", usize::MAX)
                 },
                 description: args.get("descr", if made_with { 3 } else { 2 }),
+                icon: sprite(args.get("sprite", if made_with { 4 } else { 3 })),
                 link: args.get("link", if made_with { 6 } else { 5 }),
+                classes: tags(args.get("tags", if made_with { 5 } else { 4 })),
                 style: Style::default(),
             });
             continue;
@@ -367,6 +434,12 @@ pub(super) fn parse(
                 d.boundaries[*b].members.push(id.to_string());
             }
             marks.at(format!("/boundaries/{}", d.boundaries.len()), at);
+            // Where the link stands, behind the tags.
+            let behind = match call {
+                _ if deployment => 6,
+                "Boundary" => 4,
+                _ => 3,
+            };
             waiting = Some((d.boundaries.len(), at));
             d.boundaries.push(C4Boundary {
                 id: id.to_string(),
@@ -374,15 +447,10 @@ pub(super) fn parse(
                 ty,
                 deployment,
                 description: args.get("descr", if deployment { 3 } else { usize::MAX }),
-                link: args.get(
-                    "link",
-                    match call {
-                        _ if deployment => 6,
-                        "Boundary" => 4,
-                        _ => 3,
-                    },
-                ),
+                icon: sprite(args.get("sprite", if deployment { 4 } else { usize::MAX })),
+                link: args.get("link", behind),
                 members: Vec::new(),
+                classes: tags(args.get("tags", behind - 1)),
                 style: Style::default(),
             });
             continue;
@@ -413,11 +481,16 @@ pub(super) fn parse(
                 technology: args.get("techn", skip + 3),
                 description: args.get("descr", skip + 4),
                 both_ways: call == "BiRel",
-                towards: if back || matches!(call, "Rel_U" | "Rel_Up") {
-                    C4Towards::Back
-                } else {
-                    C4Towards::Any
+                icon: sprite(args.get("sprite", skip + 5)),
+                link: args.get("link", skip + 7),
+                towards: match call {
+                    "Rel_Back" | "Rel_U" | "Rel_Up" => C4Towards::Back,
+                    "Rel_L" | "Rel_Left" => C4Towards::Left,
+                    "Rel_R" | "Rel_Right" => C4Towards::Right,
+                    _ => C4Towards::Any,
                 },
+                offset: None,
+                classes: tags(args.get("tags", skip + 6)),
                 style: Style::default(),
             });
             continue;
@@ -427,14 +500,9 @@ pub(super) fn parse(
                 let Some(id) = need(0) else {
                     return fail(c, at, format!("{call} needs a name"), HINT);
                 };
-                let style = colours(
-                    args.get("bgColor", 1),
-                    args.get("fontColor", 2),
-                    args.get("borderColor", 3),
-                );
-                let style = match style {
+                let style = match style_of(&args, AREA, 1, "border") {
                     Ok(s) => s,
-                    Err(t) => return no_colour(c, at, &t),
+                    Err((m, hint)) => return fail(c, at, m, hint),
                 };
                 match known.get(id) {
                     Some(At::Element(i)) => d.elements[*i].style.apply(&style),
@@ -455,11 +523,22 @@ pub(super) fn parse(
                 let (Some(from), Some(to)) = (need(0), need(1)) else {
                     return fail(c, at, format!("{call} needs two names"), HINT);
                 };
-                let style = colours(None, args.get("textColor", 2), args.get("lineColor", 3));
-                let style = match style {
+                let style = match style_of(&args, LINE, 2, "line") {
                     Ok(s) => s,
-                    Err(t) => return no_colour(c, at, &t),
+                    Err((m, hint)) => return fail(c, at, m, hint),
                 };
+                let mut offset = None;
+                for (i, name) in ["offsetX", "offsetY"].into_iter().enumerate() {
+                    let Some(t) = args.get(name, 4 + i) else {
+                        continue;
+                    };
+                    let n = t.trim().trim_end_matches("px").parse::<f64>().ok();
+                    let Some(n) = n.filter(|n| n.is_finite()) else {
+                        let m = format!("\"{}\" is not a number", excerpt(&t));
+                        return fail(c, at, m, "write it like $offsetX=\"-40\"");
+                    };
+                    offset.get_or_insert([0.0; 2])[i] = n;
+                }
                 let mut found = false;
                 for (r, _) in d
                     .relations
@@ -468,6 +547,7 @@ pub(super) fn parse(
                     .filter(|(_, (a, b))| a == from && b == to)
                 {
                     r.style.apply(&style);
+                    r.offset = offset.or(r.offset);
                     found = true;
                 }
                 if !found {
@@ -483,8 +563,39 @@ pub(super) fn parse(
                     );
                 }
             }
-            // How many things stand in a row is up to the layout.
-            "UpdateLayoutConfig" => {}
+            "UpdateLayoutConfig" => {
+                for (name, place, slot) in [
+                    ("c4ShapeInRow", 0, &mut d.columns),
+                    ("c4BoundaryInRow", 1, &mut d.boundary_columns),
+                ] {
+                    let Some(t) = args.get(name, place) else {
+                        continue;
+                    };
+                    let n = t.trim().parse::<u32>().ok();
+                    let Some(n) = n.filter(|n| (1..=1000).contains(n)) else {
+                        let m = format!("\"{}\" is not a number from 1 to 1000", excerpt(&t));
+                        return fail(c, at, m, "write it like $c4ShapeInRow=\"3\"");
+                    };
+                    *slot = Some(n);
+                }
+            }
+            _ if CALLS.contains(&call) => {
+                // What is left are the calls that describe a tag.
+                let Some(name) = need(0) else {
+                    return fail(c, at, format!("{call} needs a name"), HINT);
+                };
+                let style = if call == "AddRelTag" {
+                    style_of(&args, LINE, 1, "line")
+                } else {
+                    style_of(&args, AREA, 1, "border")
+                };
+                let style = match style {
+                    Ok(s) => s,
+                    Err((m, hint)) => return fail(c, at, m, hint),
+                };
+                Limits::check("the number of classes", d.classes.len(), limits.max_nodes)?;
+                d.classes.entry(name.to_string()).or_default().apply(&style);
+            }
             _ => return unknown(c, at, call),
         }
     }

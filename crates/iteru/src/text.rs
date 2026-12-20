@@ -33,6 +33,17 @@ pub struct Span {
     pub icon: bool,
 }
 
+impl Span {
+    /// An icon, by its name.
+    pub fn of_icon(name: &str) -> Self {
+        Self {
+            text: name.to_string(),
+            icon: true,
+            ..Self::default()
+        }
+    }
+}
+
 /// A label after its markup has been read: lines made of spans.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RichText {
@@ -96,11 +107,7 @@ impl Builder {
 
     fn icon(&mut self, name: &str) {
         let line = self.lines.last_mut().expect("there is always a line");
-        line.push(Span {
-            text: name.to_string(),
-            icon: true,
-            ..Span::default()
-        });
+        line.push(Span::of_icon(name));
     }
 
     fn formula(&mut self, source: String) {

@@ -367,11 +367,16 @@ impl Grid {
     }
 
     /// The courses of lines around nodes that have their places already.
-    pub(crate) fn around(g: &Graph, nodes: &[Rect], deadline: &Deadline) -> Result<Vec<Route>> {
+    /// Also counts the texts that lie on something, as [`Grid::attempt`] does.
+    pub(crate) fn around(
+        g: &Graph,
+        nodes: &[Rect],
+        deadline: &Deadline,
+    ) -> Result<(Vec<Route>, usize)> {
         let plain = Map::from_iter([("layout".to_string(), Value::from("grid"))]);
         match Self::from_map(&plain) {
-            Some(grid) => Ok(grid.routes(g, nodes, &parents(g), deadline)?.0),
-            None => Ok(Vec::new()),
+            Some(grid) => grid.routes(g, nodes, &parents(g), deadline),
+            None => Ok((Vec::new(), 0)),
         }
     }
 

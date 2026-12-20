@@ -2516,8 +2516,41 @@ fn c4_diagrams_keep_to_the_limits() {
             r#""elements":[{"id":"a","type":"system"}],"boundaries":[{"id":"b","members":["a"]}],"relations":[{"from":"a","to":"b"}]"#,
             "/relations/0",
         ),
+        (r#""columns":0"#, "/columns"),
+        (r#""boundary_columns":4000000000"#, "/boundary_columns"),
+        (r#""classes":{"":{}}"#, "must not be empty"),
+        (
+            r#""elements":[{"id":"a","type":"system"}],"relations":[{"from":"a","to":"a","offset":[0,1e300]}]"#,
+            "/relations/0/offset",
+        ),
     ] {
         refused(&format!(r#"{{"iteru":1,"kind":"c4",{body}}}"#), word);
+    }
+
+    for (line, word) in [
+        ("UpdateLayoutConfig($c4ShapeInRow=\"0\")", "1 to 1000"),
+        ("UpdateLayoutConfig($c4BoundaryInRow=\"x\")", "1 to 1000"),
+        ("UpdateRelStyle(a, a, $offsetX=\"NaN\")", "not a number"),
+        ("UpdateRelStyle(a, a, $offsetY=\"9999\")", "offset"),
+        ("UpdateRelStyle(a, a, $lineStyle=Wavy())", "kind of line"),
+        ("AddRelTag(\"t\", $lineThickness=\"-1\")", "thickness"),
+        ("AddElementTag(\"t\", $bgColor=\"nocolor\")", "not a colour"),
+        ("AddElementTag()", "needs a name"),
+        ("System(b, \"B\", $sprite=x(y)", "not closed"),
+    ] {
+        refused(&format!("C4Context\nSystem(a)\nRel(a, a)\n{line}"), word);
+    }
+
+    // Long rows, and many of them.
+    for end in ["", "UpdateLayoutConfig($c4ShapeInRow=\"1000\")"] {
+        let mut src = String::from("C4Container\n");
+        for i in 0..400 {
+            src.push_str(&format!("System(c{i})\n"));
+            if i > 0 {
+                src.push_str(&format!("Rel_R(c{}, c{i}, \"x\")\n", i / 2));
+            }
+        }
+        let _ = survive(&(src + end), &limits);
     }
 
     let mut src = String::from("C4Container\n");

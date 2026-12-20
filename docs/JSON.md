@@ -1163,17 +1163,30 @@ placed in rows and columns instead of by the direction of its lines:
   cylinder). `external` says that it is not part of what the diagram is
   about and makes it grey. `label`, `technology` and `description` are its
   texts, `link` is kept as data, `style` is as in a flowchart.
+  An `icon` stands above the texts; its name is one of the
+  [icons](#icons-and-pictures). Boundaries and relations may have one too,
+  before their text.
+- `classes` holds styles by name. Elements, boundaries and relations name
+  those they take in a `classes` of their own; their `style` wins.
 - A boundary is a dashed frame around its `members`, which are elements or
   other boundaries. Its `type` is any text and stands in brackets. With
   `"deployment": true` it is a node that things run on, with a solid frame.
 - Elements without relations, and parts that no relation joins, stand in
   several rows where there is room, so that the picture does not get wide.
 - A relation runs `from` one thing `to` another, boundaries included, and may
-  have a `label` and a `technology`. `both_ways` gives it two heads.
-  `"towards": "back"` places its end before its start. Its `description` is
-  kept but not drawn. In its `style`, `color` is for the text and `stroke`
+  have a `label`, a `technology` and a `description`, which stand under one
+  another, and a `link`, which is kept as data. `both_ways` gives it two heads.
+  `"towards": "back"` places its end before its start, `"left"` and `"right"`
+  beside it. Only elements of the same boundary can stand side by side like
+  this; between others `left` and `right` change nothing. `offset` moves the
+  texts, `[10, -20]` to the right and up. In its `style`, `color` is for the text and `stroke`
   for the line.
 - `direction` is `TB` unless it says otherwise.
+- With `columns` or `boundary_columns` everything stands in rows in the order
+  it is written in: in each boundary first its elements, `columns` (4) in a
+  row, then the boundaries in it, `boundary_columns` (2) in a row. The
+  relations then place nothing. On a [grid](#on-a-grid) its places count, and
+  neither these numbers nor `left` and `right`.
 - The settings in the group `c4` are `width` (216, where texts are broken),
   `c4ShapeMargin` (50, between things side by side), `c4BoundaryMargin` (60,
   between rows) and the colours such as `person_bg_color`,
@@ -1183,10 +1196,15 @@ placed in rows and columns instead of by the direction of its lines:
   `Person`, `System`, `Container` and `Component` with `Db`, `Queue` and
   `_Ext` behind them, the boundaries and `Deployment_Node` with `{ ... }`,
   `Rel`, `BiRel`, `Rel_Back`, `UpdateElementStyle`, `UpdateBoundaryStyle`
-  and `UpdateRelStyle`. The layout finds its own places: `Rel_U` and
-  `Rel_Back` put the end above the start, but `Rel_L`, `Rel_R`, `Rel_D`,
-  the offsets of `UpdateRelStyle` and `UpdateLayoutConfig` change nothing.
-  Sprites and tags are left out.
+  and `UpdateRelStyle` with its offsets. `Rel_U` and `Rel_Back` put the end
+  above the start, `Rel_L` and `Rel_R` beside it, and `Rel_D` is the same as
+  `Rel`. `UpdateLayoutConfig` gives `columns` and `boundary_columns`. A
+  `$sprite` is the name of an icon. `$tags="a+b"` names classes, which
+  `AddElementTag`, `AddBoundaryTag` and `AddRelTag` describe with the same
+  colours as the calls above and with `$borderStyle` or `$lineStyle`
+  (`SolidLine()`, `DashedLine()`, `DottedLine()`, `BoldLine()`) and
+  `$borderThickness` or `$lineThickness`. Shadows, other outlines
+  (`$shape`) and texts for a legend are read and not used.
 
 ## Block diagram
 

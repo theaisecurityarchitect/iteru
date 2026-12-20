@@ -613,7 +613,7 @@ impl Canvas<'_> {
         let mut out = vec![Route::default(); d.edges.len()];
         for (i, r) in of
             .into_iter()
-            .zip(grid::Grid::around(&g, &self.boxes, deadline)?)
+            .zip(grid::Grid::around(&g, &self.boxes, deadline)?.0)
         {
             out[i] = r;
         }

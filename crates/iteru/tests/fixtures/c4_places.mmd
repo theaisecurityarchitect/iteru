@@ -1,0 +1,19 @@
+C4Container
+ title Shop
+ AddElementTag("new", $bgColor="darkgreen", $fontColor="white", $borderColor="black", $borderStyle=DashedLine())
+ AddRelTag("async", $textColor="purple", $lineColor="purple", $lineStyle=DashedLine())
+ Person(buyer, "Buyer", "Orders goods")
+ System_Boundary(shop, "Shop", $tags="x") {
+  Container(web, "Web shop", "Rust", "Shows the goods", $sprite="cart", $tags="new")
+  Container(api, "API", "Rust", "Takes orders", $sprite="server")
+  ContainerDb(db, "Orders", "Postgres", "Keeps them")
+  ContainerQueue(q, "Events", "NATS")
+ }
+ System_Ext(bank, "Bank", $sprite="bank")
+ Rel(buyer, web, "Orders", "HTTPS", "All day long", $sprite="globe")
+ Rel_R(web, api, "Calls", "JSON")
+ Rel_R(api, db, "Stores")
+ Rel_D(api, q, "Tells", "", $tags="async")
+ Rel_L(buyer, bank, "Pays at")
+ Rel(api, bank, "Collects the money")
+ UpdateRelStyle(api, bank, $offsetX="40", $offsetY="10")

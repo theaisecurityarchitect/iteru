@@ -1,6 +1,6 @@
 //! Draws C4 diagrams.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde_json::{Map, Value};
 
@@ -11,12 +11,16 @@ use super::draw::{
 use super::flowchart::{cylinder_ry, dir_of, draw_node, node_size};
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
-use crate::layout::layered::{self, Graph};
+use crate::icons;
+use crate::layout::grid::Grid;
+use crate::layout::layered::{self, Graph, Placed, loop_step, parents};
 use crate::limits::{Deadline, Limits};
-use crate::model::{C4, C4Element, C4Level, C4Shape, C4Towards, C4Type, Direction, NodeShape};
+use crate::model::{
+    C4, C4Element, C4Level, C4Shape, C4Towards, C4Type, Direction, NodeShape, Style,
+};
 use crate::scene::{Anchor, Geom, Group, Item, PathBuilder, Role, Shape, Stroke};
-use crate::text::{RichText, TextBlock, TextStyle};
-use crate::theme::{Config, num};
+use crate::text::{RichText, Span, TextBlock, TextStyle};
+use crate::theme::{Config, Curve, num};
 
 const PAD: f64 = 14.0;
 /// The size of the figure of a person.
@@ -83,6 +87,8 @@ fn figure(top: Point, ink: Color, out: &mut Vec<Item>) {
 struct Card {
     look: Look,
     blocks: Vec<TextBlock>,
+    /// The icon above the texts, or the figure of a person.
+    icon: Option<icons::Ready>,
     person: bool,
     shape: NodeShape,
 }
@@ -93,6 +99,317 @@ fn stack(blocks: &[TextBlock], mid: f64, mut y: f64, out: &mut Vec<Item>) {
         b.draw(out, Point::new(mid, y), Anchor::Middle);
         y += b.height;
     }
+}
+
+/// A text with an icon in front of it, if there is one.
+fn with_icon(icon: Option<&String>, text: &str) -> RichText {
+    let mut t = RichText::parse(text, false);
+    if let Some(name) = icon {
+        if t.lines.is_empty() {
+            t.lines.push(Vec::new());
+        }
+        if !text.trim().is_empty() {
+            let space = Span {
+                text: " ".into(),
+                ..Span::default()
+            };
+            t.lines[0].insert(0, space);
+        }
+        t.lines[0].insert(0, Span::of_icon(name));
+    }
+    t
+}
+
+/// The style of one thing: what its classes say, then what it says itself.
+fn styled(d: &C4, classes: &[String], own: &Style) -> Style {
+    let mut style = Style::default();
+    for class in classes.iter().filter_map(|c| d.classes.get(c)) {
+        style.apply(class);
+    }
+    style.apply(own);
+    style
+}
+
+/// The elements that stand side by side because a relation says that one is
+/// on the left or the right of the other. Each list runs from left to right.
+/// Only elements of the same boundary can stand like this.
+fn side_by_side(d: &C4, g: &Graph, index: &HashMap<&str, usize>) -> Vec<Vec<usize>> {
+    let n = d.elements.len();
+    let mut after: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut near: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut before = vec![0usize; n];
+    for r in &d.relations {
+        let (a, b) = match r.towards {
+            C4Towards::Right => (&r.from, &r.to),
+            C4Towards::Left => (&r.to, &r.from),
+            C4Towards::Any | C4Towards::Back => continue,
+        };
+        let (Some(&a), Some(&b)) = (index.get(a.as_str()), index.get(b.as_str())) else {
+            continue;
+        };
+        if a == b || a >= n || b >= n || g.nodes[a].parent != g.nodes[b].parent {
+            continue;
+        }
+        after[a].push(b);
+        before[b] += 1;
+        near[a].push(b);
+        near[b].push(a);
+    }
+    let mut rows = Vec::new();
+    let mut seen = vec![false; n];
+    for first in 0..n {
+        if seen[first] || near[first].is_empty() {
+            continue;
+        }
+        seen[first] = true;
+        let mut left = BTreeSet::from([first]);
+        let mut todo = vec![first];
+        while let Some(i) = todo.pop() {
+            for &k in &near[i] {
+                if !seen[k] {
+                    seen[k] = true;
+                    left.insert(k);
+                    todo.push(k);
+                }
+            }
+        }
+        // Those with nothing on their left come first. Where the relations
+        // lead in a circle the first one written does.
+        let mut ready: BTreeSet<usize> = left.iter().copied().filter(|&i| before[i] == 0).collect();
+        let mut row = Vec::with_capacity(left.len());
+        while let Some(i) = ready.pop_first().or_else(|| left.first().copied()) {
+            left.remove(&i);
+            row.push(i);
+            for &k in &after[i] {
+                before[k] = before[k].saturating_sub(1);
+                if before[k] == 0 && left.contains(&k) {
+                    ready.insert(k);
+                }
+            }
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+/// Lays the graph out with each list of `rows` as one piece, and then puts
+/// the elements of the list side by side in it.
+fn with_rows(
+    g: &Graph,
+    rows: &[Vec<usize>],
+    more: f64,
+    cfg: &Config,
+    deadline: &Deadline,
+) -> Result<Vec<Rect>> {
+    let mut row_of = vec![None; g.nodes.len()];
+    for (k, row) in rows.iter().enumerate() {
+        for (at, &i) in row.iter().enumerate() {
+            row_of[i] = Some((k, at));
+        }
+    }
+    // The room between neighbours: for the texts between them, and for the
+    // ways of the left one back to itself.
+    let mut gaps: Vec<Vec<f64>> = (rows.iter())
+        .map(|row| vec![g.node_sep * more; row.len()])
+        .collect();
+    for e in &g.edges {
+        let (Some(Some((k, a))), Some(Some((l, b)))) = (row_of.get(e.from), row_of.get(e.to))
+        else {
+            continue;
+        };
+        if k == l && a.abs_diff(*b) == 1 {
+            let gap = &mut gaps[*k][*a.min(b)];
+            *gap = gap.max(more * (e.label_w + 44.0));
+        }
+    }
+    for e in g.edges.iter().filter(|e| e.from == e.to) {
+        if let Some(Some((k, a))) = row_of.get(e.from) {
+            gaps[*k][*a] += loop_step(e.label_w);
+        }
+    }
+    let wide = |k: usize| -> f64 {
+        let all: f64 = rows[k]
+            .iter()
+            .zip(&gaps[k])
+            .map(|(&i, gap)| g.nodes[i].w + gap)
+            .sum();
+        all - gaps[k].last().map_or(0.0, |gap| *gap)
+    };
+    let mut new = vec![usize::MAX; g.nodes.len()];
+    let mut small = Graph {
+        nodes: Vec::with_capacity(g.nodes.len()),
+        edges: Vec::with_capacity(g.edges.len()),
+        rank_sep: g.rank_sep * more,
+        ..g.clone()
+    };
+    for (i, node) in g.nodes.iter().enumerate() {
+        let mut node = node.clone();
+        if let Some((k, at)) = row_of[i] {
+            if at > 0 {
+                continue;
+            }
+            node.w = wide(k);
+            node.h = rows[k].iter().map(|&i| g.nodes[i].h).fold(0.0, f64::max);
+        }
+        new[i] = small.nodes.len();
+        small.nodes.push(node);
+    }
+    for i in 0..g.nodes.len() {
+        if let Some((k, at)) = row_of[i]
+            && at > 0
+        {
+            new[i] = new[rows[k][0]];
+        }
+    }
+    for node in &mut small.nodes {
+        node.parent = node.parent.map(|p| new[p]);
+    }
+    for e in &g.edges {
+        let mut e = e.clone();
+        let inside = matches!((row_of[e.from], row_of[e.to]), (Some(a), Some(b)) if a.0 == b.0);
+        if !inside {
+            (e.from, e.to) = (new[e.from], new[e.to]);
+            small.edges.push(e);
+        }
+    }
+    let placed = cfg.place(&small, &[], deadline)?;
+    Ok((0..g.nodes.len())
+        .map(|i| {
+            let whole = placed.nodes[new[i]];
+            let Some((k, at)) = row_of[i] else {
+                return whole;
+            };
+            let x: f64 = (rows[k].iter().zip(&gaps[k]).take(at))
+                .map(|(&i, gap)| g.nodes[i].w + gap)
+                .sum();
+            let (w, h) = (g.nodes[i].w, g.nodes[i].h);
+            Rect::new(whole.x + x, whole.y + (whole.h - h) / 2.0, w, h)
+        })
+        .collect())
+}
+
+/// Puts everything in rows in its order: in each boundary first the elements,
+/// `columns` in a row, and under them the boundaries in it.
+fn in_rows(
+    g: &Graph,
+    columns: (usize, usize),
+    more: f64,
+    deadline: &Deadline,
+) -> Result<Vec<Rect>> {
+    let n = g.nodes.len();
+    let parent = parents(g);
+    let mut inside: Vec<[Vec<usize>; 2]> = vec![Default::default(); n + 1];
+    for i in 0..n {
+        inside[parent[i].unwrap_or(n)][usize::from(g.nodes[i].cluster)].push(i);
+    }
+    let mut order = vec![n];
+    let mut at = 0;
+    while at < order.len() {
+        order.extend(&inside[order[at]][1]);
+        at += 1;
+    }
+    let widest = g.edges.iter().map(|e| e.label_w).fold(0.0, f64::max);
+    let gap = more * (widest + 32.0).clamp(g.node_sep, g.node_sep.max(260.0));
+    let (down, pad) = (more * g.rank_sep, more * g.cluster_pad);
+    let mut size: Vec<(f64, f64)> = g.nodes.iter().map(|d| (d.w, d.h)).collect();
+    size.push((0.0, 0.0));
+    let mut offset = vec![Point::default(); n];
+    for &group in order.iter().rev() {
+        deadline.check()?;
+        let rows: Vec<&[usize]> = (inside[group][0].chunks(columns.0))
+            .chain(inside[group][1].chunks(columns.1))
+            .collect();
+        let wide = |row: &[usize]| {
+            row.iter().map(|&i| size[i].0).sum::<f64>() + gap * (row.len() - 1) as f64
+        };
+        let mut w = rows.iter().map(|r| wide(r)).fold(0.0, f64::max);
+        let mut y = 0.0;
+        if group < n {
+            let node = &g.nodes[group];
+            w = w.max(node.title_w + 16.0).max(40.0);
+            y = (6.0 + node.title_h + 14.0).max(pad);
+            w += 2.0 * pad;
+        }
+        for row in &rows {
+            let high = row.iter().map(|&i| size[i].1).fold(0.0, f64::max);
+            let mut x = (w - wide(row)) / 2.0;
+            for &i in *row {
+                // Boundaries of one row begin at the same height.
+                let spare = if g.nodes[i].cluster {
+                    0.0
+                } else {
+                    high - size[i].1
+                };
+                offset[i] = Point::new(x, y + spare / 2.0);
+                x += size[i].0 + gap;
+            }
+            y += high + down;
+        }
+        if !rows.is_empty() {
+            y -= down;
+        }
+        size[group] = (w, if group < n { y + pad } else { y });
+    }
+    let mut out = vec![Rect::default(); n];
+    for &group in &order {
+        let from = out
+            .get(group)
+            .map_or(Point::default(), |r| Point::new(r.x, r.y));
+        for &i in inside[group].iter().flatten() {
+            let at = Point::new(from.x + offset[i].x, from.y + offset[i].y);
+            out[i] = Rect::new(at.x, at.y, size[i].0, size[i].1);
+        }
+    }
+    Ok(out)
+}
+
+/// Finds a place for everything, and how the lines bend.
+fn arrange(
+    d: &C4,
+    g: &Graph,
+    index: &HashMap<&str, usize>,
+    cfg: &Config,
+    deadline: &Deadline,
+) -> Result<(Placed, Curve)> {
+    let in_order = d.columns.is_some() || d.boundary_columns.is_some();
+    let rows = if in_order || cfg.grid.is_some() {
+        Vec::new()
+    } else {
+        side_by_side(d, g, index)
+    };
+    if cfg.grid.is_some() || !in_order && rows.is_empty() {
+        return Ok((cfg.place(g, &[index], deadline)?, cfg.line_curve()));
+    }
+    let columns = |n: Option<u32>, usual: u32| n.unwrap_or(usual).max(1) as usize;
+    let columns = (columns(d.columns, 4), columns(d.boundary_columns, 2));
+    // The lines go around what has its place. With more room fewer texts lie
+    // on something.
+    let mut best: Option<(Placed, usize)> = None;
+    for more in [1.0, 1.4, 1.9] {
+        let nodes = if in_order {
+            in_rows(g, columns, more, deadline)?
+        } else {
+            with_rows(g, &rows, more, cfg, deadline)?
+        };
+        let (edges, covered) = Grid::around(g, &nodes, deadline)?;
+        let placed = Placed {
+            width: nodes.iter().map(Rect::right).fold(0.0, f64::max),
+            height: nodes.iter().map(Rect::bottom).fold(0.0, f64::max),
+            nodes,
+            edges,
+        };
+        if best
+            .as_ref()
+            .is_none_or(|b| covered < b.1 && cfg.fits(&placed))
+        {
+            best = Some((placed, covered));
+        }
+        if best.as_ref().is_some_and(|b| b.1 == 0) || g.nodes.len() > 200 {
+            break;
+        }
+    }
+    let placed = best.map(|b| b.0).unwrap_or_default();
+    Ok((placed, Curve::Rounded))
 }
 
 pub(super) fn draw(
@@ -128,13 +445,14 @@ pub(super) fn draw(
     for (i, e) in d.elements.iter().enumerate() {
         deadline.check()?;
         index.insert(&e.id, i);
+        let style = styled(d, &e.classes, &e.style);
         let (fill, line) = colours(e);
         let side = if e.external { "external_" } else { "" };
         let kind = e.ty.as_str();
         let fill = colour(format!("{side}{kind}_bg_color")).unwrap_or(fill);
         let line = colour(format!("{side}{kind}_border_color")).unwrap_or(line);
-        let mut look = Look::new(fill, line, Color::WHITE, size).with(&e.style);
-        if e.style.color.is_none() {
+        let mut look = Look::new(fill, line, Color::WHITE, size).with(&style);
+        if style.color.is_none() {
             look.text = ink_on(look.fill.unwrap_or(theme.background), Color::WHITE);
         }
         let mut ts = TextStyle::new(look.size, look.text);
@@ -168,9 +486,15 @@ pub(super) fn draw(
         if let Some(t) = &e.description {
             blocks.push(lay(t, &ts));
         }
+        let icon = e.icon.as_deref().and_then(icons::find);
         let person = e.ty == C4Type::Person;
+        let high = if person || icon.is_some() {
+            FIGURE
+        } else {
+            0.0
+        };
         let tw = blocks.iter().map(|b| b.width).fold(widest * 0.6, f64::max);
-        let th = blocks.iter().map(|b| b.height).sum::<f64>() + if person { FIGURE } else { 0.0 };
+        let th = blocks.iter().map(|b| b.height).sum::<f64>() + high;
         let shape = match e.shape {
             C4Shape::Db => NodeShape::Cylinder,
             _ if person => NodeShape::Rounded,
@@ -189,6 +513,7 @@ pub(super) fn draw(
         cards.push(Card {
             look,
             blocks,
+            icon,
             person,
             shape,
         });
@@ -203,13 +528,14 @@ pub(super) fn draw(
         } else {
             theme.line
         };
-        let mut look = Look::new(theme.background, line, theme.text, size).with(&b.style);
-        if b.style.fill.is_none() {
+        let style = styled(d, &b.classes, &b.style);
+        let mut look = Look::new(theme.background, line, theme.text, size).with(&style);
+        if style.fill.is_none() {
             look.fill = None;
         }
         if !b.deployment
             && let Some(s) = &mut look.stroke
-            && s.dash.is_empty()
+            && style.stroke.as_ref().is_none_or(|s| s.dash.is_none())
         {
             s.dash = vec![7.0, 7.0];
         }
@@ -220,7 +546,8 @@ pub(super) fn draw(
         let lay = |t: &str, s: &TextStyle| {
             TextBlock::layout(&RichText::parse(t, false), s, Some(widest * 1.5))
         };
-        let mut blocks = vec![lay(b.label.as_deref().unwrap_or(&b.id), &ts.bold())];
+        let head = with_icon(b.icon.as_ref(), b.label.as_deref().unwrap_or(&b.id));
+        let mut blocks = vec![TextBlock::layout(&head, &ts.bold(), Some(widest * 1.5))];
         if let Some(t) = &b.ty {
             blocks.push(lay(&format!("[{t}]"), &small));
         }
@@ -246,15 +573,16 @@ pub(super) fn draw(
     }
     let mut labels = Vec::with_capacity(d.relations.len());
     for (i, r) in d.relations.iter().enumerate() {
-        let mut ts = TextStyle::new(size * 0.9, r.style.color.unwrap_or(theme.text));
+        let style = styled(d, &r.classes, &r.style);
+        let mut ts = TextStyle::new(size * 0.9, style.color.unwrap_or(theme.text));
         let mut label = r.label.clone().unwrap_or_default();
         if d.level == C4Level::Dynamic {
             label = format!("{}: {label}", i + 1);
         }
         let mut blocks = Vec::new();
-        if !label.trim().is_empty() {
+        if !label.trim().is_empty() || r.icon.is_some() {
             blocks.push(TextBlock::layout(
-                &RichText::parse(&label, false),
+                &with_icon(r.icon.as_ref(), &label),
                 &ts,
                 Some(widest),
             ));
@@ -263,6 +591,15 @@ pub(super) fn draw(
             ts.italic = true;
             blocks.push(TextBlock::layout(
                 &RichText::parse(&format!("[{t}]"), false),
+                &ts,
+                Some(widest),
+            ));
+        }
+        if let Some(t) = &r.description {
+            ts.italic = false;
+            ts.size *= 0.88;
+            blocks.push(TextBlock::layout(
+                &RichText::parse(t, false),
                 &ts,
                 Some(widest),
             ));
@@ -285,9 +622,9 @@ pub(super) fn draw(
             label_h: if w > 0.0 { h + 4.0 } else { 0.0 },
             clear: 0.0,
         });
-        labels.push((blocks, w, h));
+        labels.push((blocks, w, h, style));
     }
-    let placed = cfg.place(&g, &[&index], deadline)?;
+    let (placed, curve) = arrange(d, &g, &index, cfg, deadline)?;
 
     let mut out = Vec::new();
     // Outer boundaries first, so that inner ones lie on top.
@@ -355,8 +692,22 @@ pub(super) fn draw(
             c.y += cylinder_ry(r.w) / 2.0;
         }
         let text_h = card.blocks.iter().map(|b| b.height).sum::<f64>();
-        let mut y = c.y - (text_h + if card.person { FIGURE } else { 0.0 }) / 2.0;
-        if card.person {
+        let high = if card.person || card.icon.is_some() {
+            FIGURE
+        } else {
+            0.0
+        };
+        let mut y = c.y - (text_h + high) / 2.0;
+        if let Some(icon) = &card.icon {
+            let h = FIGURE - 6.0;
+            let w = (h * icon.ratio()).min(r.w);
+            icon.draw(
+                Rect::new(c.x - w / 2.0, y, w, h),
+                card.look.text,
+                &mut items,
+            );
+            y += FIGURE;
+        } else if card.person {
             figure(Point::new(c.x, y), card.look.text, &mut items);
             y += FIGURE;
         }
@@ -395,14 +746,17 @@ pub(super) fn draw(
         if pts.len() < 2 {
             continue;
         }
+        let [dx, dy] = r.offset.unwrap_or_default();
         let label_at = route
             .label
-            .map(|at| if a == b { at } else { still_on(&pts, at) });
+            .map(|at| if a == b { at } else { still_on(&pts, at) })
+            .map(|at| Point::new(at.x + dx, at.y + dy));
+        let (blocks, w, h, style) = &labels[i];
         let look = Look {
             stroke: Some(Stroke::new(theme.line, 1.2)),
             ..Look::new(theme.background, theme.line, theme.text, size)
         }
-        .with(&r.style);
+        .with(style);
         let Some(stroke) = look.stroke else { continue };
         let tip = pts[pts.len() - 1];
         let dir = shorten_end(&mut pts, 8.0);
@@ -415,7 +769,7 @@ pub(super) fn draw(
             heads.push(arrow_head(tip, dir, 10.0, 5.0, stroke.paint));
         }
         let mut items = vec![Item::Shape(Shape::new(
-            line_path(&pts, cfg.line_curve()),
+            line_path(&pts, curve),
             None,
             Some(stroke),
         ))];
@@ -424,10 +778,10 @@ pub(super) fn draw(
             role: Role::Edge,
             from: Some(r.from.clone()),
             to: Some(r.to.clone()),
+            link: safe_link(r.link.as_ref()),
             items,
             ..Group::default()
         }));
-        let (blocks, w, h) = &labels[i];
         if let (Some(at), false) = (label_at, blocks.is_empty()) {
             let mut items = vec![Item::Shape(Shape::rect(
                 Rect::centered(at, w + 6.0, *h),

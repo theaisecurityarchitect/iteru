@@ -2146,6 +2146,10 @@ string_enum! {
         Any = "any",
         /// Before the first one: above it where the diagram runs down.
         Back = "back" | "up",
+        /// On the left of the first one.
+        Left = "left",
+        /// On the right of the first one.
+        Right = "right",
     }
 }
 
@@ -2173,9 +2177,15 @@ pub struct C4Element {
     /// What it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The name of an icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// A link. It is data: Iteru never opens it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
     /// Its own style.
     #[serde(default, skip_serializing_if = "Style::is_empty")]
     pub style: Style,
@@ -2200,12 +2210,18 @@ pub struct C4Boundary {
     /// What it is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The name of an icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// A link. It is data: Iteru never opens it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
     /// The names of the elements and boundaries in it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<String>,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
     /// Its own style.
     #[serde(default, skip_serializing_if = "Style::is_empty")]
     pub style: Style,
@@ -2225,15 +2241,27 @@ pub struct C4Relation {
     /// What it is made with, shown in brackets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub technology: Option<String>,
-    /// More about it. It is kept but not drawn.
+    /// More about it, in small letters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The name of an icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// A link. It is data: Iteru never opens it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
     /// Whether it leads both ways.
     #[serde(default, skip_serializing_if = "is_false")]
     pub both_ways: bool,
     /// Where the second end should stand.
     #[serde(default, skip_serializing_if = "is_default")]
     pub towards: C4Towards,
+    /// How far its texts are moved from their place: to the right and down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<[f64; 2]>,
+    /// Names of classes whose style it takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
     /// Its own style: `color` for the text, `stroke` for the line.
     #[serde(default, skip_serializing_if = "Style::is_empty")]
     pub style: Style,
@@ -2249,6 +2277,13 @@ pub struct C4 {
     /// The direction of layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
+    /// How many elements stand side by side in a row. With this number or
+    /// the next one all things stand in rows in their order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u32>,
+    /// How many boundaries stand side by side in a row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary_columns: Option<u32>,
     /// The elements.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elements: Vec<C4Element>,
@@ -2258,6 +2293,9 @@ pub struct C4 {
     /// The relations.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relations: Vec<C4Relation>,
+    /// Styles by class name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Style>,
 }
 
 // ---------------------------------------------------------------------------

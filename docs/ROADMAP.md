@@ -68,6 +68,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Git graph: commits, branches with their order, merges, picked commits, tags and the three kinds of commit; left to right, down and up; steps that cannot be done are refused
 - [x] Requirement diagram: the six types of requirement, elements, the seven relations, directions, classes and styles
 - [x] C4 diagrams: the five levels, people, systems, containers and components as boxes, databases and queues, nested boundaries, deployment nodes, relations with technology, numbered relations in dynamic diagrams, styles
+- [x] C4 diagrams: elements beside one another where a relation says so, rows of a given length, texts moved by hand, icons, tags as classes
 - [x] Sankey diagram: flows as bands as wide as their amounts, things in columns by the order of the flows, four ways to align them, names with amounts that keep clear of each other
 - [x] Block diagram: columns, blocks over several columns, spaces, block arrows to all sides, groups in groups, all shapes of the flowchart, edges with texts, classes and styles
 - [x] Block diagram: edges that run around the blocks in their way
