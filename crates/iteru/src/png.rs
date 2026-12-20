@@ -69,7 +69,7 @@ pub(crate) fn read_picture(p: &Picture, max_pixels: u64) -> Result<Vec<u8>> {
 }
 
 /// Makes `by` times `by` pixels one.
-fn reduce(from: &Pixels, by: usize) -> Pixels {
+pub(crate) fn reduce(from: &Pixels, by: usize) -> Pixels {
     let width = from.width.div_ceil(by);
     let row = from.width * 4;
     let mut data = Vec::new();

@@ -106,7 +106,9 @@ outline, with its label under or over it:
   neither `fill` nor `stroke` it is filled with the colour of the text; a
   `stroke` without `paint` has that colour. Several outlines go into `shapes`,
   each with `path`, `fill` and `stroke`, and with `opacity` (0 to 1) and `round`
-  (`false` for lines with straight ends and sharp corners). These icons go before
+  (`false` for lines with straight ends and sharp corners). Instead of outlines an
+  icon may have a `picture`, a PNG or JPEG file as `data:image/png;base64,…`, that
+  is stretched to the area and keeps its colours. These icons go before
   all others. An outline that reaches out of the area by more than a quarter of
   it is an error, and so are two names that differ only in capitals, spaces, `-`
   and `_`. All icons together may have a million pieces of outline, counted as
@@ -127,10 +129,16 @@ outline, with its label under or over it:
 - **Nothing is ever loaded.** An address such as `https://…/photo.png` is only a
   name. The program that uses Iteru, or `--icons` and `--picture` on the command
   line, hand over what belongs to it: SVG files, packs in the JSON format of
-  Iconify, PNG and JPEG files. Of an SVG only plain outlines are read; gradients,
-  texts, clipping and outlines that cross themselves under the even-odd rule are
-  refused with the reason. `iteru convert --icons pack.json` writes the icons a
+  Iconify, PNG and JPEG files. `iteru convert --icons pack.json` writes the icons a
   diagram uses into its JSON, which then needs the pack no more.
+- A drawing of plain outlines stays one: it is sharp at every size and takes the
+  colour of the text where it has none of its own. Its texts become outlines of
+  the fonts in use. A drawing that needs more, such as gradients, clips, masks,
+  filters, blend modes, pictures or the even-odd rule with lines that cross, is
+  painted with 512 pixels on its longer side and goes into the `picture` of the
+  icon; `currentColor` is `#333333` there. Styles in a `<style>` are read.
+  Refused with the reason are patterns, markers, text on a path, rarer filters,
+  animations, scripts and everything in other files.
 - An icon that does not exist is left out of a label. A node shows its name in a
   dashed frame. The command line names what was missing.
 - In the notation: `A@{ icon: "fa:user", form: circle, label: "Me", pos: t, h: 60 }`

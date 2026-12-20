@@ -1,0 +1,1 @@
+<svg viewBox="0 0 100 100"><circle cx="35" cy="40" r="30" fill="cyan"/><circle cx="65" cy="40" r="30" fill="magenta" style="mix-blend-mode:multiply"/><g opacity=".5"><circle cx="50" cy="65" r="30" fill="yellow"/><circle cx="50" cy="75" r="20" fill="black"/></g><path d="M10 90H90" stroke="red" stroke-width="6" stroke-dasharray="12 4" stroke-dashoffset="6"/></svg>

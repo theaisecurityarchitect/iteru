@@ -19,6 +19,7 @@ mod names;
 mod pack;
 mod path;
 mod set;
+mod svg;
 
 pub use pack::{IconPack, from_svg};
 
@@ -61,6 +62,10 @@ pub struct Icon {
     /// Instead of one outline: several, from back to front.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shapes: Vec<IconShape>,
+    /// Instead of outlines: a PNG or JPEG file as `data:image/png;base64,…`,
+    /// stretched to the area. It keeps its colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Picture>,
 }
 
 impl Default for Icon {
@@ -71,6 +76,7 @@ impl Default for Icon {
             fill: None,
             stroke: None,
             shapes: Vec::new(),
+            picture: None,
         }
     }
 }
@@ -103,6 +109,7 @@ pub struct IconShape {
 pub(crate) struct Ready {
     view: [f64; 2],
     shapes: Rc<[Outline]>,
+    picture: Option<Picture>,
 }
 
 #[derive(Debug)]
@@ -139,9 +146,10 @@ impl Ready {
 
     /// Whether the icon has colours of its own.
     pub fn coloured(&self) -> bool {
-        self.shapes.iter().any(|Outline { fill, line, .. }| {
-            matches!(fill, Paint::Own(_)) || line.as_ref().is_some_and(|l| l.paint.is_some())
-        })
+        self.picture.is_some()
+            || self.shapes.iter().any(|Outline { fill, line, .. }| {
+                matches!(fill, Paint::Own(_)) || line.as_ref().is_some_and(|l| l.paint.is_some())
+            })
     }
 
     /// The width for each unit of height.
@@ -164,6 +172,18 @@ impl Ready {
         let k = (r.w / self.view[0]).min(r.h / self.view[1]);
         let c = r.center();
         let from = Point::new(c.x - self.view[0] * k / 2.0, c.y - self.view[1] * k / 2.0);
+        if let Some(p) = &self.picture {
+            let area = Geom::Rect {
+                x: from.x,
+                y: from.y,
+                width: self.view[0] * k,
+                height: self.view[1] * k,
+                radius: 0.0,
+            };
+            let mut shape = Shape::new(area, None, None);
+            shape.picture = Some(p.clone());
+            out.push(Item::Shape(shape));
+        }
         for o in self.shapes.iter() {
             let seen = |c: Color| {
                 if o.opacity < 1.0 {
@@ -212,13 +232,17 @@ impl Icon {
         let shapes = match (&self.path, self.shapes.as_slice()) {
             (Some(_), []) => std::slice::from_ref(&one),
             (None, shapes @ [_, ..]) if one == IconShape::default() => shapes,
-            (None, []) => return Err(here("an icon needs a path or shapes")),
+            (None, []) if self.picture.is_some() && one == IconShape::default() => &[],
+            (None, []) => return Err(here("an icon needs a path, shapes or a picture")),
             _ => {
                 return Err(here(
                     "an icon has either a path, with fill and stroke, or shapes",
                 ));
             }
         };
+        if self.picture.is_some() && !shapes.is_empty() {
+            return Err(here("an icon has either outlines or a picture"));
+        }
         if shapes.len() > MAX_SHAPES {
             return Err(here(&format!("an icon has at most {MAX_SHAPES} shapes")));
         }
@@ -280,6 +304,7 @@ impl Icon {
         Ok(Ready {
             view: self.view,
             shapes: out.into(),
+            picture: self.picture.clone(),
         })
     }
 }
@@ -296,8 +321,8 @@ fn built_in(drawing: &str) -> Option<Ready> {
         match (piece.chars().next(), numbers.as_slice()) {
             // A line without a length is not drawn everywhere.
             (Some('.'), [x, y]) => text.push_str(&format!("M{} {y}H{}", x - 0.2, x + 0.2)),
-            (Some('o'), [x, y, r]) => text.push_str(&pack::ellipse(*x, *y, *r, *r)),
-            (Some('b'), [x, y, w, h, r]) => text.push_str(&pack::rect(*x, *y, *w, *h, *r, *r)),
+            (Some('o'), [x, y, r]) => text.push_str(&svg::ellipse(*x, *y, *r, *r)),
+            (Some('b'), [x, y, w, h, r]) => text.push_str(&svg::rect(*x, *y, *w, *h, *r, *r)),
             _ => text.push_str(piece),
         }
     }

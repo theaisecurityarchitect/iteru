@@ -99,7 +99,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] Accessible title and description, in the scene and in the SVG
 
 ## 5. What is read and not yet used, or refused
-- [ ] Icons from SVG files with gradients, texts, clipping and the even-odd rule
+- [x] Icons from SVG files with gradients, texts, clipping and the even-odd rule
 - [x] Fonts with coloured pictures, such as those for emoji
 - [x] Line breaks between the words of Thai, Lao, Khmer and Burmese
 - [x] ZenUML: colours and widths of participants, icons for further annotators

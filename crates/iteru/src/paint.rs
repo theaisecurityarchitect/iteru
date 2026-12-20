@@ -1,20 +1,97 @@
 //! Paints outlines with gradients, clips and layers onto a small sheet:
 //! what coloured letters and drawings with more than plain colours need.
 
-use zeno::{Command, Fill, Mask, Style, Vector};
+use zeno::{Command, Fill, Join, Mask, Stroke, Style, Vector};
 
 use crate::error::Error;
 use crate::geom::{Color, Point};
 use crate::limits::Deadline;
 
-/// The rasterizer counts in fixed point and can only take shapes that span
-/// less than 32768 pixels. So a picture is at most this many pixels wide and
-/// high, points that lie more than `OUTSIDE` pixels outside of it are moved
-/// to that distance (nothing of that can be seen, apart from the slope of a
-/// line that comes from very far), and a pen is at most `MAX_PEN` wide.
+/// The most pixels a picture is wide and high.
 pub(crate) const MAX_SIDE: f64 = 32_000.0;
-const OUTSIDE: f32 = 64.0;
+/// The widest pen.
 pub(crate) const MAX_PEN: f32 = 128.0;
+/// How many pixels outside of a picture points may lie; others are moved
+/// nearer. Nothing can be seen there, apart from the slope of a line that
+/// comes from very far.
+const OUTSIDE: f32 = 15_000.0;
+/// The rasterizer counts in fixed point and cannot take longer pieces than
+/// about 16000 pixels, so lines and curves longer than this are parted.
+const LONGEST: f32 = 4000.0;
+
+/// Parts long lines and curves.
+fn short(commands: &[Command]) -> Vec<Command> {
+    let mut out = Vec::with_capacity(commands.len() + 16);
+    let (mut start, mut last) = (Vector::ZERO, Vector::ZERO);
+    let far = |a: Vector, b: Vector| (a.x - b.x).abs() + (a.y - b.y).abs();
+    let line = |out: &mut Vec<Command>, from: Vector, to: Vector| {
+        let parts = (far(from, to) / LONGEST).ceil().clamp(1.0, 64.0);
+        for i in 1..parts as usize {
+            out.push(Command::LineTo(from + (to - from) * (i as f32 / parts)));
+        }
+        out.push(Command::LineTo(to));
+    };
+    for c in commands {
+        match *c {
+            Command::MoveTo(p) => {
+                out.push(*c);
+                (start, last) = (p, p);
+            }
+            Command::LineTo(p) => {
+                line(&mut out, last, p);
+                last = p;
+            }
+            Command::QuadTo(a, p) => {
+                let parts = ((far(last, a) + far(a, p)) / LONGEST)
+                    .ceil()
+                    .clamp(1.0, 64.0);
+                let at = |t: f32| {
+                    let (q, r) = (last + (a - last) * t, a + (p - a) * t);
+                    (q, q + (r - q) * t)
+                };
+                // Each part ends on the curve, and its control point lies
+                // where the tangents of its ends meet.
+                for i in 0..parts as usize {
+                    let (t, u) = (i as f32 / parts, (i + 1) as f32 / parts);
+                    let (q, _) = at(t);
+                    let r = a + (p - a) * t;
+                    let end = if i + 1 == parts as usize { p } else { at(u).1 };
+                    out.push(Command::QuadTo(q + (r - q) * u, end));
+                }
+                last = p;
+            }
+            Command::CurveTo(a, b, p) => {
+                let long = far(last, a) + far(a, b) + far(b, p);
+                let parts = (long / LONGEST).ceil().clamp(1.0, 64.0);
+                let from = last;
+                // The point of the curve that belongs to three places on it.
+                let at = |t: f32, u: f32, v: f32| {
+                    let mix = |a: Vector, b: Vector, t: f32| a + (b - a) * t;
+                    let (q, r, s) = (mix(from, a, t), mix(a, b, t), mix(b, p, t));
+                    mix(mix(q, r, u), mix(r, s, u), v)
+                };
+                for i in 0..parts as usize {
+                    let (t, u) = (i as f32 / parts, (i + 1) as f32 / parts);
+                    let end = if i + 1 == parts as usize {
+                        p
+                    } else {
+                        at(u, u, u)
+                    };
+                    out.push(Command::CurveTo(at(t, t, u), at(t, u, u), end));
+                }
+                last = p;
+            }
+            Command::Close => {
+                if far(last, start) > LONGEST {
+                    line(&mut out, last, start);
+                }
+                out.push(*c);
+                last = start;
+            }
+        }
+    }
+    out
+}
 
 /// The most points one outline may have.
 pub(crate) const MAX_PATH_POINTS: usize = 200_000;
@@ -150,6 +227,82 @@ fn tame(
     if ok { b } else { None }
 }
 
+/// The tips of corners that turn back by more than a right angle. The
+/// rasterizer cuts them off, whatever limit the pen has.
+fn tips(commands: &[Command], pen: &Stroke<'_>) -> Vec<Command> {
+    let mut out = Vec::new();
+    if pen.join != Join::Miter || !pen.dashes.is_empty() {
+        return out;
+    }
+    let radius = pen.width / 2.0;
+    let mut corner = |at: Vector, before: Vector, after: Vector| {
+        let mut normals = [before, after].map(|d| Vector::new(d.y, -d.x));
+        // On the inside there is no corner: seen from the other end of the
+        // line its outside lies where it is wanted.
+        if normals[0].x * normals[1].y - normals[0].y * normals[1].x < 0.0 {
+            normals = [after, before].map(|d| Vector::new(-d.y, d.x));
+        }
+        let [a, b] = normals;
+        let dot = a.x * b.x + a.y * b.y;
+        let half = ((1.0 + dot) / 2.0).sqrt();
+        if dot >= 0.0 || half * pen.miter_limit < 1.0 {
+            return;
+        }
+        let middle = Vector::new(a.x + b.x, a.y + b.y);
+        let long = middle.x.hypot(middle.y);
+        let tip = radius / half / long;
+        out.extend([
+            Command::MoveTo(at + a * radius),
+            Command::LineTo(at + middle * tip),
+            Command::LineTo(at + b * radius),
+            Command::Close,
+        ]);
+    };
+    let toward = |from: Vector, to: &[Vector]| {
+        to.iter().find_map(|p| {
+            let (x, y) = (p.x - from.x, p.y - from.y);
+            let long = x.hypot(y);
+            (long > 1e-4).then(|| Vector::new(x / long, y / long))
+        })
+    };
+    let (mut start, mut last) = (Vector::ZERO, Vector::ZERO);
+    // The directions in which the part began and in which it goes now.
+    let (mut first, mut now): (Option<Vector>, Option<Vector>) = (None, None);
+    for c in commands {
+        let (leaves, arrives, end) = match *c {
+            Command::MoveTo(p) => {
+                (start, last, first, now) = (p, p, None, None);
+                continue;
+            }
+            Command::Close => (toward(last, &[start]), toward(last, &[start]), start),
+            Command::LineTo(p) => (toward(last, &[p]), toward(last, &[p]), p),
+            Command::QuadTo(a, p) => (
+                toward(last, &[a, p]),
+                toward(p, &[a, last]).map(|d| d * -1.0),
+                p,
+            ),
+            Command::CurveTo(a, b, p) => (
+                toward(last, &[a, b, p]),
+                toward(p, &[b, a, last]).map(|d| d * -1.0),
+                p,
+            ),
+        };
+        if let (Some(before), Some(after)) = (now, leaves) {
+            corner(last, before, after);
+        }
+        first = first.or(leaves);
+        now = arrives.or(now);
+        last = end;
+        if matches!(c, Command::Close) {
+            if let (Some(before), Some(after)) = (now, first) {
+                corner(start, before, after);
+            }
+            (first, now) = (None, None);
+        }
+    }
+    out
+}
+
 /// How much of each pixel a path covers.
 pub(crate) struct Cover {
     pub alpha: Vec<u8>,
@@ -176,34 +329,58 @@ pub(crate) fn cover(
     let lo = Vector::new(-OUTSIDE, -OUTSIDE);
     let hi = Vector::new(cw + OUTSIDE, ch + OUTSIDE);
     let (x0, y0, x1, y1) = tame(commands, lo, hi, None)?;
-    if x1 + grow < 0.0 || y1 + grow < 0.0 || x0 - grow > cw || y0 - grow > ch {
+    // Only the part in the picture is worked out, on a sheet of its own. The
+    // move there is by whole pixels, so the edges come out the same.
+    let (left, top) = (
+        (x0 - grow).floor().clamp(0.0, cw),
+        (y0 - grow).floor().clamp(0.0, ch),
+    );
+    let (right, bottom) = (
+        (x1 + grow).ceil().clamp(0.0, cw),
+        (y1 + grow).ceil().clamp(0.0, ch),
+    );
+    if right <= left || bottom <= top {
         return None;
     }
-    // The shape is drawn at the corner of a sheet of its own size and
-    // then laid onto the picture where it belongs. The move is by whole
-    // pixels, so the edges come out the same.
-    let (tx, ty) = ((x0 - grow).floor(), (y0 - grow).floor());
-    tame(commands, lo, hi, Some(Vector::new(tx, ty)))?;
-    let mut mask = Mask::new(&*commands);
-    mask.style(style);
-    let (alpha, place) = mask.render();
-    let (mw, mh) = (place.width as usize, place.height as usize);
-    if mw == 0 || mh == 0 || alpha.len() < mw * mh {
-        return None;
+    tame(commands, lo, hi, Some(Vector::new(left, top)))?;
+    let (width, height) = ((right - left) as usize, (bottom - top) as usize);
+    let rule = match style {
+        Style::Fill(rule) => rule,
+        Style::Stroke(_) => Fill::NonZero,
+    };
+    // A fill is taken as it is, a line as the outline around it.
+    let mut outline = Vec::new();
+    if let Style::Stroke(pen) = &style {
+        zeno::apply(&*commands, style, None, &mut outline);
+        outline.extend(tips(commands, pen));
     }
-    Some(Cover {
+    let outline = if outline.is_empty() {
+        &*commands
+    } else {
+        &outline[..]
+    };
+    let parted;
+    let outline = if x1 - x0 + y1 - y0 > LONGEST {
+        parted = short(outline);
+        &parted[..]
+    } else {
+        outline
+    };
+    let mut mask = Mask::new(outline);
+    let (alpha, _) = mask.style(rule).size(width as u32, height as u32).render();
+    (alpha.len() >= width * height).then_some(Cover {
         alpha,
-        left: i64::from(place.left) + tx as i64,
-        top: i64::from(place.top) + ty as i64,
-        width: mw,
-        height: mh,
+        left: left as i64,
+        top: top as i64,
+        width,
+        height,
     })
 }
 
 /// Colour multiplied by opacity, and the opacity, each from 0 to 1.
-type Px = [f32; 4];
+pub(crate) type Px = [f32; 4];
 
-fn px(c: Color, alpha: f32) -> Px {
+pub(crate) fn px(c: Color, alpha: f32) -> Px {
     let a = f32::from(c.a) / 255.0 * alpha.clamp(0.0, 1.0);
     let part = |v: u8| f32::from(v) / 255.0 * a;
     [part(c.r), part(c.g), part(c.b), a]
@@ -418,7 +595,7 @@ pub(crate) enum Mode {
 
 impl Mode {
     /// Puts `s` onto `b`.
-    fn mix(self, s: Px, b: Px) -> Px {
+    pub fn mix(self, s: Px, b: Px) -> Px {
         let (sa, ba) = (s[3], b[3]);
         // How much of each is kept.
         let keep = |fs: f32, fb: f32| std::array::from_fn(|i| (s[i] * fs + b[i] * fb).min(1.0));
@@ -803,6 +980,39 @@ impl<'d> Sheet<'d> {
                 std::array::from_fn(|c| b[c] + (new[c] - b[c]) * share)
             };
         }
+    }
+
+    /// Lays pixels onto the last layer, where may be painted.
+    pub fn put(&mut self, area: &[Px]) {
+        let clip = self.clips.last().and_then(Option::as_ref);
+        let Some(layer) = self.layers.last_mut() else {
+            return;
+        };
+        for (i, (b, s)) in layer.iter_mut().zip(area).enumerate() {
+            let share = clip.map_or(1.0, |c| f32::from(c[i]) / 255.0);
+            *b = Mode::Over.mix(s.map(|v| v * share), *b);
+        }
+    }
+
+    /// What was painted, unless the time ran out.
+    pub fn into_area(mut self) -> Option<Vec<Px>> {
+        self.goes_on().then(|| self.layers.swap_remove(0))
+    }
+
+    /// How much is let through by what was painted: its opacity alone, or
+    /// its brightness with it.
+    pub fn into_mask(mut self, alpha: bool) -> Vec<u8> {
+        let area = self.layers.swap_remove(0);
+        let part = |p: Px| {
+            if alpha {
+                p[3]
+            } else {
+                0.2125 * p[0] + 0.7154 * p[1] + 0.0721 * p[2]
+            }
+        };
+        area.into_iter()
+            .map(|p| (part(p) * 255.0).round().clamp(0.0, 255.0) as u8)
+            .collect()
     }
 
     /// What was painted, as straight RGBA.

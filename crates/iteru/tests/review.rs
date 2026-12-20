@@ -3013,11 +3013,11 @@ fn packs_give_what_a_diagram_asks_for() {
     assert_eq!(drawn("p:nothing").unwrap().missing, ["p:nothing"]);
     assert_eq!(drawn("p:a").unwrap().missing, ["p:a"]);
     let e = drawn("p:bad").unwrap_err().to_string();
-    assert!(e.contains("<image>"), "{e}");
+    assert!(e.contains("not loaded"), "{e}");
 }
 
 #[test]
-fn drawings_with_more_than_outlines_are_refused() {
+fn what_is_not_drawn_in_a_drawing_is_told() {
     let svg = |inner: &str| {
         iteru::icons::from_svg(
             "x",
@@ -3027,9 +3027,38 @@ fn drawings_with_more_than_outlines_are_refused() {
     assert!(svg("<g fill=\"red\"><rect width=\"9\" height=\"9\"/></g><!-- <x> -->").is_ok());
     for (inner, why) in [
         ("<script>alert(1)</script>", "<script>"),
-        ("<text>a</text>", "<text>"),
-        ("<path fill=\"url(#a)\" d=\"M0 0h1\"/>", "no plain colour"),
-        ("<path clip-path=\"url(#a)\" d=\"M0 0h1\"/>", "clip-path"),
+        ("<text>\u{6f22}</text>", "no font in use has"),
+        (
+            "<text><textPath href='#a'>a</textPath></text>",
+            "<textPath>",
+        ),
+        (
+            "<path fill=\"red green\" d=\"M0 0h1v1\"/>",
+            "no plain colour",
+        ),
+        (
+            "<path fill=\"url(a.svg#a)\" d=\"M0 0h1v1\"/>",
+            "another file",
+        ),
+        ("<use href=\"a.svg#b\"/>", "another file"),
+        (
+            "<image href=\"https://example.org/a.png\"/>",
+            "another file",
+        ),
+        (
+            "<g filter=\"blur(2px)\"><path d=\"M0 0h1v1\"/></g>",
+            "filter",
+        ),
+        ("<path marker-end=\"url(#m)\" d=\"M0 0h1v1\"/>", "marker"),
+        ("<g id=\"a\"><use href=\"#a\"/></g>", "holds itself"),
+        (
+            "<pattern id='p'/><path fill='url(#p)' d='M0 0h1v1'/>",
+            "<pattern>",
+        ),
+        (
+            "<filter id='f'><feTurbulence/></filter><path filter='url(#f)' d='M0 0h1v1'/>",
+            "<feTurbulence>",
+        ),
         ("<path d=\"M0 0h1\"", "cannot be read"),
         ("", "no outlines"),
     ] {
@@ -3037,7 +3066,7 @@ fn drawings_with_more_than_outlines_are_refused() {
         assert!(e.contains(why), "{inner}: {e}");
     }
     assert!(svg(&"<g>".repeat(5000)).is_err());
-    assert!(svg(&"<path d='M0 0h1'/>".repeat(5000)).is_err());
+    assert!(svg(&"<path d='M0 0h1'/>".repeat(6000)).is_err());
     assert!(iteru::icons::from_svg("x", "no drawing").is_err());
     assert!(iteru::icons::from_svg("x", "<!DOCTYPE svg [<!ENTITY a \"b\">]><svg/>").is_err());
 }
@@ -3372,8 +3401,8 @@ fn packs_turn_and_hide_what_they_say() {
     assert_eq!(icon("hid").unwrap().shapes.len(), 1);
     assert_eq!(icon("dim").unwrap().shapes[0].opacity, Some(0.25));
     icon("ring").unwrap();
-    let e = icon("star").unwrap_err();
-    assert!(e.contains("even-odd"), "{e}");
+    // Lines that cross under the even-odd rule need a picture.
+    assert!(icon("star").unwrap().picture.is_some());
 }
 
 #[test]

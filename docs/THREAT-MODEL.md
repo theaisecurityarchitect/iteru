@@ -74,6 +74,7 @@ one output file. The library opens nothing.
 | T16 | Different pictures from the same diagram, so that what was checked is not what is shown | The same input gives the same bytes; the clock and the fonts of the machine are never asked | fuzzing draws every SVG of a diagram twice, `the_hand_drawn_look_is_drawn_on_request_and_the_same_every_time` | ✅ only the time limit depends on the machine |
 | T17 | One diagram learns about another in the same process | Only the widths of words are remembered, for speed, up to 20 000; fonts handed over have a memory of their own | by construction | ◐ how long a drawing takes could tell whether a word was measured before |
 | T18 | A malicious or faulty crate | Few of them, all in Rust, a lock file, `cargo deny` for advisories, sources and licences, run with every push | `cargo deny check`, and the same for `fuzz/`, which is not shipped | ◐ some of them hold `unsafe` code; fuzzing runs them with an address sanitizer |
+| T19 | An SVG icon that never ends, holds itself or is far larger than its file | At most 1 MB, 20 000 elements, 5000 drawn with every use counted, 100 000 steps of outlines, 64 levels, 2000 style rules, 40 steps of a filter; what holds itself is refused; 512 pixels a side and five seconds to paint | `no_drawing_takes_long_or_does_harm`, fuzzing `icon` | ✅ |
 
 ## Assumptions
 
