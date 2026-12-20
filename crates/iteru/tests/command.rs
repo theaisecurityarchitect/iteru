@@ -124,3 +124,15 @@ fn a_wrong_kind_says_which_there_are() {
         assert!(said.contains("sequence, er, class"), "{said}");
     }
 }
+
+#[test]
+fn a_file_that_is_too_large_is_called_that() {
+    let path = std::env::temp_dir().join(format!("iteru-large-{}.mmd", std::process::id()));
+    // The cut falls into a letter of two bytes, which is not the fault here.
+    let text = "ä".repeat(Limits::default().max_input_bytes / 2 + 2);
+    std::fs::write(&path, text).unwrap();
+    let (ok, _, said) = run(&["check", path.to_str().unwrap()]);
+    std::fs::remove_file(&path).unwrap();
+    assert!(!ok);
+    assert!(said.contains("the most a diagram may have"), "{said}");
+}

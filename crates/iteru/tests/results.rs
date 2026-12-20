@@ -3314,3 +3314,35 @@ fn half_heads_and_circles_on_lifelines() {
             .contains("cannot read this link")
     );
 }
+
+#[cfg(feature = "word-breaks")]
+#[test]
+fn thai_lines_end_where_a_word_ends() {
+    let scene = scene_of(
+        "flowchart LR\n a[การจัดการเอกสารภาษาไทยในระบบคอมพิวเตอร์ต้องตัดคำให้ถูกต้อง] --> b[ภาษาไทย]\n",
+    );
+    let mut found = Vec::new();
+    texts(&scene.items, &mut found);
+    assert!(found.len() > 2, "{found:?}");
+    assert_eq!(found.last().unwrap(), "ภาษาไทย");
+    let words = [
+        "การ",
+        "จัดการ",
+        "เอกสาร",
+        "ภาษา",
+        "ไทย",
+        "ใน",
+        "ระบบ",
+        "คอมพิวเตอร์",
+        "ต้อง",
+        "ตัด",
+        "คำ",
+        "ให้",
+        "ถูก",
+        "ถูกต้อง",
+    ];
+    for line in &found {
+        assert!(words.iter().any(|w| line.starts_with(w)), "{line}");
+        assert!(words.iter().any(|w| line.ends_with(w)), "{line}");
+    }
+}

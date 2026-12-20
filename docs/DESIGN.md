@@ -39,6 +39,9 @@ Decisions that hold until there is a good reason to change them.
    a mark without width (U+200F or U+200E) stands in front of that line, so
    that every reader of the scene sets it alike. Signs that override the
    direction are dropped, as they can make a text read as something else.
+   Words of Thai, Lao, Khmer and Burmese are found with the segmenter and the
+   data of the Unicode project (feature `word-breaks`, 0.4 MB), and only when
+   a text is too wide for its box, as the search takes time.
    Formulas are set with New Computer Modern Math (1.3 MB) and the measures
    in its `MATH` table. They leave Iteru as outlines, so no reader needs that
    font. The feature `bundled-math-font` can be switched off; the program
@@ -56,6 +59,7 @@ Decisions that hold until there is a good reason to change them.
 9. **Dependencies are few and in Rust:** JSON (`serde`, `serde_json`,
    `serde_path_to_error`, `schemars`), text shaping and font reading
    (`harfrust`, and `read-fonts` that it is built on), the order of text in
-   two directions (`unicode-bidi`), filling and stroking
+   two directions (`unicode-bidi`), the words of scripts without spaces
+   (`icu_segmenter`, optional), filling and stroking
    paths for PNG (`zeno`), PNG files (`png`) and reading JPEG files
    (`zune-jpeg`). No C code. `cargo deny` checks licences and advisories.

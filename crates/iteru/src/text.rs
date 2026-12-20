@@ -953,7 +953,22 @@ impl TextBlock {
                         *pending = false;
                     }
                 };
-                for ch in span.text.chars() {
+                // Where words written without spaces end, if that matters.
+                let inner = match max_width {
+                    Some(max)
+                        if crate::words::is_needed(&span.text)
+                            && fonts.width(&span.text, size, look(i).0) > max =>
+                    {
+                        crate::words::breaks_in(&span.text)
+                    }
+                    _ => Vec::new(),
+                };
+                let mut inner = inner.into_iter().peekable();
+                for (at, ch) in span.text.char_indices() {
+                    if inner.next_if_eq(&at).is_some() && !cur.is_empty() {
+                        flush(&mut cur, &mut pending_space, &mut parts, &mut words);
+                        parts = true;
+                    }
                     if ch == ' ' || ch == '\t' {
                         flush(&mut cur, &mut pending_space, &mut parts, &mut words);
                         pending_space = true;

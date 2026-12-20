@@ -83,6 +83,13 @@ fn read_input(path: &str, limits: &Limits) -> Result<String, String> {
         std::fs::File::open(path).and_then(|f| f.take(cap).read_to_end(&mut data))
     };
     result.map_err(|e| format!("cannot read {}: {e}", printable(path)))?;
+    if data.len() as u64 == cap {
+        return Err(format!(
+            "{} has more than {} bytes, the most a diagram may have",
+            printable(path),
+            limits.max_input_bytes
+        ));
+    }
     String::from_utf8(data).map_err(|_| format!("{} is not UTF-8 text", printable(path)))
 }
 

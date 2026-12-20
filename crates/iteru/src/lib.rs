@@ -39,6 +39,7 @@ pub mod svg;
 pub mod text;
 pub mod theme;
 pub mod validate;
+mod words;
 
 pub use error::{Error, Problem, Result};
 pub use limits::Limits;

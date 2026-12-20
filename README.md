@@ -82,8 +82,8 @@ line 3, column 10: the text that starts with [ is not closed (end it with ])
   as those for colourful emoji, are refused.
 - Text from right to left, also mixed with text from left to right, is set in
   the right order, and Chinese and Japanese text is broken between its signs.
-  Thai, Lao, Khmer and Burmese are broken only at spaces, or anywhere when a
-  word is wider than its box.
+  Thai, Lao, Khmer and Burmese, which have no spaces between words, are broken
+  where a word ends. The feature `word-breaks` (0.4 MB) holds the data for it.
 - Formulas between `$$` and `$$` are drawn as outlines with New Computer Modern
   Math (GUST Font License, 1.3 MB). `default-features = false` leaves the font
   out; see [the design](docs/DESIGN.md).
