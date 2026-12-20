@@ -466,6 +466,64 @@ fn shows(op: &Op) -> bool {
     }
 }
 
+/// Makes the open ends of a line longer by `by`: what square ends look like.
+fn longer(segs: &[Seg], by: f64) -> Vec<Seg> {
+    let mut out = Vec::with_capacity(segs.len() + 4);
+    // From one point away from the first of some others that is elsewhere.
+    let beyond = |p: Point, others: &[Point]| {
+        let q = others.iter().find(|q| p.dist(**q) > 1e-9);
+        let q = q.copied().unwrap_or(Point::new(p.x - 1.0, p.y));
+        let k = by / p.dist(q);
+        Point::new(p.x + (p.x - q.x) * k, p.y + (p.y - q.y) * k)
+    };
+    let (mut start, mut last) = (Point::default(), Point::default());
+    let mut i = 0;
+    while i < segs.len() {
+        if let Seg::Move(p) = segs[i] {
+            (start, last) = (p, p);
+            i += 1;
+            continue;
+        }
+        let rest = &segs[i..];
+        let end = rest
+            .iter()
+            .position(|s| matches!(s, Seg::Move(_) | Seg::Close));
+        let part = &rest[..end.unwrap_or(rest.len())];
+        let closed = matches!(end.map(|e| rest[e]), Some(Seg::Close));
+        let first = match part.first() {
+            Some(Seg::Line(p)) => vec![*p],
+            Some(Seg::Quad(a, p)) => vec![*a, *p],
+            Some(Seg::Cubic(a, b, p)) => vec![*a, *b, *p],
+            _ => Vec::new(),
+        };
+        if closed || first.is_empty() {
+            out.push(Seg::Move(last));
+        } else {
+            out.extend([Seg::Move(beyond(last, &first)), Seg::Line(last)]);
+        }
+        let mut before = Vec::new();
+        for s in part {
+            (before, last) = match *s {
+                Seg::Line(p) => (vec![last], p),
+                Seg::Quad(a, p) => (vec![a, last], p),
+                Seg::Cubic(a, b, p) => (vec![b, a, last], p),
+                Seg::Move(p) => (Vec::new(), p),
+                Seg::Close => (Vec::new(), start),
+            };
+            out.push(*s);
+        }
+        i += part.len();
+        if closed {
+            out.push(Seg::Close);
+            last = start;
+            i += 1;
+        } else if !before.is_empty() {
+            out.push(Seg::Line(beyond(last, &before)));
+        }
+    }
+    out
+}
+
 /// The outlines of an icon, if they are all it needs.
 fn plain(
     ops: &[Op],
@@ -498,7 +556,23 @@ fn plain(
             Fill::Own(c) => Some(Some(*c)),
             Fill::None | Fill::Gradient(_) => None,
         };
-        let segs = path::map(&d.segs, |p| d.matrix.at(p));
+        let mut segs = None;
+        if let Some(l) = &d.line {
+            let round = [l.end == End::Round, l.corner == Corner::Round];
+            // The ends of dashes can be seen: they must be just so.
+            if !l.dash.is_empty()
+                && (l.dash_offset != 0.0 || l.end == End::Square || round[0] != round[1])
+            {
+                return None;
+            }
+            if l.end == End::Square {
+                if !d.fill.is_none() {
+                    return None;
+                }
+                segs = Some(longer(&d.segs, l.thickness / 2.0));
+            }
+        }
+        let segs = path::map(segs.as_ref().unwrap_or(&d.segs), |p| d.matrix.at(p));
         // Larger than an icon may be as an outline.
         let over = 0.25 * size[0].max(size[1]);
         if path::flatten(&segs)

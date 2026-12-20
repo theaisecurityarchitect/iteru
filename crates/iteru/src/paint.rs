@@ -3,7 +3,7 @@
 
 use zeno::{Command, Fill, Join, Mask, Stroke, Style, Vector};
 
-use crate::error::Error;
+use crate::error::{Error, Result};
 use crate::geom::{Color, Point};
 use crate::limits::Deadline;
 
@@ -375,6 +375,249 @@ pub(crate) fn cover(
         width,
         height,
     })
+}
+
+/// A line of more pieces than twice this is drawn in parts of this many.
+const LINE_PART: usize = 1024;
+/// How many dashes are drawn at a time.
+const DASH_PART: usize = 64;
+
+/// Draws a line in parts, so that the clock can be asked in between. The parts
+/// are gathered on one sheet: where they overlap, a colour one can see through
+/// is still painted once.
+struct Parts<'a> {
+    size: (usize, usize),
+    pen: Stroke<'a>,
+    grow: f32,
+    deadline: &'a Deadline,
+    sheet: Cover,
+    part: Vec<Command>,
+    /// How many pieces or dashes the part has.
+    held: usize,
+}
+
+impl Parts<'_> {
+    fn flush(&mut self) -> Result<()> {
+        self.deadline.check()?;
+        self.held = 0;
+        let found = cover(
+            self.size,
+            &mut self.part,
+            Style::Stroke(self.pen),
+            self.grow,
+        );
+        self.part.clear();
+        let (Some(c), to) = (found, &mut self.sheet) else {
+            return Ok(());
+        };
+        let (right, bottom) = (to.left + to.width as i64, to.top + to.height as i64);
+        for y in c.top.max(to.top)..(c.top + c.height as i64).min(bottom) {
+            for x in c.left.max(to.left)..(c.left + c.width as i64).min(right) {
+                let from = c.alpha[(y - c.top) as usize * c.width + (x - c.left) as usize];
+                let at = (y - to.top) as usize * to.width + (x - to.left) as usize;
+                to.alpha[at] = to.alpha[at].max(from);
+            }
+        }
+        Ok(())
+    }
+
+    /// Parts a line without dashes.
+    fn solid(&mut self, commands: &[Command]) -> Result<()> {
+        let (mut start, mut last) = (Vector::ZERO, Vector::ZERO);
+        let mut first = None;
+        for given in commands {
+            let (c, end) = match *given {
+                Command::MoveTo(p) => {
+                    self.part.push(*given);
+                    (start, last, first) = (p, p, None);
+                    continue;
+                }
+                Command::LineTo(p) | Command::QuadTo(_, p) | Command::CurveTo(_, _, p) => {
+                    (*given, p)
+                }
+                Command::Close => (Command::LineTo(start), start),
+            };
+            first = first.or(Some(c));
+            self.part.push(c);
+            self.held += 1;
+            if self.held >= LINE_PART {
+                self.flush()?;
+                // The next part begins one piece back, so that the corner
+                // between two parts is drawn as a corner.
+                self.part.extend([Command::MoveTo(last), c]);
+            }
+            last = end;
+            if matches!(*given, Command::Close)
+                && let Some(again) = first.take()
+            {
+                // The corner at which a closed outline begins.
+                self.part.push(again);
+                self.part.push(Command::MoveTo(start));
+            }
+        }
+        self.flush()
+    }
+
+    /// Cuts a line into its dashes.
+    fn dashed(&mut self, commands: &[Command], dashes: &[f32], offset: f32) -> Result<()> {
+        let mut pattern: Vec<f64> = dashes.iter().map(|d| f64::from(*d)).collect();
+        if pattern.len() % 2 == 1 {
+            pattern.extend_from_within(..);
+        }
+        let all: f64 = pattern.iter().sum();
+        // Which dash or gap a line begins in, and how much of it is left.
+        let (mut first, mut rest) = (0, f64::from(offset).rem_euclid(all));
+        while first + 1 < pattern.len() && rest >= pattern[first] {
+            rest -= pattern[first];
+            first += 1;
+        }
+        let begin = (first, (pattern[first] - rest).max(0.0));
+        let (mut at, mut left) = begin;
+        let (mut start, mut last) = (Vector::ZERO, Vector::ZERO);
+        // Whether the line is in a dash that the part has the start of.
+        let mut down = false;
+        let mut steps = 0usize;
+        let mut points = Vec::new();
+        for c in commands {
+            points.clear();
+            match *c {
+                Command::MoveTo(p) => {
+                    (start, last, down) = (p, p, false);
+                    (at, left) = begin;
+                    continue;
+                }
+                Command::LineTo(p) => points.push(p),
+                Command::Close => points.push(start),
+                Command::QuadTo(a, p) => {
+                    let third = |q: Vector| q + (a - q) * (2.0 / 3.0);
+                    flat(last, third(last), third(p), p, &mut points);
+                }
+                Command::CurveTo(a, b, p) => flat(last, a, b, p, &mut points),
+            }
+            for to in &points {
+                let (dx, dy) = (f64::from(to.x - last.x), f64::from(to.y - last.y));
+                let long = dx.hypot(dy);
+                let place = |d: f64| {
+                    let t = d / long;
+                    let x = f64::from(last.x) + dx * t;
+                    Vector::new(x as f32, (f64::from(last.y) + dy * t) as f32)
+                };
+                let mut gone = 0.0;
+                while gone < long {
+                    steps += 1;
+                    if steps.is_multiple_of(4096) {
+                        self.deadline.check()?;
+                    }
+                    let end = (gone + left).min(long);
+                    if at % 2 == 0 {
+                        if !down {
+                            self.part.push(Command::MoveTo(place(gone)));
+                            down = true;
+                        } else if self.part.len() > 4 * LINE_PART {
+                            // One dash along very many bends.
+                            self.flush()?;
+                            self.part.push(Command::MoveTo(place(gone)));
+                        }
+                        // A dash without a length still has its ends.
+                        let seen = end.max(gone + 0.01);
+                        self.part.push(Command::LineTo(place(seen)));
+                    }
+                    left -= end - gone;
+                    gone = end;
+                    if left > 1e-9 {
+                        // The line bends in the middle of it.
+                        break;
+                    }
+                    if down {
+                        down = false;
+                        self.held += 1;
+                        if self.held >= DASH_PART {
+                            self.flush()?;
+                        }
+                    }
+                    at = (at + 1) % pattern.len();
+                    left = pattern[at];
+                }
+                last = *to;
+            }
+        }
+        self.flush()
+    }
+}
+
+/// Parts a curve into straight pieces that no one can tell from it.
+fn flat(from: Vector, a: Vector, b: Vector, p: Vector, out: &mut Vec<Vector>) {
+    let bend =
+        |a: Vector, b: Vector, c: Vector| (a.x - 2.0 * b.x + c.x).hypot(a.y - 2.0 * b.y + c.y);
+    let most = bend(from, a, b).max(bend(a, b, p));
+    let parts = (15.0 * most).sqrt().ceil().clamp(1.0, 1000.0);
+    let mix = |a: Vector, b: Vector, t: f32| a + (b - a) * t;
+    for i in 1..parts as usize {
+        let t = i as f32 / parts;
+        let (q, r, s) = (mix(from, a, t), mix(a, b, t), mix(b, p, t));
+        out.push(mix(mix(q, r, t), mix(r, s, t), t));
+    }
+    out.push(p);
+}
+
+/// Works out the cover of a line like [`cover`]. One of many pieces or with
+/// dashes is drawn in parts, and fails once the time is used up. The dashes are
+/// cut here: the rasterizer loses them where the pieces of a line are shorter
+/// than they are.
+pub(crate) fn stroke(
+    size: (usize, usize),
+    commands: &mut [Command],
+    pen: Stroke<'_>,
+    grow: f32,
+    deadline: &Deadline,
+) -> Result<Option<Cover>> {
+    if commands.len() > MAX_PATH_POINTS {
+        return Ok(None);
+    }
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let lo = Vector::new(-OUTSIDE, -OUTSIDE);
+    let hi = Vector::new(w + OUTSIDE, h + OUTSIDE);
+    let Some((x0, y0, x1, y1)) = tame(commands, lo, hi, None) else {
+        return Ok(None);
+    };
+    let solid = Stroke {
+        dashes: &[],
+        offset: 0.0,
+        ..pen
+    };
+    let dashed = pen.dashes.iter().sum::<f32>() > 0.0;
+    if !dashed && commands.len() <= 2 * LINE_PART {
+        return Ok(cover(size, commands, Style::Stroke(solid), grow));
+    }
+    let left = (x0 - grow).floor().clamp(0.0, w);
+    let top = (y0 - grow).floor().clamp(0.0, h);
+    let right = (x1 + grow).ceil().clamp(0.0, w);
+    let bottom = (y1 + grow).ceil().clamp(0.0, h);
+    if right <= left || bottom <= top {
+        return Ok(None);
+    }
+    let (width, height) = ((right - left) as usize, (bottom - top) as usize);
+    let mut parts = Parts {
+        size,
+        pen: solid,
+        grow,
+        deadline,
+        sheet: Cover {
+            alpha: vec![0; width * height],
+            left: left as i64,
+            top: top as i64,
+            width,
+            height,
+        },
+        part: Vec::new(),
+        held: 0,
+    };
+    if dashed {
+        parts.dashed(commands, pen.dashes, pen.offset)?;
+    } else {
+        parts.solid(commands)?;
+    }
+    Ok(Some(parts.sheet))
 }
 
 /// Colour multiplied by opacity, and the opacity, each from 0 to 1.
@@ -799,7 +1042,17 @@ impl<'d> Sheet<'d> {
         if !self.goes_on() {
             return;
         }
-        if let Some(c) = self.cover(commands, style, grow) {
+        let found = match style {
+            Style::Stroke(pen) => {
+                let size = (self.width, self.height);
+                stroke(size, commands, pen, grow, self.deadline).unwrap_or_else(|e| {
+                    self.late = Some(e);
+                    None
+                })
+            }
+            Style::Fill(_) => self.cover(commands, style, grow),
+        };
+        if let Some(c) = found {
             self.lay(Some(&c), brush, place);
         }
     }
@@ -1016,7 +1269,7 @@ impl<'d> Sheet<'d> {
     }
 
     /// What was painted, as straight RGBA.
-    pub fn finish(mut self) -> Result<Pixels, Error> {
+    pub fn finish(mut self) -> Result<Pixels> {
         if let Some(e) = self.late {
             return Err(e);
         }
@@ -1041,5 +1294,91 @@ impl<'d> Sheet<'d> {
             width: self.width,
             data,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    use zeno::Cap;
+
+    /// A closed outline of many pieces, and a curve.
+    fn path() -> Vec<Command> {
+        let mut out = Vec::new();
+        for i in 0..3000 {
+            let a = f64::from(i) / 3000.0 * std::f64::consts::TAU;
+            let far = 80.0 + 12.0 * (a * 40.0).sin();
+            let p = Vector::new(
+                (100.0 + far * a.cos()) as f32,
+                (100.0 + far * a.sin()) as f32,
+            );
+            out.push(if i == 0 {
+                Command::MoveTo(p)
+            } else {
+                Command::LineTo(p)
+            });
+        }
+        out.push(Command::Close);
+        out.push(Command::MoveTo(Vector::new(60.0, 60.0)));
+        out.push(Command::CurveTo(
+            Vector::new(180.0, 60.0),
+            Vector::new(20.0, 150.0),
+            Vector::new(140.0, 140.0),
+        ));
+        out
+    }
+
+    #[test]
+    fn a_line_drawn_in_parts_looks_like_the_whole() {
+        let clock = Deadline::start(Duration::from_secs(600));
+        let size = (200, 200);
+        let mut pen = Stroke::new(3.0);
+        let whole = cover(size, &mut path(), Style::Stroke(pen), 7.0).unwrap();
+        let parts = stroke(size, &mut path(), pen, 7.0, &clock)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (whole.left, whole.top, whole.width, whole.height),
+            (parts.left, parts.top, parts.width, parts.height)
+        );
+        let sum = |c: &Cover| c.alpha.iter().map(|a| f64::from(*a)).sum::<f64>();
+        let pairs = whole.alpha.iter().zip(&parts.alpha);
+        let off: f64 = pairs.map(|(a, b)| f64::from(a.abs_diff(*b))).sum();
+        assert!(off < sum(&whole) * 0.01, "{off}");
+
+        // Dashes longer than the pieces of the line: as much of it is left as
+        // the pattern says.
+        pen.dash(&[4.0, 6.0], 0.0);
+        let parts = stroke(size, &mut path(), pen, 7.0, &clock)
+            .unwrap()
+            .unwrap();
+        let share = sum(&parts) / sum(&whole);
+        assert!((share - 0.4).abs() < 0.02, "{share}");
+    }
+
+    #[test]
+    fn very_many_dashes_stop_at_the_deadline() {
+        let mut lines = vec![Command::MoveTo(Vector::ZERO)];
+        for i in 0..50_000 {
+            let x = if i % 2 == 0 { 1600.0 } else { 0.0 };
+            lines.push(Command::LineTo(Vector::new(x, (i % 1600) as f32)));
+        }
+        let mut pen = Stroke::new(128.0);
+        pen.cap(Cap::Round);
+        pen.dash(&[0.3, 0.3], 0.0);
+        let started = Instant::now();
+        let clock = Deadline::start(Duration::from_millis(300));
+        assert!(stroke((1600, 1600), &mut lines, pen, 257.0, &clock).is_err());
+        // The same far outside of the picture.
+        for c in &mut lines {
+            if let Command::LineTo(p) | Command::MoveTo(p) = c {
+                p.y += 1e7;
+            }
+        }
+        lines.push(Command::LineTo(Vector::ZERO));
+        let clock = Deadline::start(Duration::from_millis(300));
+        let _ = stroke((1600, 1600), &mut lines, pen, 257.0, &clock);
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

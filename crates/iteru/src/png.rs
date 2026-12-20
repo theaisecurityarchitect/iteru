@@ -12,16 +12,14 @@ use crate::error::{Error, Result};
 use crate::font::{Bitmap, Fonts, PathSink, SLANT};
 use crate::geom::{Color, Point};
 use crate::limits::{Deadline, Limits};
-use crate::paint::{Cover, MAX_PATH_POINTS, MAX_PEN, MAX_SIDE, Matrix, Pixels, Sheet, cover};
+use crate::paint::{
+    Cover, MAX_PATH_POINTS, MAX_PEN, MAX_SIDE, Matrix, Pixels, Sheet, cover, stroke,
+};
 use crate::picture::Picture;
 use crate::scene::{Geom, Item, Scene, Seg, Shape, TextLine};
 
 /// A quarter circle as one cubic curve: how far the control points are out.
 const KAPPA: f64 = 0.552_284_8;
-
-/// A solid line of more straight pieces than twice this is drawn in parts
-/// of this many.
-const LINE_PART: usize = 1024;
 
 /// The picture being drawn: straight (not premultiplied) RGBA, row by row.
 struct Canvas {
@@ -285,71 +283,6 @@ impl Canvas {
         }
     }
 
-    /// Draws a long line of straight pieces a part at a time, so that the
-    /// clock can be asked in between. The parts are gathered on one sheet
-    /// and laid onto the picture together: where they overlap, a colour one
-    /// can see through is still painted once.
-    fn long_line(
-        &mut self,
-        commands: &[Command],
-        pen: &dyn Fn() -> PenStroke<'static>,
-        grow: f32,
-        color: Color,
-        deadline: &Deadline,
-    ) -> Result<()> {
-        if color.a == 0 || commands.len() > MAX_PATH_POINTS {
-            return Ok(());
-        }
-        let (w, h) = (self.width, self.height);
-        let mut sheet: Vec<u8> = Vec::new();
-        let mut start = 0;
-        while start + 1 < commands.len() {
-            deadline.check()?;
-            let end = (start + LINE_PART).min(commands.len());
-            let mut part: Vec<Command> = commands[start..end].to_vec();
-            if let Command::LineTo(p) = part[0] {
-                part[0] = Command::MoveTo(p);
-            }
-            if let Some(c) = self.cover(&mut part, Style::Stroke(pen()), grow) {
-                let (mw, mh) = (c.width, c.height);
-                if sheet.is_empty() {
-                    sheet = vec![0; w * h];
-                }
-                for row in 0..mh {
-                    let y = c.top + row as i64;
-                    if y < 0 || y >= h as i64 {
-                        continue;
-                    }
-                    for col in 0..mw {
-                        let x = c.left + col as i64;
-                        if x < 0 || x >= w as i64 {
-                            continue;
-                        }
-                        let at = y as usize * w + x as usize;
-                        sheet[at] = sheet[at].max(c.alpha[row * mw + col]);
-                    }
-                }
-            }
-            if end == commands.len() {
-                break;
-            }
-            // The next part begins one piece back, so that the corner
-            // between two parts is drawn as a corner.
-            start = end - 2;
-        }
-        if !sheet.is_empty() {
-            let sheet = Cover {
-                alpha: sheet,
-                left: 0,
-                top: 0,
-                width: w,
-                height: h,
-            };
-            self.lay(&sheet, color);
-        }
-        Ok(())
-    }
-
     fn shape(&mut self, s: &Shape, deadline: &Deadline) -> Result<()> {
         let map = Map {
             scale: self.scale,
@@ -373,27 +306,26 @@ impl Canvas {
                 dash = pattern.iter().map(|v| (*v * self.scale) as f32).collect();
             }
             let round = st.round;
-            let solid = || {
-                let mut pen = PenStroke::new(width);
-                if round {
-                    pen.cap(Cap::Round);
-                    pen.join(Join::Round);
-                }
-                pen
-            };
+            let mut pen = PenStroke::new(width);
+            if round {
+                pen.cap(Cap::Round);
+                pen.join(Join::Round);
+            }
+            if !dash.is_empty() {
+                pen.dash(&dash, 0.0);
+            }
             // A mitred corner reaches out up to the mitre limit of 4 half widths.
             let grow = width * 2.0 + 1.0;
-            let straight = commands
-                .iter()
-                .all(|c| matches!(c, Command::MoveTo(_) | Command::LineTo(_)));
-            if dash.is_empty() && straight && commands.len() > 2 * LINE_PART {
-                self.long_line(&commands, &solid, grow, st.paint, deadline)?;
-            } else {
-                let mut pen = solid();
-                if !dash.is_empty() {
-                    pen.dash(&dash, 0.0);
-                }
-                self.paint(&mut commands, Style::Stroke(pen), grow, st.paint);
+            if st.paint.a > 0
+                && let Some(sheet) = stroke(
+                    (self.width, self.height),
+                    &mut commands,
+                    pen,
+                    grow,
+                    deadline,
+                )?
+            {
+                self.lay(&sheet, st.paint);
             }
         }
         Ok(())

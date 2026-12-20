@@ -183,6 +183,28 @@ fn a_painted_icon_goes_everywhere_a_drawing_goes() {
 }
 
 #[test]
+fn lines_have_the_ends_and_dashes_they_should() {
+    let line = |more: &str| {
+        format!("<path d='M20 50h60' fill='none' stroke='red' stroke-width='20' {more}/>")
+    };
+    // Dashes that begin somewhere else are painted.
+    let p = painted(&line("stroke-dasharray='20' stroke-dashoffset='10'"));
+    is(&p, 25.0, 50.0, RED);
+    is(&p, 40.0, 50.0, CLEAR);
+    is(&p, 60.0, 50.0, RED);
+    let p = painted(&line("stroke-dasharray='10 30' stroke-linecap='square'"));
+    is(&p, 12.0, 42.0, RED);
+    is(&p, 38.0, 58.0, RED);
+    is(&p, 45.0, 50.0, CLEAR);
+    // Square ends alone are a longer line; a closed one has no ends.
+    let shapes = icon(&line("stroke-linecap='square'")).shapes;
+    assert!(shapes[0].path.starts_with("M10 50"), "{}", shapes[0].path);
+    assert!(shapes[0].path.ends_with("90 50"), "{}", shapes[0].path);
+    let ring = "<path d='M20 20h60v60z' fill='none' stroke='red' stroke-linecap='square'/>";
+    assert!(icon(ring).shapes[0].path.starts_with("M20 20"));
+}
+
+#[test]
 fn no_drawing_takes_long_or_does_harm() {
     use std::time::{Duration, Instant};
     let start = "<svg viewBox='0 0 100 100'>";
@@ -198,8 +220,15 @@ fn no_drawing_takes_long_or_does_harm() {
     let blurs = "<feGaussianBlur stdDeviation='50'/>".repeat(40);
     let filtered = "<path d='M0 0h9v9z' filter='url(#f)'/>".repeat(2000);
     let rules = ".a .b .c .d{fill:red}".repeat(2000) + &"g g g g path{fill:red}".repeat(2000);
+    let zigzag: String = (0..200)
+        .map(|i| format!("L{} {}", i % 2 * 100, i % 97))
+        .collect();
     for text in [
         deep,
+        format!(
+            "{start}<linearGradient id='a'>{STOPS}</linearGradient><path id='d' d='M0 0{zigzag}' fill='none' stroke='url(#a)' stroke-width='30' stroke-linecap='round' stroke-dasharray='.2 .2'/>{}</svg>",
+            "<use href='#d'/>".repeat(300)
+        ),
         format!("{start}{masks}<g mask='url(#m0)'><path d='M0 0h9v9z'/></g></svg>"),
         format!("{start}<filter id='f'>{blurs}</filter>{filtered}</svg>"),
         format!(
