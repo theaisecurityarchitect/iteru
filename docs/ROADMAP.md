@@ -94,6 +94,15 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 ## 4. Use in documents
 - [x] Scene as editable shapes in PowerPoint, done by Kheru
 - [x] SVG with a PNG for older programs in Word files: Hieratic takes the pictures of all kinds
-- [ ] Scene as editable shapes in Word files (work on Hieratic's side)
-- [ ] Scene as vectors in PDFs (work on Medu's side)
+- [x] Scene as editable shapes in Word files, done by Hieratic
+- [x] Scene in PDFs, done by Medu
 - [x] Accessible title and description, in the scene and in the SVG
+
+## 5. What is read and not yet used, or refused
+- [ ] Icons from SVG files with gradients, texts, clipping and the even-odd rule
+- [ ] Fonts with coloured pictures, such as those for emoji
+- [ ] Line breaks between the words of Thai, Lao, Khmer and Burmese
+- [ ] ZenUML: colours and widths of participants, symbols for further annotators
+- [ ] Tree view: classes other than `highlight`
+- [ ] Edges that move, in the SVG
+- [ ] C4 diagrams: shadows, other outlines, a legend of the tags
