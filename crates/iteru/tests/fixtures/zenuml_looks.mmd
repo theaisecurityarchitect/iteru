@@ -1,0 +1,10 @@
+zenuml
+ title Order
+ @Actor Buyer #ffcc00
+ @Lambda Shop 220 #1168bd
+ @RDS Orders
+ group Back { @SQS Queue @Nonsense Other }
+ Buyer->Shop.order() {
+  Orders.save()
+  Queue.tell()
+ }

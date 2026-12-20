@@ -4,7 +4,7 @@
 use super::{Cursor, Marks, accessibility, uncommented};
 use crate::error::Result;
 use crate::limits::Limits;
-use crate::model::{Diagram, Meta, TreeEntry, TreeView};
+use crate::model::{Diagram, Meta, Style, TreeEntry, TreeView};
 
 const HINT: &str = "write one name on each line, such as src/ or \"my file\" ## what it is";
 
@@ -121,6 +121,19 @@ pub(super) fn parse(
         }
         if let Some(t) = text.strip_prefix("title ").filter(|_| count == 0) {
             meta.title = Some(super::unquote(t).to_string());
+            c.take_line();
+            continue;
+        }
+        if let Some((names, css)) = text
+            .strip_prefix("classDef ")
+            .and_then(|t| t.trim_start().split_once(' '))
+            .filter(|(_, css)| css.contains(':'))
+        {
+            let style = Style::from_css(css);
+            for name in names.split(',').filter(|n| !n.is_empty()) {
+                Limits::check("the number of classes", d.classes.len(), limits.max_nodes)?;
+                d.classes.entry(name.to_string()).or_default().apply(&style);
+            }
             c.take_line();
             continue;
         }

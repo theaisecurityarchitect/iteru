@@ -6,12 +6,14 @@
 
 use std::collections::HashMap;
 
-use super::draw::{Look, arrow_head, cross_head, open_head, polygon, safe_link};
+use super::draw::{Look, arrow_head, cross_head, ink_on, open_head, polygon, safe_link};
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
+use crate::icons::{self, Ready};
 use crate::limits::Deadline;
 use crate::model::{
-    BlockKind, MessageHead, MessageLine, NotePosition, ParticipantKind, SeqEvent, Sequence,
+    BlockKind, MessageHead, MessageLine, NotePosition, Participant, ParticipantKind, SeqEvent,
+    Sequence,
 };
 use crate::scene::{Anchor, Geom, Group, Item, PathBuilder, Role, Shape, Stroke};
 use crate::text::{RichText, TextBlock, TextStyle};
@@ -647,6 +649,7 @@ impl Walk<'_> {
 /// The symbol and label of a participant in a slot of the given box.
 fn participant_items(
     kind: ParticipantKind,
+    icon: Option<&Ready>,
     r: &Rect,
     label: &TextBlock,
     look: &Look,
@@ -674,7 +677,15 @@ fn participant_items(
                 look.fill,
                 look.stroke.clone(),
             )));
-            label.draw_centered(&mut items, c);
+            let Some(icon) = icon else {
+                label.draw_centered(&mut items, c);
+                return items;
+            };
+            let h = (r.h - label.height - 14.0).clamp(8.0, 40.0);
+            let w = (h * icon.ratio()).min(r.w - 8.0);
+            let top = r.y + (r.h - h - 4.0 - label.height) / 2.0;
+            icon.draw(Rect::new(c.x - w / 2.0, top, w, h), look.text, &mut items);
+            label.draw(&mut items, Point::new(c.x, top + h + 4.0), Anchor::Middle);
         }
         ParticipantKind::Actor => {
             let head_r = ih * 0.17;
@@ -824,28 +835,43 @@ pub(crate) fn draw(s: &Sequence, cfg: &Config, deadline: &Deadline) -> Result<Ve
         .enumerate()
         .map(|(i, p)| (p.id.as_str(), i))
         .collect();
+    // Symbols have their text under them, boxes around it.
+    let boxed = |p: &Participant| {
+        matches!(
+            p.kind,
+            ParticipantKind::Participant | ParticipantKind::Collections | ParticipantKind::Queue
+        )
+    };
     let labels: Vec<TextBlock> = s
         .participants
         .iter()
         .map(|p| {
+            let mut ts = actor_text;
+            if let Some(fill) = p.fill.filter(|_| boxed(p)) {
+                ts.color = ink_on(fill, ts.color);
+            }
             block(
                 p.label.as_deref().unwrap_or(&p.id),
-                &actor_text,
+                &ts,
                 Some(cfg.actor_width.max(250.0)),
             )
         })
         .collect();
-    let widths: Vec<f64> = labels
-        .iter()
-        .map(|l| (l.width + 20.0).max(cfg.actor_width))
+    let widths: Vec<f64> = (labels.iter().zip(&s.participants))
+        .map(|(l, p)| {
+            (l.width + 20.0)
+                .max(cfg.actor_width)
+                .max(p.width.unwrap_or(0.0))
+        })
+        .collect();
+    let icons: Vec<Option<Ready>> = (s.participants.iter())
+        .map(|p| {
+            let name = p.icon.as_deref()?;
+            icons::find(name).filter(|_| p.kind == ParticipantKind::Participant)
+        })
         .collect();
     let tallest = labels.iter().map(|l| l.height).fold(0.0, f64::max);
-    let has_symbols = s.participants.iter().any(|p| {
-        !matches!(
-            p.kind,
-            ParticipantKind::Participant | ParticipantKind::Collections | ParticipantKind::Queue
-        )
-    });
+    let has_symbols = icons.iter().any(Option::is_some) || !s.participants.iter().all(boxed);
     let box_h = cfg
         .actor_height
         .max(tallest + if has_symbols { 36.0 } else { 16.0 });
@@ -1063,6 +1089,11 @@ pub(crate) fn draw(s: &Sequence, cfg: &Config, deadline: &Deadline) -> Result<Ve
             [one] => Some(&one.link),
             _ => None,
         });
+        let mut look = look.clone();
+        if let Some(fill) = p.fill {
+            look.fill = Some(fill);
+            look.text = ink_on(fill, look.text);
+        }
         for top in tops {
             let r = Rect::new(w.centers[i] - w.widths[i] / 2.0, top, w.widths[i], box_h);
             out.push(Item::Group(Group {
@@ -1071,6 +1102,7 @@ pub(crate) fn draw(s: &Sequence, cfg: &Config, deadline: &Deadline) -> Result<Ve
                 link: safe_link(link),
                 items: participant_items(
                     p.kind,
+                    icons[i].as_ref(),
                     &r,
                     &labels[i],
                     &look,

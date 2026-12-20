@@ -12,7 +12,7 @@ use crate::layout::grid;
 use crate::limits::Limits;
 use crate::model::{
     AgentNodeType, ArrowHead, Diagram, Direction, Edge, EdgeLine, Flowchart, IconForm,
-    LabelPosition, Meta, Node, NodeShape, Style, Subgraph,
+    LabelPosition, LineCurve, Meta, Motion, Node, NodeShape, Style, Subgraph,
 };
 
 /// The frame of things that are in no subgraph.
@@ -1175,9 +1175,31 @@ impl<'a, 'c> Parser<'a, 'c> {
         let name = self.take_id().to_string();
         if !name.is_empty() && self.c.starts_with("@{") && self.edge_ids.contains_key(&name) {
             self.c.bump();
-            // Edge properties are about animation and curve; the edge is
-            // drawn as it is.
-            self.attributes()?;
+            let map = self.attributes()?;
+            let motion = match motion(&map) {
+                Ok(m) => m,
+                Err((m, hint)) => return Err(Error::input(self.c.problem_at(save, m).hint(hint))),
+            };
+            let curve = match map.get("curve").and_then(Value::as_str) {
+                None => None,
+                Some(name) => match LineCurve::parse(name) {
+                    Some(c) => Some(c),
+                    None => {
+                        let problem = self
+                            .c
+                            .problem_at(save, format!("\"{}\" is not a curve", excerpt(name)))
+                            .hint(format!("one of: {}", LineCurve::NAMES.join(", ")));
+                        return Err(Error::input(problem));
+                    }
+                },
+            };
+            let i = self.edge_ids.get(&name).copied();
+            if let Some(e) = i.and_then(|i| self.chart.edges.get_mut(i)) {
+                if let Some(m) = motion {
+                    e.animation = m;
+                }
+                e.curve = curve.or(e.curve);
+            }
             return self.end_of_statement();
         }
         self.c.set_pos(save);
@@ -1255,6 +1277,34 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.chart.nodes.retain(|n| !subs.contains_key(&n.id));
         Ok(self.chart)
     }
+}
+
+/// What the properties of an edge say about its motion: nothing, that there
+/// is none, or how fast it is.
+#[allow(clippy::type_complexity)]
+pub(super) fn motion(
+    map: &serde_json::Map<String, Value>,
+) -> std::result::Result<Option<Option<Motion>>, (String, &'static str)> {
+    const HINT: &str = "write it like e1@{ animate: true } or e1@{ animation: slow }";
+    let on = match map.get("animate") {
+        None => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(Value::String(s)) if s == "true" || s == "false" => Some(s == "true"),
+        Some(_) => return Err(("\"animate\" is true or false".into(), HINT)),
+    };
+    let speed = match map.get("animation") {
+        None => None,
+        Some(v) => match v.as_str().and_then(Motion::parse) {
+            Some(m) => Some(m),
+            None => return Err(("\"animation\" is slow or fast".into(), HINT)),
+        },
+    };
+    Ok(match (on, speed) {
+        (Some(false), _) => Some(None),
+        (_, Some(m)) => Some(Some(m)),
+        (Some(true), None) => Some(Some(Motion::Fast)),
+        (None, None) => None,
+    })
 }
 
 pub(super) fn parse(c: &mut Cursor<'_>, meta: &mut Meta, limits: &Limits) -> Result<Diagram> {

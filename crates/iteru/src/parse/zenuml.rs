@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Cursor, Marks, accessibility, excerpt};
 use crate::error::{Error, Result};
+use crate::geom::Color;
 use crate::limits::Limits;
 use crate::model::{
     BlockKind, Diagram, MessageHead, MessageLine, Meta, NotePosition, Participant, ParticipantBox,
@@ -14,6 +15,77 @@ use crate::text::marked;
 
 /// Who calls when nobody is named: the one who starts it all.
 const STARTER: &str = "_STARTER_";
+
+/// The icon for a word behind an `@` that is no kind of participant. Names
+/// of cloud services lead to what they do, not to the signs of their makers;
+/// other words are taken as the name of an icon.
+fn icon_of(word: &str) -> &str {
+    const SERVICES: &[(&str, &[&str])] = &[
+        ("code", &["lambda", "function", "cloudrun", "apprunner"]),
+        (
+            "server",
+            &[
+                "ec2",
+                "ecs",
+                "eks",
+                "compute",
+                "vm",
+                "fargate",
+                "kubernetes",
+                "aks",
+                "gke",
+            ],
+        ),
+        ("archive", &["s3", "bucket", "storage", "blob", "efs"]),
+        (
+            "database",
+            &[
+                "rds",
+                "dynamo",
+                "aurora",
+                "redshift",
+                "cosmos",
+                "sql",
+                "redis",
+                "cache",
+                "firestore",
+                "bigquery",
+            ],
+        ),
+        (
+            "message",
+            &[
+                "sqs",
+                "sns",
+                "pubsub",
+                "eventbridge",
+                "servicebus",
+                "eventhub",
+                "kinesis",
+                "kafka",
+            ],
+        ),
+        (
+            "network",
+            &["gateway", "vpc", "route53", "dns", "loadbalancer", "elb"],
+        ),
+        ("globe", &["cloudfront", "cdn", "browser", "web"]),
+        ("activity", &["cloudwatch", "monitor", "cloudtrail"]),
+        (
+            "shield",
+            &["iam", "cognito", "waf", "activedirectory", "auth"],
+        ),
+        ("key", &["kms", "secret", "vault"]),
+    ];
+    let hit = SERVICES
+        .iter()
+        .find(|(_, parts)| parts.iter().any(|p| word.contains(p)));
+    match hit {
+        // A word that is an icon itself stays what it is.
+        Some((name, _)) if crate::icons::find_built_in(word).is_none() => name,
+        _ => word,
+    }
+}
 
 fn fail<T>(c: &Cursor<'_>, at: usize, message: impl Into<String>, hint: &str) -> Result<T> {
     Err(Error::input(c.problem_at(at, message).hint(hint)))
@@ -577,28 +649,22 @@ impl Parser<'_, '_, '_> {
                 self.arrow(from, None, true, scope, out)
             }
             lower => {
-                // Other words stand for pictures Iteru does not have.
-                let kind = ParticipantKind::parse(lower).unwrap_or_default();
+                let lower = lower.to_string();
                 self.c.skip_space();
-                self.declare(Some(kind)).map(|_| ())
+                self.declare(Some(&lower)).map(|_| ())
             }
         }
     }
 
     /// `A`, `A as Alice`, with a kind if one stood before it.
-    fn declare(&mut self, kind: Option<ParticipantKind>) -> Result<String> {
+    fn declare(&mut self, kind: Option<&str>) -> Result<String> {
         self.c.skip_space();
         let at = self.c.pos();
         let name = self.needs_name("write it like @Actor Alice")?;
         self.declared(name, kind, at)
     }
 
-    fn declared(
-        &mut self,
-        name: String,
-        kind: Option<ParticipantKind>,
-        at: usize,
-    ) -> Result<String> {
+    fn declared(&mut self, name: String, kind: Option<&str>, at: usize) -> Result<String> {
         let i = self.participant(&name, at)?;
         self.c.skip_space();
         if self.c.eat_word("as") {
@@ -606,14 +672,30 @@ impl Parser<'_, '_, '_> {
             self.seq.participants[i].label = Some(label);
             self.c.skip_space();
         }
-        // A width or a colour: read, not drawn.
-        self.c.take_while(|ch| ch.is_ascii_digit());
-        self.c.skip_space();
-        if self.c.eat("#") {
-            self.c.take_while(|ch| ch.is_ascii_hexdigit());
+        let width = self.c.take_while(|ch| ch.is_ascii_digit());
+        if let Ok(w) = width.parse::<f64>() {
+            self.seq.participants[i].width = Some(w);
         }
-        if let Some(k) = kind {
-            self.seq.participants[i].kind = k;
+        self.c.skip_space();
+        let at = self.c.pos();
+        if self.c.eat("#") {
+            let hex = self.c.take_while(|ch| ch.is_ascii_hexdigit());
+            let Some(colour) = Color::parse(&format!("#{hex}")) else {
+                return fail(
+                    self.c,
+                    at,
+                    format!("\"#{}\" is not a colour", excerpt(hex)),
+                    "write it like #ffcc00",
+                );
+            };
+            self.seq.participants[i].fill = Some(colour);
+        }
+        if let Some(word) = kind {
+            let p = &mut self.seq.participants[i];
+            match ParticipantKind::parse(word) {
+                Some(k) => p.kind = k,
+                None => p.icon = Some(icon_of(word).to_string()),
+            }
         }
         Ok(name)
     }
@@ -650,11 +732,11 @@ impl Parser<'_, '_, '_> {
             let at = self.c.pos();
             let kind = if self.c.eat("@") {
                 let word = self.c.take_while(word_char).to_ascii_lowercase();
-                Some(ParticipantKind::parse(&word).unwrap_or_default())
+                Some(word)
             } else {
                 None
             };
-            let name = self.declare(kind)?;
+            let name = self.declare(kind.as_deref())?;
             if !self.boxed.insert(name.clone()) {
                 return fail(
                     self.c,

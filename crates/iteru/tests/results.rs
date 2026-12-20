@@ -43,6 +43,9 @@ const DATA: &str = include_str!("fixtures/data.mmd");
 const USECASE: &str = include_str!("fixtures/usecase.mmd");
 const C4: &str = include_str!("fixtures/c4.mmd");
 const C4_PLACES: &str = include_str!("fixtures/c4_places.mmd");
+const FLOWCHART_MOTION: &str = include_str!("fixtures/flowchart_motion.mmd");
+const ZENUML_LOOKS: &str = include_str!("fixtures/zenuml_looks.mmd");
+const TREEVIEW_CLASSES: &str = include_str!("fixtures/treeview_classes.mmd");
 const GITGRAPH: &str = include_str!("fixtures/gitgraph.mmd");
 
 const ALL: &[(&str, &str)] = &[
@@ -68,6 +71,9 @@ const ALL: &[(&str, &str)] = &[
     ("requirement", REQUIREMENT),
     ("c4", C4),
     ("c4_places", C4_PLACES),
+    ("flowchart_motion", FLOWCHART_MOTION),
+    ("zenuml_looks", ZENUML_LOOKS),
+    ("treeview_classes", TREEVIEW_CLASSES),
     ("usecase", USECASE),
     ("data", DATA),
     ("zenuml", ZENUML),
@@ -2269,6 +2275,78 @@ fn c4_diagram_shows_what_was_written() {
         assert!(!svg.contains("NaN") && !svg.contains("inf"), "{src}");
         read_png(&scene.to_png(1.0, &limits).unwrap());
     }
+}
+
+#[test]
+fn edges_move_and_bend_one_by_one() {
+    let scene = sound(FLOWCHART_MOTION, &["Start", "End"]);
+    let mut edges = Vec::new();
+    groups(&scene.items, Role::Edge, &mut edges);
+    let line = |name: &str| {
+        let g = edges
+            .iter()
+            .find(|g| g.id.as_deref() == Some(name))
+            .unwrap();
+        let Item::Shape(s) = &g.items[0] else {
+            panic!()
+        };
+        (g.motion, s)
+    };
+    use iteru::model::Motion;
+    assert_eq!(line("e1").0, Some(Motion::Fast));
+    assert_eq!(line("e2").0, Some(Motion::Slow));
+    assert_eq!(line("e3").0, None);
+    assert!(!line("e1").1.stroke.as_ref().unwrap().dash.is_empty());
+    assert!(line("e3").1.stroke.as_ref().unwrap().dash.is_empty());
+    // Steps are level and upright, a smooth curve is made of curves.
+    let curved = |name: &str| format!("{:?}", line(name).1.geom).contains("Cubic");
+    assert!(curved("e1") && !curved("e3") && !curved("e4"));
+    assert_eq!(scene.to_svg().matches("<animate ").count(), 2);
+
+    let one = |more: &str| scene_of(&format!("flowchart LR\nA e1@--> B\n{more}")).to_svg();
+    assert!(!one("e1@{ animation: slow }\ne1@{ animate: false }").contains("<animate"));
+    let used = scene_of("usecase\n actor A\n A go@--> B(\"B\")\n go@{ animation: slow }");
+    assert!(used.to_svg().contains("<animate "));
+    for (more, word) in [
+        ("e1@{ animation: warp }", "slow or fast"),
+        ("e1@{ animate: 7 }", "true or false"),
+        ("e1@{ curve: zigzag }", "not a curve"),
+    ] {
+        let src = format!("flowchart LR\nA e1@--> B\n{more}");
+        let e = iteru::read(&src, &Limits::default())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(word) && e.contains("line 3"), "{e}");
+    }
+}
+
+#[test]
+fn zenuml_participants_have_colours_widths_and_icons() {
+    let scene = sound(ZENUML_LOOKS, &["Buyer", "Shop", "Other", "order()"]);
+    let shop = box_of(&scene, Role::Node, "Shop");
+    assert!((shop.w - 220.0).abs() < 0.1);
+    let mut nodes = Vec::new();
+    groups(&scene.items, Role::Node, &mut nodes);
+    let parts = |name: &str| {
+        let g = nodes
+            .iter()
+            .find(|g| g.id.as_deref() == Some(name))
+            .unwrap();
+        g.items.len()
+    };
+    assert!(parts("Shop") > parts("Other") && parts("Queue") > parts("Other"));
+    let svg = scene.to_svg();
+    assert!(svg.contains("#1168bd") && svg.contains("#ffcc00"));
+    let bad = iteru::read("zenuml\n@Actor A #12\nA.x", &Limits::default()).unwrap_err();
+    assert!(bad.to_string().contains("not a colour"), "{bad}");
+}
+
+#[test]
+fn tree_views_take_the_styles_of_their_classes() {
+    let svg = sound(TREEVIEW_CLASSES, &["main.rs", "legacy.rs", "lib.rs"]).to_svg();
+    assert!(svg.contains("#d4f7d4") && svg.contains("#aa0000"), "{svg}");
+    // A file may be called like the word that describes a class.
+    sound("treeView\n classDef\n classDef old", &["classDef old"]);
 }
 
 #[test]

@@ -13,7 +13,7 @@ use crate::error::Result;
 use crate::geom::{Point, Rect};
 use crate::layout::layered::{self, Dir, Graph};
 use crate::limits::{Deadline, Limits};
-use crate::model::{ArrowHead, Direction, Edge, EdgeLine, Flowchart, NodeShape, Style};
+use crate::model::{ArrowHead, Direction, Edge, EdgeLine, Flowchart, Motion, NodeShape, Style};
 use crate::scene::{Geom, Group, Item, PathBuilder, Role, Shape, Stroke};
 use crate::text::{RichText, TextBlock, TextStyle};
 use crate::theme::{Config, Curve, Theme};
@@ -377,6 +377,13 @@ pub(super) fn edge_look(e: &Edge, all: &Style, theme: &Theme) -> Option<(Look, b
     Some((look.with(&st), thick))
 }
 
+/// A line can only be seen to move if it has dashes.
+pub(super) fn dashes_for(motion: Option<Motion>, line: &mut Stroke) {
+    if motion.is_some() && line.dash.is_empty() {
+        line.dash = vec![9.0, 5.0];
+    }
+}
+
 /// The line of an edge and what is at its ends. `pts` runs from outline to
 /// outline and has at least two points.
 pub(super) fn edge_items(
@@ -392,10 +399,12 @@ pub(super) fn edge_items(
     let tip_start = pts[pts.len() - 1];
     let dir_start = shorten_end(&mut pts, mark_of(e.arrow_start, thick).gap);
     pts.reverse();
+    let mut line = stroke.clone();
+    dashes_for(e.animation, &mut line);
     let mut items = vec![Item::Shape(Shape::new(
         line_path(&pts, curve),
         None,
-        Some(stroke.clone()),
+        Some(line),
     ))];
     draw_mark(e.arrow_end, tip_end, dir_end, stroke, thick, &mut items);
     draw_mark(
@@ -729,11 +738,16 @@ fn draw_as(
         let label_at = route
             .label
             .map(|at| if a == b { at } else { still_on(&pts, at) });
+        let curve = match e.curve {
+            Some(c) if cfg.grid.is_none() => Curve::parse(c.as_str()).unwrap_or(cfg.curve),
+            _ => cfg.curve,
+        };
         if a != b {
-            pts = steps(pts, cfg.curve, flow.around[a].horizontal());
+            pts = steps(pts, curve, flow.around[a].horizontal());
         }
-        let items = edge_items(e, pts, &stroke, thick, cfg.curve);
+        let items = edge_items(e, pts, &stroke, thick, curve);
         out.push(Item::Group(Group {
+            motion: e.animation,
             role: Role::Edge,
             id: e.id.clone(),
             from: Some(e.from.clone()),

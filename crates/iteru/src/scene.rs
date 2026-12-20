@@ -162,6 +162,10 @@ pub struct Group {
     /// A short text shown when pointing at the thing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<String>,
+    /// Whether the dashes of its lines move along them, and how fast. Only an
+    /// SVG moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<crate::model::Motion>,
     /// The members, from back to front.
     pub items: Vec<Item>,
 }

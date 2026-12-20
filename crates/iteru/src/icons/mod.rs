@@ -323,7 +323,7 @@ fn bare(name: &str) -> String {
     name.strip_prefix("fa_").unwrap_or(&name).to_string()
 }
 
-fn find_built_in(name: &str) -> Option<&'static str> {
+pub(crate) fn find_built_in(name: &str) -> Option<&'static str> {
     let drawing = |name: &str| {
         let name = names::OTHERS
             .iter()

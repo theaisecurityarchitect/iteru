@@ -775,6 +775,15 @@ impl Checker<'_> {
     }
 
     fn treeview(&mut self, d: &crate::model::TreeView) -> Result<()> {
+        Limits::check(
+            "the number of classes",
+            d.classes.len(),
+            self.limits.max_nodes,
+        )?;
+        for (name, st) in &d.classes {
+            self.id(&format!("/classes/{name}"), name);
+            self.style(&format!("/classes/{name}"), st);
+        }
         let mut count = 0usize;
         let mut todo: Vec<(&crate::model::TreeEntry, String, usize)> = Vec::new();
         for (i, n) in d.nodes.iter().enumerate().rev() {
@@ -1728,6 +1737,14 @@ impl Checker<'_> {
             }
             self.opt_label(&format!("/participants/{i}/label"), p.label.as_ref())?;
             self.opt_link(&format!("/participants/{i}/link"), p.link.as_ref())?;
+            self.opt_label(&format!("/participants/{i}/icon"), p.icon.as_ref())?;
+            if p.width.is_some_and(|w| !(0.0..=2000.0).contains(&w)) {
+                self.problem(
+                    format!("/participants/{i}/width"),
+                    "a width is a number from 0 to 2000".into(),
+                    None,
+                );
+            }
             Limits::check(
                 "the number of links of a participant",
                 p.menu.len(),

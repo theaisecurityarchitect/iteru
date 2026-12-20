@@ -1,0 +1,9 @@
+flowchart LR
+ A[Start] e1@--> B[Middle]
+ B e2@==>|fast| C[End]
+ A e3@--> D[Below]
+ D e4@--> C
+ e1@{ animate: true }
+ e2@{ animation: slow }
+ e3@{ curve: step }
+ e4@{ curve: linear }

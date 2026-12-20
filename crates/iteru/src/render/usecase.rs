@@ -9,7 +9,7 @@ use super::draw::{
     Look, arrow_head, clip_end, clip_start, cross_head, ellipse_points, frame_title, line_path,
     open_head, polygon, rect_points, shorten_end, steps, still_on,
 };
-use super::flowchart::dir_of;
+use super::flowchart::{dashes_for, dir_of};
 use crate::data::{Data, with_key};
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
@@ -830,6 +830,7 @@ pub(super) fn draw(
                 )));
             }
         }
+        dashes_for(r.animation, &mut line);
         items.push(Item::Shape(Shape::new(
             line_path(&pts, cfg.curve),
             None,
@@ -838,6 +839,7 @@ pub(super) fn draw(
         items.extend(heads);
         out.push(Item::Group(Group {
             role: Role::Edge,
+            motion: r.animation,
             id: r.id.clone(),
             from: Some(r.from.clone()),
             to: Some(r.to.clone()),

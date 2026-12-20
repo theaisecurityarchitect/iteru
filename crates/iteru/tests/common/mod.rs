@@ -197,7 +197,7 @@ pub fn read_xml(src: &str) -> Result<Xml, String> {
 pub fn check_svg_is_harmless(xml: &Xml) -> Result<(), String> {
     const ELEMENTS: &[&str] = &[
         "svg", "title", "desc", "g", "rect", "ellipse", "line", "polygon", "polyline", "path",
-        "text", "tspan", "image",
+        "text", "tspan", "image", "animate",
     ];
     const ATTRIBUTES: &[&str] = &[
         "xmlns",
@@ -251,6 +251,29 @@ pub fn check_svg_is_harmless(xml: &Xml) -> Result<(), String> {
     for e in &xml.elements {
         if !ELEMENTS.contains(&e.name.as_str()) {
             return Err(format!("the element <{}>", e.name));
+        }
+        if e.name == "animate" {
+            // Only dashes may move. Other values could change an address.
+            let seconds = |v: &str| {
+                v.strip_suffix('s')
+                    .is_some_and(|n| n.parse::<f64>().is_ok())
+            };
+            for (k, v) in &e.attributes {
+                let fine = match k.as_str() {
+                    "attributeName" => v == "stroke-dashoffset",
+                    "from" | "to" => v.parse::<f64>().is_ok_and(f64::is_finite),
+                    "dur" => seconds(v),
+                    "repeatCount" => v == "indefinite",
+                    _ => false,
+                };
+                if !fine {
+                    return Err(format!("{k}={v:?} of <animate>"));
+                }
+            }
+            if !e.attributes.iter().any(|(k, _)| k == "attributeName") {
+                return Err("an <animate> that does not say what".into());
+            }
+            continue;
         }
         for (k, v) in &e.attributes {
             if !ATTRIBUTES.contains(&k.as_str()) {

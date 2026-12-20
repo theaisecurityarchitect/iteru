@@ -278,7 +278,12 @@ placed in rows and columns instead of by the direction of its lines:
 - Edge `line`: `solid` (default), `dotted`, `thick`, `invisible`.
   `arrow_start` and `arrow_end`: `none`, `arrow`, `circle`, `cross`; an edge
   ends in an arrow unless told otherwise. `length` asks for more ranks between
-  the ends. An edge also takes `id`, `markdown` and `style`.
+  the ends. An edge also takes `id`, `markdown` and `style`. Its `curve` is
+  `basis`, `linear`, `rounded`, `step`, `stepBefore`, `stepAfter` or `natural`;
+  on a grid it changes nothing. With `animation`, `slow` or `fast`, the line is
+  dashed and in an SVG the dashes move to its end; a PNG and the scene stand
+  still. From Mermaid text these are `e1@{ animate: true, curve: linear }` for
+  an edge written `A e1@--> B`.
 - A subgraph has `id`, `label`, `members` (nodes and other subgraphs),
   `classes` and `style`. Its `direction` is the way things run inside. It is
   followed as long as no edge leads from something in the subgraph to
@@ -320,6 +325,8 @@ placed in rows and columns instead of by the direction of its lines:
 
 - Participant `kind`: `participant` (default), `actor`, `boundary`,
   `control`, `entity`, `database`, `collections`, `queue`.
+- A participant may have a `fill`, a `width` (its least) and, if it is a plain
+  box, an [`icon`](#icons-and-pictures) above its text.
 - A participant may have a `link` and a `menu` of further ones, each with
   `label` and `link`. Pictures open no menus, so they are kept as data; a
   menu of one entry is used as the `link`. From Mermaid text they come from
@@ -343,9 +350,10 @@ placed in rows and columns instead of by the direction of its lines:
 - Text that starts with `zenuml` gives this kind too. Calls (`A.call(x) { }`)
   activate whom they reach, `x = A.call()` and `return` are answers, `new A()`
   creates, `A->B: text` does not wait. `if`, `while`, `for`, `opt`, `par`,
-  `try` and `section` are blocks, `//` above a statement is a note. Colours
-  and widths of participants are read and not used, and annotators Iteru has
-  no symbol for (`@Lambda`) give a box.
+  `try` and `section` are blocks, `//` above a statement is a note. A
+  participant may have a width and a colour behind its name, `A 200 #ffcc00`.
+  An annotator that is no `kind` is the name of an icon (`@Cloud`); those of
+  cloud services lead to what they do, such as `@Lambda` to `code`.
 
 ## Entity relationship diagram
 
@@ -1322,7 +1330,11 @@ placed in rows and columns instead of by the direction of its lines:
   without an `icon` get the one that fits them. Any other [icon](#icons-and-pictures) goes by its name.
   `filenameIcons`, `extensionIcons` and `defaultIconPack` say which icon goes
   with which file.
-- The class `highlight` marks a line; other classes do nothing.
+- `classes` holds styles by name: `fill` and `stroke` draw a box behind a
+  line, `color`, `size`, `weight` and `italic` change its text. A line names
+  those it takes in its own `classes`. `highlight` marks a line also without
+  being described. In Mermaid text a class is described with
+  `classDef name fill:#dfd` on a line of its own.
 - The settings in the group `treeView` are `rowIndent`, `paddingX`,
   `paddingY`, `lineThickness` and `showIcons`.
 - From Mermaid text, `treeView` or `treeView-beta` starts the tree, set in
@@ -1648,8 +1660,8 @@ placed in rows and columns instead of by the direction of its lines:
   flowchart.
 - Actors, use cases, boundaries, tables and relations take `classes` and
   `style`.
-- In Mermaid text a key written twice in a table is refused, and how fast an
-  edge moves is read and not used.
+- In Mermaid text a key written twice in a table is refused. A
+  relation may have an `animation`, as an [edge](#flowchart) has.
 
 ## The scene
 

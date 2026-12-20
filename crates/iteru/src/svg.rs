@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 
 use crate::font::{Fonts, honest, turns};
 use crate::geom::Color;
+use crate::model::Motion;
 use crate::scene::{Anchor, Geom, Group, Item, Role, Scene, Seg, Shape, Stroke, TextLine};
 
 /// Writes a number briefly and the same on every machine.
@@ -362,11 +363,39 @@ fn group(out: &mut String, g: &Group, depth: usize, links: bool) {
         escape(out, &honest(tip));
         out.push_str("</title>");
     }
+    if let Some(motion) = g.motion {
+        moving(out, &g.items, motion);
+    }
     items(out, &g.items, depth + 1, links && link.is_none());
     out.push_str("</g>");
     if link.is_some() {
         out.push_str("</a>");
     }
+}
+
+/// Lets the dashes of the lines in a group move towards their ends, again
+/// and again by one dash and one gap.
+fn moving(out: &mut String, list: &[Item], motion: Motion) {
+    let period = list.iter().find_map(|i| match i {
+        Item::Shape(s) => {
+            let dash = &s.stroke.as_ref()?.dash;
+            let all: f64 = dash.iter().sum();
+            // An odd list is gone through twice before it starts again.
+            let all = if dash.len() % 2 == 1 { 2.0 * all } else { all };
+            (all.is_finite() && all > 0.0).then_some(all)
+        }
+        _ => None,
+    });
+    let Some(period) = period else { return };
+    let speed = match motion {
+        Motion::Slow => 18.0,
+        Motion::Fast => 45.0,
+    };
+    out.push_str("<animate attributeName=\"stroke-dashoffset\" from=\"");
+    num(out, period);
+    out.push_str("\" to=\"0\" dur=\"");
+    num(out, (period / speed).clamp(0.05, 100.0));
+    out.push_str("s\" repeatCount=\"indefinite\"/>");
 }
 
 fn items(out: &mut String, list: &[Item], depth: usize, links: bool) {

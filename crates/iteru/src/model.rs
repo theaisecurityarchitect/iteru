@@ -78,6 +78,36 @@ macro_rules! string_enum {
 }
 
 string_enum! {
+    /// How fast dashes move along a line.
+    pub enum Motion {
+        /// Slowly.
+        Slow = "slow",
+        /// Fast.
+        Fast = "fast",
+    }
+}
+
+string_enum! {
+    /// How a line bends.
+    pub enum LineCurve {
+        /// A smooth curve near its points.
+        Basis = "basis" | "bumpX" | "bumpY" | "bundle",
+        /// Straight pieces.
+        Linear = "linear",
+        /// Straight pieces with rounded corners.
+        Rounded = "rounded",
+        /// Right-angled steps, turning half-way.
+        Step = "step",
+        /// Right-angled steps, turning at the start.
+        StepBefore = "stepBefore",
+        /// Right-angled steps, turning at the end.
+        StepAfter = "stepAfter",
+        /// A smooth curve through its points.
+        Natural = "natural" | "cardinal" | "catmullRom" | "monotoneX" | "monotoneY",
+    }
+}
+
+string_enum! {
     /// The direction a diagram flows in.
     #[derive(Default)]
     pub enum Direction {
@@ -577,6 +607,14 @@ pub struct Edge {
     /// The least number of ranks the edge spans, from 1.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub length: u32,
+    /// How this line bends. Without it the setting `curve` counts. Lines of
+    /// block diagrams and on a grid keep their right angles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve: Option<LineCurve>,
+    /// Whether dashes move along the line, and how fast. Only an SVG moves;
+    /// elsewhere the line is dashed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<Motion>,
     /// Style of this edge alone.
     #[serde(default, skip_serializing_if = "Style::is_empty")]
     pub style: Style,
@@ -595,6 +633,8 @@ impl Edge {
             arrow_start: ArrowHead::None,
             arrow_end: ArrowHead::Arrow,
             length: 1,
+            curve: None,
+            animation: None,
             style: Style::default(),
         }
     }
@@ -680,7 +720,7 @@ string_enum! {
         /// A database symbol.
         Database = "database",
         /// A stack of boxes.
-        Collections = "collections",
+        Collections = "collections" | "collection",
         /// A queue symbol.
         Queue = "queue",
     }
@@ -698,6 +738,16 @@ pub struct Participant {
     /// How it is drawn.
     #[serde(default, skip_serializing_if = "is_default")]
     pub kind: ParticipantKind,
+    /// The name of an icon, which stands above the text in its box. Only a
+    /// participant of the kind `participant` shows one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// The colour of its box or symbol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Color>,
+    /// The least width of its box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
     /// A link attached to it. It is data and is never opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
@@ -2551,7 +2601,8 @@ pub struct TreeEntry {
     /// are kept but not drawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    /// Names of classes. `highlight` marks the line, others do nothing.
+    /// Names of classes whose style the line takes. `highlight` marks it
+    /// also if it is not described.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub classes: Vec<String>,
     /// What is below it.
@@ -2567,6 +2618,9 @@ pub struct TreeView {
     /// The lines at the top, each with what is below it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nodes: Vec<TreeEntry>,
+    /// Styles by class name. `fill` and `stroke` draw a box behind the line.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Style>,
 }
 
 // ---------------------------------------------------------------------------
@@ -3505,6 +3559,10 @@ pub struct UseRelation {
     /// The least number of ranks it spans, from 1.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub length: u32,
+    /// Whether dashes move along the line, and how fast. Only an SVG moves;
+    /// elsewhere the line is dashed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<Motion>,
     /// Names of classes whose style it takes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub classes: Vec<String>,
@@ -3516,6 +3574,7 @@ pub struct UseRelation {
 impl Default for UseRelation {
     fn default() -> Self {
         Self {
+            animation: None,
             id: None,
             from: String::new(),
             to: String::new(),

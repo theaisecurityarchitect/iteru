@@ -3,11 +3,11 @@
 
 use serde_json::{Map, Value};
 
-use super::draw::polygon;
+use super::draw::{Look, ink_on, polygon};
 use crate::error::Result;
 use crate::geom::{Color, Point, Rect};
 use crate::limits::Deadline;
-use crate::model::{TreeEntry, TreeView};
+use crate::model::{Style, TreeEntry, TreeView};
 use crate::scene::{Anchor, Geom, Group, Item, Role, Shape, Stroke};
 use crate::text::{RichText, TextBlock, TextStyle};
 use crate::theme::{Config, flag, num};
@@ -135,10 +135,21 @@ pub(super) fn draw(
         deadline.check()?;
         let folder = n.label.ends_with('/') || !n.children.is_empty();
         let ink = if folder { folder_ink } else { label_ink };
-        let mut ts = TextStyle::new(size, ink);
-        ts.bold = folder;
+        let mut own = Style::default();
+        for class in n.classes.iter().filter_map(|c| d.classes.get(c)) {
+            own.apply(class);
+        }
+        let look = Look::new(theme.background, line_ink, ink, size).with(&own);
+        let mut ts = TextStyle::new(look.size, look.text);
+        ts.bold = folder || look.bold;
+        ts.italic = look.italic;
+        if own.color.is_none()
+            && let Some(fill) = own.fill
+        {
+            ts.color = ink_on(fill, ink);
+        }
         let text = TextBlock::layout(&RichText::plain(&spaced(&n.label)), &ts, None);
-        let line_h = size * ts.line_height;
+        let line_h = look.size.max(size) * ts.line_height;
         let h = text.height.max(line_h) + 2.0 * pad_y;
         let mid = y + h / 2.0;
         let mut x = depth as f64 * step;
@@ -190,7 +201,19 @@ pub(super) fn draw(
             );
             x += note.width;
         }
-        if n.classes.iter().any(|c| c == "highlight") {
+        let described = own.fill.is_some() || own.stroke.is_some();
+        if described {
+            items.insert(
+                0,
+                Item::Shape(Shape::rect(
+                    Rect::new(left, y + 1.0, x + pad_x - left, h - 2.0),
+                    3.0,
+                    own.fill,
+                    own.stroke.as_ref().and(look.stroke.clone()),
+                )),
+            );
+        }
+        if !described && n.classes.iter().any(|c| c == "highlight") {
             items.insert(
                 0,
                 Item::Shape(Shape::rect(

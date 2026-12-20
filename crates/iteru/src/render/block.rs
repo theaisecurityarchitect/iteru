@@ -750,6 +750,7 @@ pub(super) fn draw(
         let mid = place.unwrap_or_else(|| point_along(&pts, along));
         out.push(Item::Group(Group {
             role: Role::Edge,
+            motion: e.animation,
             id: e.id.clone(),
             from: Some(e.from.clone()),
             to: Some(e.to.clone()),

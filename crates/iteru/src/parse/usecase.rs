@@ -438,8 +438,12 @@ impl Parser<'_, '_, '_> {
                         "its label stands in the relation: A name@-- \"label\" --> B",
                     );
                 }
-                for (key, _) in e.data.into_iter().flatten() {
-                    // A picture does not move, so how fast is not kept.
+                let data: serde_json::Map<_, _> = e.data.into_iter().flatten().collect();
+                match super::flowchart::motion(&data) {
+                    Ok(m) => r.animation = m.unwrap_or(r.animation),
+                    Err((m, hint)) => return fail(self.c, at, m, hint),
+                }
+                for (key, _) in data {
                     if !matches!(key.as_str(), "animate" | "animation") {
                         return fail(
                             self.c,
