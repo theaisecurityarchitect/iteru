@@ -6,29 +6,19 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use zeno::{Cap, Command, Fill, Join, Mask, Stroke as PenStroke, Style, Vector};
+use zeno::{Cap, Command, Fill, Join, Stroke as PenStroke, Style, Vector};
 
 use crate::error::{Error, Result};
-use crate::font::{Fonts, PathSink, SLANT};
+use crate::font::{Bitmap, Fonts, PathSink, SLANT};
 use crate::geom::{Color, Point};
 use crate::limits::{Deadline, Limits};
+use crate::paint::{Cover, MAX_PATH_POINTS, MAX_PEN, MAX_SIDE, Matrix, Pixels, Sheet, cover};
 use crate::picture::Picture;
 use crate::scene::{Geom, Item, Scene, Seg, Shape, TextLine};
 
 /// A quarter circle as one cubic curve: how far the control points are out.
 const KAPPA: f64 = 0.552_284_8;
 
-/// The rasterizer counts in fixed point and can only take shapes that span
-/// less than 32768 pixels. So a picture is at most `MAX_SIDE` pixels wide and
-/// high, points that lie more than `OUTSIDE` pixels outside of it are moved
-/// to that distance (nothing of that can be seen, apart from the slope of a
-/// line that comes from very far), and a pen is at most `MAX_PEN` wide.
-const MAX_SIDE: f64 = 32_000.0;
-const OUTSIDE: f32 = 64.0;
-const MAX_PEN: f32 = 128.0;
-
-/// The most points one outline may have.
-const MAX_PATH_POINTS: usize = 200_000;
 /// A solid line of more straight pieces than twice this is drawn in parts
 /// of this many.
 const LINE_PART: usize = 1024;
@@ -46,12 +36,12 @@ struct Canvas {
     read: HashMap<(usize, usize), Rc<Pixels>>,
 }
 
-/// A picture ready to be painted.
-struct Pixels {
-    width: usize,
-    data: Vec<u8>,
-}
-
+/// The side of the pieces a picture in a font is drawn in.
+const TILE: f64 = 512.0;
+/// The longest side a painted glyph is worked out with, in pixels.
+const LARGEST: f64 = 1536.0;
+/// The most pixels of one picture in a font.
+const MAX_GLYPH_PIXELS: u64 = 4 << 20;
 /// How many bytes of pictures are kept for the next time they are shown.
 const KEPT: usize = 128 << 20;
 
@@ -250,95 +240,21 @@ fn commands_of(geom: &Geom, map: &Map) -> Vec<Command> {
     c
 }
 
-/// Moves every point of a path into the box from `lo` to `hi` and then by
-/// `-shift`. Returns the box around all points, control points included, or
-/// nothing if the path is empty or has a point that is not a number.
-fn tame(
-    commands: &mut [Command],
-    lo: Vector,
-    hi: Vector,
-    shift: Option<Vector>,
-) -> Option<(f32, f32, f32, f32)> {
-    let mut b: Option<(f32, f32, f32, f32)> = None;
-    let mut ok = true;
-    let mut fix = |p: &mut Vector| {
-        if !(p.x.is_finite() && p.y.is_finite()) {
-            ok = false;
-            return;
-        }
-        p.x = p.x.clamp(lo.x, hi.x);
-        p.y = p.y.clamp(lo.y, hi.y);
-        if let Some(s) = shift {
-            p.x -= s.x;
-            p.y -= s.y;
-        }
-        b = Some(match b {
-            None => (p.x, p.y, p.x, p.y),
-            Some((x0, y0, x1, y1)) => (x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y)),
-        });
-    };
-    for c in commands {
-        match c {
-            Command::MoveTo(p) | Command::LineTo(p) => fix(p),
-            Command::QuadTo(a, p) => {
-                fix(a);
-                fix(p);
-            }
-            Command::CurveTo(a, b, p) => {
-                fix(a);
-                fix(b);
-                fix(p);
-            }
-            Command::Close => {}
-        }
-    }
-    if ok { b } else { None }
-}
-
 impl Canvas {
-    /// How much of each pixel a path covers. `grow` is how far the paint may
-    /// reach beyond the points of the path (half the pen width, more at
-    /// corners). Returns the sheet with where its corner lies in the
-    /// picture, its width and its height.
-    fn cover(
-        &self,
-        commands: &mut [Command],
-        style: Style<'_>,
-        grow: f32,
-    ) -> Option<(Vec<u8>, i64, i64, usize, usize)> {
-        if commands.len() > MAX_PATH_POINTS {
-            return None;
-        }
-        let (cw, ch) = (self.width as f32, self.height as f32);
-        let lo = Vector::new(-OUTSIDE, -OUTSIDE);
-        let hi = Vector::new(cw + OUTSIDE, ch + OUTSIDE);
-        let (x0, y0, x1, y1) = tame(commands, lo, hi, None)?;
-        if x1 + grow < 0.0 || y1 + grow < 0.0 || x0 - grow > cw || y0 - grow > ch {
-            return None;
-        }
-        // The shape is drawn at the corner of a sheet of its own size and
-        // then laid onto the picture where it belongs. The move is by whole
-        // pixels, so the edges come out the same.
-        let (tx, ty) = ((x0 - grow).floor(), (y0 - grow).floor());
-        tame(commands, lo, hi, Some(Vector::new(tx, ty)))?;
-        let mut mask = Mask::new(&*commands);
-        mask.style(style);
-        let (alpha, place) = mask.render();
-        let (mw, mh) = (place.width as usize, place.height as usize);
-        if mw == 0 || mh == 0 || alpha.len() < mw * mh {
-            return None;
-        }
-        Some((
-            alpha,
-            i64::from(place.left) + tx as i64,
-            i64::from(place.top) + ty as i64,
-            mw,
-            mh,
-        ))
+    /// How much of each pixel a path covers; see [`cover`].
+    fn cover(&self, commands: &mut [Command], style: Style<'_>, grow: f32) -> Option<Cover> {
+        cover((self.width, self.height), commands, style, grow)
     }
 
     /// Lays a sheet of coverage onto the picture in one colour.
-    fn lay(&mut self, alpha: &[u8], left: i64, top: i64, mw: usize, mh: usize, color: Color) {
+    fn lay(&mut self, sheet: &Cover, color: Color) {
+        let Cover {
+            ref alpha,
+            left,
+            top,
+            width: mw,
+            height: mh,
+        } = *sheet;
         for row in 0..mh {
             let y = top + row as i64;
             if y < 0 || y >= self.height as i64 {
@@ -364,8 +280,8 @@ impl Canvas {
         if color.a == 0 {
             return;
         }
-        if let Some((alpha, left, top, mw, mh)) = self.cover(commands, style, grow) {
-            self.lay(&alpha, left, top, mw, mh, color);
+        if let Some(sheet) = self.cover(commands, style, grow) {
+            self.lay(&sheet, color);
         }
     }
 
@@ -394,24 +310,23 @@ impl Canvas {
             if let Command::LineTo(p) = part[0] {
                 part[0] = Command::MoveTo(p);
             }
-            if let Some((alpha, left, top, mw, mh)) =
-                self.cover(&mut part, Style::Stroke(pen()), grow)
-            {
+            if let Some(c) = self.cover(&mut part, Style::Stroke(pen()), grow) {
+                let (mw, mh) = (c.width, c.height);
                 if sheet.is_empty() {
                     sheet = vec![0; w * h];
                 }
                 for row in 0..mh {
-                    let y = top + row as i64;
+                    let y = c.top + row as i64;
                     if y < 0 || y >= h as i64 {
                         continue;
                     }
                     for col in 0..mw {
-                        let x = left + col as i64;
+                        let x = c.left + col as i64;
                         if x < 0 || x >= w as i64 {
                             continue;
                         }
                         let at = y as usize * w + x as usize;
-                        sheet[at] = sheet[at].max(alpha[row * mw + col]);
+                        sheet[at] = sheet[at].max(c.alpha[row * mw + col]);
                     }
                 }
             }
@@ -423,7 +338,14 @@ impl Canvas {
             start = end - 2;
         }
         if !sheet.is_empty() {
-            self.lay(&sheet, 0, 0, w, h, color);
+            let sheet = Cover {
+                alpha: sheet,
+                left: 0,
+                top: 0,
+                width: w,
+                height: h,
+            };
+            self.lay(&sheet, color);
         }
         Ok(())
     }
@@ -479,25 +401,38 @@ impl Canvas {
 
     /// The pixels of a picture, made coarser by a whole number.
     fn pixels(&mut self, p: &Picture, by: usize) -> Result<Rc<Pixels>> {
-        let file = p.data().as_ptr() as usize;
-        if let Some(known) = self.read.get(&(file, by)) {
+        let most = self.max_pixels;
+        self.kept(p.data(), by, || {
+            let data = read_picture(p, most)?;
+            Ok(Pixels {
+                width: p.width() as usize,
+                data,
+            })
+        })
+    }
+
+    /// The pixels of a file read before, or else those that `read` gives.
+    fn kept(
+        &mut self,
+        file: &[u8],
+        by: usize,
+        read: impl FnOnce() -> Result<Pixels>,
+    ) -> Result<Rc<Pixels>> {
+        let file_at = file.as_ptr() as usize;
+        if let Some(known) = self.read.get(&(file_at, by)) {
             return Ok(known.clone());
         }
         let made = if by > 1 {
-            reduce(&*self.pixels(p, 1)?, by)
+            reduce(&*self.kept(file, 1, read)?, by)
         } else {
-            let data = read_picture(p, self.max_pixels)?;
-            Pixels {
-                width: p.width() as usize,
-                data,
-            }
+            read()?
         };
         let held: usize = self.read.values().map(|p| p.data.len()).sum();
         if held + made.data.len() > KEPT {
             self.read.clear();
         }
         let made = Rc::new(made);
-        self.read.insert((file, by), made.clone());
+        self.read.insert((file_at, by), made.clone());
         Ok(made)
     }
 
@@ -580,6 +515,111 @@ impl Canvas {
         Ok(())
     }
 
+    /// Draws a glyph with colours of its own. Returns whether it has any.
+    fn coloured(
+        &mut self,
+        fonts: &Fonts,
+        font: usize,
+        glyph: u32,
+        place: Place,
+        ink: Color,
+        deadline: &Deadline,
+    ) -> Result<bool> {
+        let em = place.scale * self.scale * fonts.units_of(font);
+        let Some(found) = fonts.coloured(font, glyph, em, ink) else {
+            return Ok(false);
+        };
+        let matrix = place.matrix(found.slants());
+        let [x0, y0, x1, y1] = matrix.around(found.bounds());
+        if ![x0, y0, x1, y1].iter().all(|v| v.is_finite()) {
+            return Ok(false);
+        }
+        // Nothing of it is seen, such as of a space.
+        let (w, h) = (self.width as f64, self.height as f64);
+        if x1 <= 0.0 || y1 <= 0.0 || x0 >= w || y0 >= h || x1 <= x0 || y1 <= y0 {
+            return Ok(true);
+        }
+        let (pixels, place) = match found.image() {
+            None => {
+                // Painted as a whole, as outlines that are cut lose their
+                // slope; a very large one is painted smaller and enlarged.
+                let part = (LARGEST / (x1 - x0).max(y1 - y0)).min(1.0);
+                let (left, top) = ((x0 * part).floor() - 1.0, (y0 * part).floor() - 1.0);
+                let side = |end: f64, start: f64| ((end * part).ceil() + 1.0 - start) as usize;
+                let mut sheet = Sheet::new(side(x1, left), side(y1, top), deadline);
+                let to_sheet = Matrix::moved(-left, -top).then(Matrix::scaled(part, part));
+                found.paint(&mut sheet, to_sheet.then(matrix));
+                let pixels = sheet.finish()?;
+                if part >= 1.0 {
+                    self.put(&pixels, left as i64, top as i64);
+                    return Ok(true);
+                }
+                let back = Matrix::scaled(1.0 / part, 1.0 / part).then(Matrix::moved(left, top));
+                (Rc::new(pixels), back)
+            }
+            Some(Bitmap::Ready(pixels)) => (Rc::new(pixels), matrix.then(found.image_place())),
+            Some(Bitmap::File(file)) => {
+                // A damaged picture in a font leaves a gap, as a glyph
+                // without an outline does.
+                let Ok(p) = Picture::new(file) else {
+                    return Ok(true);
+                };
+                let most = self.max_pixels.min(MAX_GLYPH_PIXELS);
+                let side = f64::from(p.width().max(p.height()));
+                let by = (side / (x1 - x0).max(y1 - y0).max(1.0)).floor().max(1.0) as usize;
+                let read = || {
+                    let data = read_picture(&p, most)?;
+                    Ok(Pixels {
+                        width: p.width() as usize,
+                        data,
+                    })
+                };
+                let Ok(pixels) = self.kept(file, by, read) else {
+                    return Ok(true);
+                };
+                let by = by as f64;
+                let place = matrix.then(found.image_place());
+                (pixels, place.then(Matrix::scaled(by, by)))
+            }
+        };
+        // Only what can be seen, in pieces: it may be very large.
+        let (left, right) = ((x0 - 1.0).floor().max(0.0), (x1 + 1.0).ceil().min(w));
+        let (top, bottom) = ((y0 - 1.0).floor().max(0.0), (y1 + 1.0).ceil().min(h));
+        let mut y = top;
+        while y < bottom {
+            let mut x = left;
+            while x < right {
+                let (wide, high) = ((right - x).min(TILE), (bottom - y).min(TILE));
+                let mut sheet = Sheet::new(wide as usize, high as usize, deadline);
+                sheet.image(&pixels, Matrix::moved(-x, -y).then(place));
+                self.put(&sheet.finish()?, x as i64, y as i64);
+                x += TILE;
+            }
+            y += TILE;
+        }
+        Ok(true)
+    }
+
+    /// Lays a painted sheet onto the picture.
+    fn put(&mut self, sheet: &Pixels, left: i64, top: i64) {
+        let (w, h) = (self.width as i64, self.height as i64);
+        for (row, line) in sheet.data.chunks_exact(sheet.width * 4).enumerate() {
+            let y = top + row as i64;
+            if y < 0 || y >= h {
+                continue;
+            }
+            for (col, px) in line.as_chunks::<4>().0.iter().enumerate() {
+                let x = left + col as i64;
+                if x < 0 || x >= w {
+                    continue;
+                }
+                let [r, g, b, a] = *px;
+                let i = (y * w + x) as usize * 4;
+                blend(&mut self.data[i..i + 4], Color { r, g, b, a }, 255);
+            }
+        }
+    }
+
     fn text(&mut self, t: &TextLine, deadline: &Deadline) -> Result<()> {
         if !(t.size.is_finite() && t.size > 0.0 && t.x.is_finite() && t.y.is_finite()) {
             return Ok(());
@@ -611,6 +651,26 @@ impl Canvas {
                 // The font may come from anywhere, and one sign may have as
                 // many points as a whole page.
                 deadline.check()?;
+                let place = Place {
+                    map,
+                    scale: t.size / fonts.units_of(p.font),
+                    x: left + p.x,
+                    y: t.y - p.y,
+                    slant: sink.slant,
+                };
+                if fonts.is_coloured(p.font) {
+                    // What comes before lies below it.
+                    self.paint(
+                        &mut sink.commands,
+                        Style::Fill(Fill::NonZero),
+                        1.0,
+                        run.color,
+                    );
+                    sink.commands.clear();
+                    if self.coloured(&fonts, p.font, g, place, run.color, deadline)? {
+                        continue;
+                    }
+                }
                 sink.scale = t.size / fonts.units_of(p.font);
                 sink.dx = left + p.x;
                 sink.dy = t.y - p.y;
@@ -672,6 +732,38 @@ impl Canvas {
             }
         }
         Ok(())
+    }
+}
+
+/// Where a glyph stands.
+#[derive(Clone, Copy)]
+struct Place {
+    map: Map,
+    scale: f64,
+    x: f64,
+    y: f64,
+    slant: f64,
+}
+
+impl Place {
+    /// Leads from the units of the font to pixels.
+    fn matrix(&self, slants: bool) -> Matrix {
+        let k = self.map.scale;
+        let turn = match self.map.turn {
+            Some((sin, cos, p)) => Matrix::moved(p.x, p.y)
+                .then(Matrix([cos, sin, -sin, cos, 0.0, 0.0]))
+                .then(Matrix::moved(-p.x, -p.y)),
+            None => Matrix::NONE,
+        };
+        let slant = if slants { self.slant * self.scale } else { 0.0 };
+        Matrix::scaled(k, k).then(turn).then(Matrix([
+            self.scale,
+            0.0,
+            slant,
+            -self.scale,
+            self.x,
+            self.y,
+        ]))
     }
 }
 

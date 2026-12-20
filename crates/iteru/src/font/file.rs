@@ -6,10 +6,8 @@ use std::sync::Arc;
 
 use harfrust::font::Blob;
 use harfrust::font::attribute::Style;
-use harfrust::font::glyph::outline::{DrawMemory, DrawOptions, PathSink};
 use harfrust::font::name::NameId;
 use harfrust::{Font, Tag};
-use read_fonts::TableProvider;
 
 use super::Fonts;
 use crate::error::{Error, Problem, Result};
@@ -28,6 +26,8 @@ pub(super) struct Face {
     pub ascii: bool,
     family: String,
     weight: f32,
+    /// Whether some glyphs may have colours of their own.
+    pub coloured: bool,
     /// Whether the letters stand upright and are as wide as usual.
     plain: bool,
 }
@@ -61,7 +61,7 @@ impl FontFile {
             let Some(font) = Font::new(blob.clone(), index) else {
                 continue;
             };
-            if !has_outlines(&font) {
+            if font.outline_glyphs().source().is_none() && !super::color::may_have(&font) {
                 drawable = false;
                 continue;
             }
@@ -75,7 +75,7 @@ impl FontFile {
             Err(wrong("this is not a font file Iteru can read"))
         } else {
             Err(wrong(
-                "the font has pictures instead of outlines, which Iteru does not draw",
+                "the font has neither outlines nor pictures that Iteru can draw",
             ))
         }
     }
@@ -93,6 +93,7 @@ impl FontFile {
         Some(Self(Arc::new(Face {
             upem,
             ascii,
+            coloured: super::color::may_have(&font),
             family: family_name(&font),
             weight: if weight.is_finite() { weight } else { 400.0 },
             plain: matches!(looks.style, Style::Normal) && (looks.width.ratio() - 1.0).abs() < 0.01,
@@ -114,47 +115,6 @@ impl FontFile {
     pub fn has(&self, ch: char) -> bool {
         self.0.font.charmap().map_unicode(ch).is_some()
     }
-}
-
-/// Whether glyphs can be drawn as shapes. Fonts with colourful pictures often
-/// carry empty outlines beside them. Those whose colours are made of shapes
-/// may have whole letters too, which are drawn in one colour then.
-fn has_outlines(font: &Font) -> bool {
-    let tables = font.tables();
-    font.outline_glyphs().source().is_some()
-        && tables.sbix().is_err()
-        && tables.cbdt().is_err()
-        && (tables.colr().is_err() || mostly_drawn(font))
-}
-
-/// Whether most characters have an outline that is not empty.
-fn mostly_drawn(font: &Font) -> bool {
-    struct Any(bool);
-    impl PathSink for Any {
-        fn move_to(&mut self, _: f32, _: f32) {}
-        fn line_to(&mut self, _: f32, _: f32) {
-            self.0 = true;
-        }
-        fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {
-            self.0 = true;
-        }
-        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {
-            self.0 = true;
-        }
-        fn close(&mut self) {}
-    }
-    let glyphs = font.outline_glyphs();
-    let (mut asked, mut drawn) = (0, 0);
-    let map = font.charmap();
-    let visible = ('!'..='\u{1ffff}').filter(|c| !c.is_whitespace() && !c.is_control());
-    for glyph in visible.filter_map(|c| map.map_unicode(c)).take(2000) {
-        let mut any = Any(false);
-        let outline = glyphs.get(glyph);
-        let done = outline.map(|g| g.draw(&DrawOptions::new(), DrawMemory::Scratch, &mut any));
-        asked += 1;
-        drawn += usize::from(any.0 && done.is_some_and(|d| d.is_ok()));
-    }
-    drawn * 2 > asked
 }
 
 /// The lightest, usual and heaviest weight of a font that can be varied.

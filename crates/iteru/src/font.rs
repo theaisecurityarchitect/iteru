@@ -17,7 +17,10 @@ use unicode_bidi::{BidiClass, ParagraphBidiInfo};
 
 pub use harfrust::font::glyph::outline::PathSink;
 
+mod color;
 mod file;
+
+pub(crate) use color::Bitmap;
 
 pub use file::{FontFile, FontSet};
 
@@ -195,7 +198,21 @@ impl Fonts {
         if order.len() == 1 {
             return order[0];
         }
-        let shown = |c: &char| !is_zero_width(*c) || is_mark(*c);
+        let shown = |c: &char| {
+            !matches!(*c, '\u{fe00}'..='\u{fe0f}') && (!is_zero_width(*c) || is_mark(*c))
+        };
+        // A sign of its own asks for the colourful or the plain form.
+        let asks = |sign: char| cluster.contains(sign);
+        if asks('\u{fe0f}') || asks('\u{fe0e}') {
+            let of_kind = order.iter().find(|i| {
+                let face = &self.faces[**i];
+                face.0.coloured == asks('\u{fe0f}')
+                    && cluster.chars().filter(shown).all(|c| face.has(c))
+            });
+            if let Some(found) = of_kind {
+                return *found;
+            }
+        }
         let whole = order.iter().find(|i| {
             cluster
                 .chars()
@@ -823,13 +840,16 @@ mod tests {
     }
 
     #[test]
-    fn fonts_with_colours_need_whole_letters() {
+    fn a_font_needs_outlines_or_pictures() {
         let colours = [0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 14, 0, 0];
         let font = with_table(REGULAR, b"COLR", &colours);
-        assert_eq!(FontFile::read(font.clone()).unwrap().len(), 1);
-        // The same without any outline: every glyph begins where it ends.
-        let loca = vec![0; 4 * 65_536];
-        assert!(FontFile::read(with_table(&font, b"loca", &loca)).is_err());
+        assert_eq!(FontFile::read(font).unwrap().len(), 1);
+        // The same with another name for the table of outlines.
+        let mut bare = REGULAR.to_vec();
+        let at = bare.windows(4).position(|w| w == b"glyf").unwrap();
+        bare[at] = b'x';
+        let e = FontFile::read(bare).unwrap_err().to_string();
+        assert!(e.contains("neither outlines nor pictures"), "{e}");
         // Whatever is broken in a file, nothing panics or runs on.
         let mut seed = 7_u32;
         for _ in 0..60 {

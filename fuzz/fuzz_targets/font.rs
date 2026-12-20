@@ -10,7 +10,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let limits = limits();
-    let text = "flowchart LR\n  A[\"Waffle fi 12 سلام שלום ไทย 漢字 e\u{301}\"] -- \"**bold**\" --> B[\"$$x^2$$\"]";
+    let text = "flowchart LR\n  A[\"Waffle fi 12 سلام שלום ไทย 漢字 😀😁😂😃😄😅😆😇 ❤\u{fe0f} e\u{301}\"] -- \"**bold**\" --> B[\"$$x^2$$\"]";
     let doc = iteru::read(text, &limits).unwrap();
     FontSet::new(&fonts, &[]).with(|| draw(&doc, &limits));
     FontSet::new(&[], &fonts).with(|| draw(&doc, &limits));

@@ -109,7 +109,7 @@ fn write_output(path: Option<&str>, data: &[u8]) -> Result<(), String> {
 /// Files of icons and pictures may be larger than a diagram.
 const MAX_FILE: u64 = 32 << 20;
 /// Fonts for Chinese and Japanese are large.
-const MAX_FONT_FILE: u64 = 128 << 20;
+const MAX_FONT_FILE: u64 = 256 << 20;
 
 fn read_file(path: &str, most: u64) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();

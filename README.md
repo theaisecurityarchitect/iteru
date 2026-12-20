@@ -78,8 +78,10 @@ line 3, column 10: the text that starts with [ is not closed (end it with ])
   need, and the viewer of an SVG picks a font for them; in a PNG they are
   missing, and the program says which. `--font <file>` hands over fonts for
   them, `--main-font <file>` a font for all text (in Rust: `font::FontSet`).
-  Installed fonts are never used by themselves. Fonts that hold pictures, such
-  as those for colourful emoji, are refused.
+  Installed fonts are never used by themselves. Fonts for colourful emoji work
+  too, whether they are painted (`COLR`) or hold pictures (`sbix`, `CBDT`), so
+  `--font NotoColorEmoji.ttf` shows 🚀 in a PNG. An SVG names the font, and its
+  viewer draws the colours.
 - Text from right to left, also mixed with text from left to right, is set in
   the right order, and Chinese and Japanese text is broken between its signs.
   Thai, Lao, Khmer and Burmese, which have no spaces between words, are broken

@@ -30,6 +30,7 @@ pub mod json;
 pub mod layout;
 pub mod limits;
 pub mod model;
+mod paint;
 pub mod parse;
 pub mod picture;
 pub mod png;

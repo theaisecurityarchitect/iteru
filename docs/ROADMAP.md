@@ -100,7 +100,7 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 
 ## 5. What is read and not yet used, or refused
 - [ ] Icons from SVG files with gradients, texts, clipping and the even-odd rule
-- [ ] Fonts with coloured pictures, such as those for emoji
+- [x] Fonts with coloured pictures, such as those for emoji
 - [x] Line breaks between the words of Thai, Lao, Khmer and Burmese
 - [x] ZenUML: colours and widths of participants, icons for further annotators
 - [x] Tree view: classes with styles of their own
