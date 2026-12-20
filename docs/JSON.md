@@ -1175,18 +1175,30 @@ placed in rows and columns instead of by the direction of its lines:
   `deployment`. It changes only one thing: the relations of a `dynamic`
   diagram are numbered in their order. Any element may stand at any level.
 - An element has an `id` and a `type`: `person`, `system`, `container` or
-  `component`. Its `shape` is `box`, `db` (a cylinder) or `queue` (a lying
-  cylinder). `external` says that it is not part of what the diagram is
+  `component`. Its `shape` is `box`, `db` (a cylinder), `queue` (a lying
+  cylinder), `rounded` or `octagon` (a box with its corners cut off).
+  `"shadow": true` gives it a shadow if it is filled. `external` says that it is not part of what the diagram is
   about and makes it grey. `label`, `technology` and `description` are its
   texts, `link` is kept as data, `style` is as in a flowchart.
   An `icon` stands above the texts; its name is one of the
   [icons](#icons-and-pictures). Boundaries and relations may have one too,
   before their text.
 - `classes` holds styles by name. Elements, boundaries and relations name
-  those they take in a `classes` of their own; their `style` wins.
+  those they take in a `classes` of their own; their `style` wins. Besides
+  the style a class may have a `shape` (for elements that are a `box`, and
+  for boundaries), a `shadow`, and an `icon` and a `technology` for those that
+  have none of their own.
+- A `legend` text on a class explains the class below the diagram, as in
+  `"classes": {"new": {"fill": "darkgreen", "legend": "new in this release"}}`.
+  Elements, boundaries and relations may have a `legend` text too. Only what is
+  used is shown. In front of the text stands the icon, or the one named by
+  `legend_icon`. `"legend": true` on the diagram explains every kind of
+  element and every class that is used, a class without a text by its name;
+  `"legend": false` shows no legend. `legend_title` is its heading.
 - A boundary is a dashed frame around its `members`, which are elements or
   other boundaries. Its `type` is any text and stands in brackets. With
   `"deployment": true` it is a node that things run on, with a solid frame.
+  It may have a `shadow` and the `shape` `rounded` or `octagon`.
 - Elements without relations, and parts that no relation joins, stand in
   several rows where there is room, so that the picture does not get wide.
 - A relation runs `from` one thing `to` another, boundaries included, and may
@@ -1219,8 +1231,11 @@ placed in rows and columns instead of by the direction of its lines:
   `AddElementTag`, `AddBoundaryTag` and `AddRelTag` describe with the same
   colours as the calls above and with `$borderStyle` or `$lineStyle`
   (`SolidLine()`, `DashedLine()`, `DottedLine()`, `BoldLine()`) and
-  `$borderThickness` or `$lineThickness`. Shadows, other outlines
-  (`$shape`) and texts for a legend are read and not used.
+  `$borderThickness` or `$lineThickness`. `$shadowing="true"`, `$shape`
+  (`RoundedBoxShape()`, `EightSidedShape()`), `$sprite`, `$techn`,
+  `$legendText` and `$legendSprite` are known to all of them, the two first
+  not to relations. `SHOW_LEGEND()` and `LAYOUT_WITH_LEGEND()` are the same as
+  `"legend": true`; what stands in their brackets changes nothing.
 
 ## Block diagram
 

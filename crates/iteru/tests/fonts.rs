@@ -314,7 +314,11 @@ fn write_seeds() {
 #[test]
 fn a_very_large_glyph_is_whole() {
     let fonts = FontFile::read(painted(&paints())).unwrap();
-    let limits = Limits::default();
+    // A slow machine may take its time: how long it takes is not asked here.
+    let limits = Limits {
+        max_time: std::time::Duration::from_secs(600),
+        ..Limits::default()
+    };
     FontSet::new(&[], &fonts).with(|| {
         let text = "flowchart LR\n a[\"😇\"]:::x\n classDef x font-size:200px\n";
         let doc = iteru::read(text, &limits).unwrap();

@@ -2184,6 +2184,10 @@ string_enum! {
         Db = "db" | "database",
         /// A lying cylinder: a queue of messages.
         Queue = "queue",
+        /// A box with round corners.
+        Rounded = "rounded",
+        /// A box with its corners cut off.
+        Octagon = "octagon" | "eight-sided",
     }
 }
 
@@ -2239,6 +2243,15 @@ pub struct C4Element {
     /// Its own style.
     #[serde(default, skip_serializing_if = "Style::is_empty")]
     pub style: Style,
+    /// Whether it throws a shadow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<bool>,
+    /// What the legend says about it. With it the diagram has a legend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend: Option<String>,
+    /// The name of the icon the legend shows, if it is another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend_icon: Option<String>,
 }
 
 /// A frame around elements and other frames: a boundary, or a node things
@@ -2275,6 +2288,18 @@ pub struct C4Boundary {
     /// Its own style.
     #[serde(default, skip_serializing_if = "Style::is_empty")]
     pub style: Style,
+    /// The outline: `box`, `rounded` or `octagon`.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub shape: C4Shape,
+    /// Whether it throws a shadow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<bool>,
+    /// What the legend says about it. With it the diagram has a legend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend: Option<String>,
+    /// The name of the icon the legend shows, if it is another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend_icon: Option<String>,
 }
 
 /// A relation between two elements or boundaries.
@@ -2315,6 +2340,92 @@ pub struct C4Relation {
     /// Its own style: `color` for the text, `stroke` for the line.
     #[serde(default, skip_serializing_if = "Style::is_empty")]
     pub style: Style,
+    /// What the legend says about it. With it the diagram has a legend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend: Option<String>,
+    /// The name of the icon the legend shows, if it is another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend_icon: Option<String>,
+}
+
+/// What the things of a C4 diagram that name a class have in common: a style,
+/// and what else a tag can say.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct C4Class {
+    /// The colour inside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Color>,
+    /// The line around.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<StrokeParts>,
+    /// The text colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Color>,
+    /// The font size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+    /// The font weight from 100 to 900; 600 and more is drawn bold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u16>,
+    /// Whether the text is italic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+    /// The opacity of fill and line, from 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+    /// The outline of elements that are a `box` and of boundaries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<C4Shape>,
+    /// Whether they throw a shadow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<bool>,
+    /// The name of the icon of those that have none of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// The technology of those that have none of their own; for a boundary,
+    /// its type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technology: Option<String>,
+    /// What the legend says about them. With it the diagram has a legend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend: Option<String>,
+    /// The name of the icon the legend shows, if it is another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend_icon: Option<String>,
+}
+
+impl C4Class {
+    /// The part of it every kind of diagram knows.
+    pub fn style(&self) -> Style {
+        Style {
+            fill: self.fill,
+            stroke: self.stroke.clone(),
+            color: self.color,
+            size: self.size,
+            weight: self.weight,
+            italic: self.italic,
+            opacity: self.opacity,
+        }
+    }
+
+    /// Lays a style on top: what it sets wins.
+    pub fn apply(&mut self, over: &Style) {
+        let mut style = self.style();
+        style.apply(over);
+        let Style {
+            fill,
+            stroke,
+            color,
+            size,
+            weight,
+            italic,
+            opacity,
+        } = style;
+        (self.fill, self.stroke, self.color) = (fill, stroke, color);
+        (self.size, self.weight) = (size, weight);
+        (self.italic, self.opacity) = (italic, opacity);
+    }
 }
 
 /// A C4 diagram: software systems and what they are made of.
@@ -2343,9 +2454,17 @@ pub struct C4 {
     /// The relations.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relations: Vec<C4Relation>,
-    /// Styles by class name.
+    /// What things have in common, by class name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub classes: BTreeMap<String, Style>,
+    pub classes: BTreeMap<String, C4Class>,
+    /// Whether there is a legend. `true` explains every kind of element and
+    /// every class that is used, `false` nothing. Without it the legend has
+    /// what has a `legend` text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend: Option<bool>,
+    /// The heading of the legend, if it is another than `Legend`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend_title: Option<String>,
 }
 
 // ---------------------------------------------------------------------------

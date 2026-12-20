@@ -1516,9 +1516,19 @@ impl Checker<'_> {
         )?;
         Limits::check("the number of relations", d.relations.len(), l.max_edges)?;
         Limits::check("the number of classes", d.classes.len(), l.max_nodes)?;
-        for (name, st) in &d.classes {
-            self.id(&format!("/classes/{name}"), name);
-            self.style(&format!("/classes/{name}"), st);
+        self.opt_label("/legend_title", d.legend_title.as_ref())?;
+        for (name, class) in &d.classes {
+            let path = format!("/classes/{name}");
+            self.id(&path, name);
+            self.style(&path, &class.style());
+            for (key, text) in [
+                ("icon", &class.icon),
+                ("technology", &class.technology),
+                ("legend", &class.legend),
+                ("legend_icon", &class.legend_icon),
+            ] {
+                self.opt_label(&format!("{path}/{key}"), text.as_ref())?;
+            }
         }
         for (key, n) in [
             ("columns", d.columns),
@@ -1549,6 +1559,8 @@ impl Checker<'_> {
                 ("description", &e.description),
                 ("icon", &e.icon),
                 ("link", &e.link),
+                ("legend", &e.legend),
+                ("legend_icon", &e.legend_icon),
             ] {
                 self.opt_label(&format!("{path}/{key}"), text.as_ref())?;
             }
@@ -1571,8 +1583,20 @@ impl Checker<'_> {
                 ("description", &b.description),
                 ("icon", &b.icon),
                 ("link", &b.link),
+                ("legend", &b.legend),
+                ("legend_icon", &b.legend_icon),
             ] {
                 self.opt_label(&format!("{path}/{key}"), text.as_ref())?;
+            }
+            if matches!(
+                b.shape,
+                crate::model::C4Shape::Db | crate::model::C4Shape::Queue
+            ) {
+                self.problem(
+                    format!("{path}/shape"),
+                    format!("a boundary cannot have the shape \"{}\"", b.shape.as_str()),
+                    Some("one of box, rounded, octagon".into()),
+                );
             }
             self.c4_classes(&path, &b.classes)?;
             self.style(&format!("{path}/style"), &b.style);
@@ -1595,6 +1619,8 @@ impl Checker<'_> {
                 ("description", &r.description),
                 ("icon", &r.icon),
                 ("link", &r.link),
+                ("legend", &r.legend),
+                ("legend_icon", &r.legend_icon),
             ] {
                 self.opt_label(&format!("{path}/{key}"), text.as_ref())?;
             }

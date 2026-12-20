@@ -7,8 +7,8 @@ use crate::error::{Result, suggest};
 use crate::geom::Color;
 use crate::limits::Limits;
 use crate::model::{
-    C4, C4Boundary, C4Element, C4Level, C4Relation, C4Shape, C4Towards, C4Type, Diagram, Direction,
-    Meta, StrokeParts, Style,
+    C4, C4Boundary, C4Class, C4Element, C4Level, C4Relation, C4Shape, C4Towards, C4Type, Diagram,
+    Direction, Meta, StrokeParts, Style,
 };
 
 const HINT: &str =
@@ -68,10 +68,12 @@ const CALLS: &[&str] = &[
     "AddNodeTag",
     "AddBoundaryTag",
     "AddRelTag",
+    "SHOW_LEGEND",
+    "SHOW_FLOATING_LEGEND",
+    "LAYOUT_WITH_LEGEND",
 ];
 
-/// The arguments that can be given by name. Those Iteru has no use for, such
-/// as `shadowing`, are read and left out.
+/// The arguments that can be given by name.
 const NAMES: &[&str] = &[
     "label",
     "techn",
@@ -194,12 +196,14 @@ fn element_kind(call: &str) -> Option<(C4Type, C4Shape, bool)> {
 
 /// What a call says about colours and lines, as a style, or what is wrong
 /// with it. `first` is the place of the first of the colours in `names`: of
-/// the area, the text and the line.
+/// the area, the text and the line. `behind` has the places of the kind of
+/// line and its thickness.
 fn style_of(
     args: &Args<'_>,
     names: [Option<&str>; 3],
     first: usize,
     line: &str,
+    behind: [usize; 2],
 ) -> std::result::Result<Style, (String, &'static str)> {
     let mut place = first;
     let mut colour = |name: Option<&str>| {
@@ -218,7 +222,7 @@ fn style_of(
     };
     let (fill, color, paint) = (colour(names[0])?, colour(names[1])?, colour(names[2])?);
     let mut thickness = None;
-    if let Some(t) = args.get(&format!("{line}Thickness"), usize::MAX) {
+    if let Some(t) = args.get(&format!("{line}Thickness"), behind[1]) {
         let n = t.trim().trim_end_matches("px").parse::<f64>().ok();
         thickness = n.filter(|n| (0.0..=100.0).contains(n));
         if thickness.is_none() {
@@ -229,7 +233,7 @@ fn style_of(
         }
     }
     let mut dash = None;
-    if let Some(t) = args.get(&format!("{line}Style"), usize::MAX) {
+    if let Some(t) = args.get(&format!("{line}Style"), behind[0]) {
         match t.trim().trim_end_matches("()").to_lowercase().as_str() {
             "dashedline" | "dashed" => dash = Some(vec![7.0, 5.0]),
             "dottedline" | "dotted" => dash = Some(vec![2.0, 4.0]),
@@ -255,6 +259,99 @@ fn style_of(
         stroke,
         ..Style::default()
     })
+}
+
+/// No place: the argument can only be given by its name.
+const NAMED: usize = usize::MAX;
+
+/// Where the arguments of a call that describes how things look stand, those
+/// behind the colours.
+struct Places {
+    shadow: usize,
+    shape: usize,
+    icon: usize,
+    technology: usize,
+    legend: usize,
+    legend_icon: usize,
+    line: [usize; 2],
+}
+
+/// The places for a call such as `AddElementTag` or `UpdateBoundaryStyle`.
+fn places(call: &str) -> Places {
+    // Shadow, shape, icon, technology (or type), legend and its icon, the
+    // kind of line and its thickness.
+    let p = match call {
+        "AddPersonTag" | "AddSystemTag" => [4, 5, 6, 9, 7, 8, 10, 11],
+        "AddBoundaryTag" | "UpdateBoundaryStyle" => [4, 5, 10, 6, 7, 11, 8, 9],
+        "AddRelTag" => [NAMED, NAMED, 4, 5, 6, 7, 3, 8],
+        "UpdateRelStyle" => [NAMED; 8],
+        _ => [4, 5, 6, 7, 8, 9, 10, 11],
+    };
+    Places {
+        shadow: p[0],
+        shape: p[1],
+        icon: p[2],
+        technology: p[3],
+        legend: p[4],
+        legend_icon: p[5],
+        line: [p[6], p[7]],
+    }
+}
+
+/// Everything a call says about how things look.
+fn class_of(
+    args: &Args<'_>,
+    call: &str,
+) -> std::result::Result<(C4Class, Style), (String, &'static str)> {
+    let at = places(call);
+    let style = match call {
+        "AddRelTag" => style_of(args, LINE, 1, "line", at.line)?,
+        "UpdateRelStyle" => style_of(args, LINE, 2, "line", at.line)?,
+        _ => style_of(args, AREA, 1, "border", at.line)?,
+    };
+    let shadow = match args.get("shadowing", at.shadow) {
+        None => None,
+        Some(t) => match t.trim().to_lowercase().as_str() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => {
+                return Err((
+                    format!("\"{}\" does not say whether there is a shadow", excerpt(&t)),
+                    "write true or false",
+                ));
+            }
+        },
+    };
+    let shape = match args.get("shape", at.shape) {
+        None => None,
+        Some(t) => match t.trim().trim_end_matches("()").to_lowercase().as_str() {
+            "roundedboxshape" | "rounded" => Some(C4Shape::Rounded),
+            "eightsidedshape" | "octagon" => Some(C4Shape::Octagon),
+            _ => {
+                return Err((
+                    format!("\"{}\" is not an outline", excerpt(&t)),
+                    "one of RoundedBoxShape(), EightSidedShape()",
+                ));
+            }
+        },
+    };
+    let class = C4Class {
+        shape,
+        shadow,
+        icon: sprite(args.get("sprite", at.icon)),
+        technology: (args.get("techn", at.technology)).or_else(|| args.get("type", NAMED)),
+        legend: args.get("legendText", at.legend),
+        legend_icon: sprite(args.get("legendSprite", at.legend_icon)),
+        ..C4Class::default()
+    };
+    Ok((class, style))
+}
+
+/// Puts what is given in the place of what there was.
+fn renew<T>(old: &mut Option<T>, new: Option<T>) {
+    if new.is_some() {
+        *old = new;
+    }
 }
 
 /// The classes that tags, joined by `+`, name.
@@ -407,6 +504,9 @@ pub(super) fn parse(
                 link: args.get("link", if made_with { 6 } else { 5 }),
                 classes: tags(args.get("tags", if made_with { 5 } else { 4 })),
                 style: Style::default(),
+                shadow: None,
+                legend: None,
+                legend_icon: None,
             });
             continue;
         }
@@ -451,7 +551,7 @@ pub(super) fn parse(
                 link: args.get("link", behind),
                 members: Vec::new(),
                 classes: tags(args.get("tags", behind - 1)),
-                style: Style::default(),
+                ..Default::default()
             });
             continue;
         }
@@ -491,7 +591,7 @@ pub(super) fn parse(
                 },
                 offset: None,
                 classes: tags(args.get("tags", skip + 6)),
-                style: Style::default(),
+                ..Default::default()
             });
             continue;
         }
@@ -500,13 +600,36 @@ pub(super) fn parse(
                 let Some(id) = need(0) else {
                     return fail(c, at, format!("{call} needs a name"), HINT);
                 };
-                let style = match style_of(&args, AREA, 1, "border") {
+                let (class, style) = match class_of(&args, call) {
                     Ok(s) => s,
                     Err((m, hint)) => return fail(c, at, m, hint),
                 };
                 match known.get(id) {
-                    Some(At::Element(i)) => d.elements[*i].style.apply(&style),
-                    Some(At::Boundary(i)) => d.boundaries[*i].style.apply(&style),
+                    Some(At::Element(i)) => {
+                        let e = &mut d.elements[*i];
+                        e.style.apply(&style);
+                        // A cylinder says what it is and stays one.
+                        if let (Some(s), false) =
+                            (class.shape, matches!(e.shape, C4Shape::Db | C4Shape::Queue))
+                        {
+                            e.shape = s;
+                        }
+                        renew(&mut e.shadow, class.shadow);
+                        renew(&mut e.icon, class.icon);
+                        renew(&mut e.technology, class.technology);
+                        renew(&mut e.legend, class.legend);
+                        renew(&mut e.legend_icon, class.legend_icon);
+                    }
+                    Some(At::Boundary(i)) => {
+                        let b = &mut d.boundaries[*i];
+                        b.style.apply(&style);
+                        b.shape = class.shape.unwrap_or(b.shape);
+                        renew(&mut b.shadow, class.shadow);
+                        renew(&mut b.icon, class.icon);
+                        renew(&mut b.ty, class.technology);
+                        renew(&mut b.legend, class.legend);
+                        renew(&mut b.legend_icon, class.legend_icon);
+                    }
                     None => {
                         let hint = suggest(id, known.keys().map(String::as_str));
                         return fail(
@@ -523,7 +646,7 @@ pub(super) fn parse(
                 let (Some(from), Some(to)) = (need(0), need(1)) else {
                     return fail(c, at, format!("{call} needs two names"), HINT);
                 };
-                let style = match style_of(&args, LINE, 2, "line") {
+                let (class, style) = match class_of(&args, call) {
                     Ok(s) => s,
                     Err((m, hint)) => return fail(c, at, m, hint),
                 };
@@ -547,6 +670,10 @@ pub(super) fn parse(
                     .filter(|(_, (a, b))| a == from && b == to)
                 {
                     r.style.apply(&style);
+                    renew(&mut r.icon, class.icon.clone());
+                    renew(&mut r.technology, class.technology.clone());
+                    renew(&mut r.legend, class.legend.clone());
+                    renew(&mut r.legend_icon, class.legend_icon.clone());
                     r.offset = offset.or(r.offset);
                     found = true;
                 }
@@ -579,22 +706,27 @@ pub(super) fn parse(
                     *slot = Some(n);
                 }
             }
+            "SHOW_LEGEND" | "SHOW_FLOATING_LEGEND" | "LAYOUT_WITH_LEGEND" => {
+                d.legend = Some(true);
+            }
             _ if CALLS.contains(&call) => {
                 // What is left are the calls that describe a tag.
                 let Some(name) = need(0) else {
                     return fail(c, at, format!("{call} needs a name"), HINT);
                 };
-                let style = if call == "AddRelTag" {
-                    style_of(&args, LINE, 1, "line")
-                } else {
-                    style_of(&args, AREA, 1, "border")
-                };
-                let style = match style {
+                let (new, style) = match class_of(&args, call) {
                     Ok(s) => s,
                     Err((m, hint)) => return fail(c, at, m, hint),
                 };
                 Limits::check("the number of classes", d.classes.len(), limits.max_nodes)?;
-                d.classes.entry(name.to_string()).or_default().apply(&style);
+                let class = d.classes.entry(name.to_string()).or_default();
+                class.apply(&style);
+                renew(&mut class.shape, new.shape);
+                renew(&mut class.shadow, new.shadow);
+                renew(&mut class.icon, new.icon);
+                renew(&mut class.technology, new.technology);
+                renew(&mut class.legend, new.legend);
+                renew(&mut class.legend_icon, new.legend_icon);
             }
             _ => return unknown(c, at, call),
         }

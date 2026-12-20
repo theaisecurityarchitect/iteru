@@ -105,4 +105,4 @@ that names kinds of diagram holds for the kinds that are ticked in part 3.
 - [x] ZenUML: colours and widths of participants, icons for further annotators
 - [x] Tree view: classes with styles of their own
 - [x] Edges that move, in the SVG, and a curve for a single edge, in flowcharts
-- [ ] C4 diagrams: shadows, other outlines, a legend of the tags
+- [x] C4 diagrams: shadows, other outlines, a legend of the tags

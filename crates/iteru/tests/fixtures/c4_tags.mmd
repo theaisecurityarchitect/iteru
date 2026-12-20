@@ -1,0 +1,22 @@
+C4Container
+ title Shop
+ AddElementTag("new", $bgColor="darkgreen", $fontColor="white", $borderColor="black", $shadowing="true", $shape=RoundedBoxShape(), $legendText="new in this release")
+ AddElementTag("old", "gray", "white", "black", "false", EightSidedShape(), "archive", "COBOL", "to be switched off")
+ AddBoundaryTag("zone", $bgColor="#f4f7fb", $shadowing="true", $shape=EightSidedShape(), $legendText="protected zone")
+ AddRelTag("async", "purple", "purple", DashedLine(), $legendText="asynchronous, later on")
+ Person(buyer, "Buyer", "Orders goods")
+ System_Boundary(shop, "Shop", $tags="zone") {
+  Container(web, "Web shop", "Rust", "Shows the goods", $sprite="cart", $tags="new")
+  Container(api, "API", "Rust", "Takes orders", $sprite="server")
+  ContainerDb(db, "Orders", "Postgres", "Keeps them", $tags="new")
+  ContainerQueue(q, "Events", "NATS")
+ }
+ System_Ext(bank, "Bank", $sprite="bank")
+ Container(host, "Old ledger", $tags="old")
+ Rel(buyer, web, "Orders", "HTTPS")
+ Rel(web, api, "Calls", "JSON")
+ Rel(api, db, "Stores")
+ Rel(api, q, "Tells", "", $tags="async")
+ Rel(api, bank, "Collects the money")
+ Rel(q, host, "Copies", $tags="async")
+ UpdateElementStyle(q, $shadowing="true")

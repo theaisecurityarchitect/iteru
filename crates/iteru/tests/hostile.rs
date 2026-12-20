@@ -2517,6 +2517,12 @@ fn c4_diagrams_keep_to_the_limits() {
             "/relations/0",
         ),
         (r#""columns":0"#, "/columns"),
+        (
+            r#""boundaries":[{"id":"a","shape":"queue"}]"#,
+            "/boundaries/0/shape",
+        ),
+        (r#""classes":{"a":{"shape":"star"}}"#, "/classes/a/shape"),
+        (r#""classes":{"a":{"size":1e300}}"#, "/classes/a"),
         (r#""boundary_columns":4000000000"#, "/boundary_columns"),
         (r#""classes":{"":{}}"#, "must not be empty"),
         (
@@ -2536,10 +2542,21 @@ fn c4_diagrams_keep_to_the_limits() {
         ("AddRelTag(\"t\", $lineThickness=\"-1\")", "thickness"),
         ("AddElementTag(\"t\", $bgColor=\"nocolor\")", "not a colour"),
         ("AddElementTag()", "needs a name"),
+        ("AddElementTag(\"t\", $shadowing=\"x\")", "true or false"),
+        ("AddElementTag(\"t\", $shape=Star())", "not an outline"),
         ("System(b, \"B\", $sprite=x(y)", "not closed"),
     ] {
         refused(&format!("C4Context\nSystem(a)\nRel(a, a)\n{line}"), word);
     }
+
+    // A legend as long as it can get, with shadows, also on tiny things.
+    let mut src = String::from("C4Container\nSHOW_LEGEND()\n");
+    for i in 0..900 {
+        let look = "$shadowing=\"true\", $shape=EightSidedShape(), $borderThickness=\"100\"";
+        src.push_str(&format!("AddElementTag(\"t{i}\", {look})\n"));
+        src.push_str(&format!("Container(c{i}, \"\", $tags=\"t{i}\")\n"));
+    }
+    let _ = survive(&src, &limits);
 
     // Long rows, and many of them.
     for end in ["", "UpdateLayoutConfig($c4ShapeInRow=\"1000\")"] {

@@ -43,6 +43,7 @@ const DATA: &str = include_str!("fixtures/data.mmd");
 const USECASE: &str = include_str!("fixtures/usecase.mmd");
 const C4: &str = include_str!("fixtures/c4.mmd");
 const C4_PLACES: &str = include_str!("fixtures/c4_places.mmd");
+const C4_TAGS: &str = include_str!("fixtures/c4_tags.mmd");
 const FLOWCHART_MOTION: &str = include_str!("fixtures/flowchart_motion.mmd");
 const ZENUML_LOOKS: &str = include_str!("fixtures/zenuml_looks.mmd");
 const TREEVIEW_CLASSES: &str = include_str!("fixtures/treeview_classes.mmd");
@@ -71,6 +72,7 @@ const ALL: &[(&str, &str)] = &[
     ("requirement", REQUIREMENT),
     ("c4", C4),
     ("c4_places", C4_PLACES),
+    ("c4_tags", C4_TAGS),
     ("flowchart_motion", FLOWCHART_MOTION),
     ("zenuml_looks", ZENUML_LOOKS),
     ("treeview_classes", TREEVIEW_CLASSES),
@@ -2408,6 +2410,107 @@ fn c4_elements_stand_where_the_diagram_says() {
         label("UpdateRelStyle(a, b, $offsetX=\"-30\", $offsetY=\"12px\")"),
     );
     assert!((plain.0 - moved.0 - 30.0).abs() < 0.1 && (moved.1 - plain.1 - 12.0).abs() < 0.1);
+}
+
+#[test]
+fn c4_tags_give_shadows_outlines_and_a_legend() {
+    use iteru::scene::Geom;
+    let words = [
+        "Legend",
+        "new in this release",
+        "to be switched off",
+        "protected zone",
+        "asynchronous, later on",
+        "[COBOL]",
+    ];
+    let scene = sound(C4_TAGS, &words);
+    let mut nodes = Vec::new();
+    groups(&scene.items, Role::Node, &mut nodes);
+    // The shapes of an element before its first text.
+    let shapes = |name: &str| -> Vec<Geom> {
+        let g = nodes.iter().find(|g| g.id.as_deref() == Some(name));
+        (g.unwrap().items.iter())
+            .map_while(|i| match i {
+                Item::Shape(s) => Some(s.geom.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let radius = |g: &Geom| match g {
+        Geom::Rect { radius, .. } => *radius,
+        _ => -1.0,
+    };
+    // The shadow lies under the outline and reaches out below it.
+    let web = shapes("web");
+    assert!(web.len() > 6 && web[..7].iter().all(|g| radius(g) > 10.0));
+    assert!(web[0].bounds().unwrap().bottom() > web[6].bounds().unwrap().bottom() + 3.0);
+    assert!(web[0].bounds().unwrap().x >= web[6].bounds().unwrap().x);
+    assert_eq!(radius(&shapes("api")[0]), 0.0);
+    assert_eq!(radius(&shapes("host")[0]), -1.0);
+    // The legend is below everything else.
+    let mut frames = Vec::new();
+    groups(&scene.items, Role::Other, &mut frames);
+    let legend = iteru::scene::bounds_of(&frames.last().unwrap().items).unwrap();
+    for (name, b) in boxes_of(&scene, Role::Node) {
+        assert!(b.bottom() < legend.y, "{name}");
+    }
+    let has = |src: &str, word: &str| {
+        let mut all = Vec::new();
+        texts(&scene_of(src).items, &mut all);
+        all.iter().filter(|t| t.as_str() == word).count()
+    };
+    let shop = |more: &str| C4_TAGS.replacen("title Shop", more, 1);
+    assert_eq!(has(C4_TAGS, "container"), 0);
+    let all = shop("SHOW_LEGEND()");
+    for word in ["person", "container", "external system", "boundary"] {
+        assert_eq!(has(&all, word), 1, "{word}");
+    }
+    // What nothing uses is not explained, and nothing is when it is off.
+    let unused = "C4Context\nAddSystemTag(\"x\", $legendText=\"ex\")\nSystem(a, \"A\")";
+    assert_eq!(has(unused, "Legend"), 0);
+    let json = |more: &str| {
+        format!(
+            r#"{{"iteru":1,"kind":"c4",{more}"classes":{{"x":{{"fill":"red","legend":"ex"}}}},"elements":[{{"id":"a","type":"system","classes":["x"]}},{{"id":"b","type":"system","legend":"own","shape":"octagon","shadow":true}}]}}"#
+        )
+    };
+    assert_eq!(has(&json(""), "ex") + has(&json(""), "own"), 2);
+    assert_eq!(has(&json(r#""legend":false,"#), "ex"), 0);
+    let german = json(r#""legend":true,"legend_title":"Legende","#);
+    assert_eq!(has(&german, "Legende") + has(&german, "system"), 2);
+
+    // Every call puts its arguments where the notation has them.
+    let doc = iteru::read(
+        "C4Context\nAddPersonTag(\"p\", \"red\", \"white\", \"blue\", \"true\", \"RoundedBoxShape()\", \"user\", \"leg\", \"star\")\nAddRelTag(\"r\", \"red\", \"blue\", DottedLine(), \"globe\", \"TLS\", \"leg\", \"star\", \"4\")\nAddBoundaryTag(\"b\", \"red\", \"white\", \"blue\", \"false\", EightSidedShape(), \"kind\", \"leg\", DashedLine(), \"2\", \"cloud\", \"star\")\nPerson(u, \"U\")\nSystemDb(s, \"S\")\nUpdateElementStyle(u, $shape=EightSidedShape(), $shadowing=\"true\", $legendText=\"me\")\nUpdateElementStyle(s, $shape=EightSidedShape())",
+        &Limits::default(),
+    )
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&doc.to_json()).unwrap();
+    let c = &v["classes"];
+    assert_eq!(c["p"]["shadow"], true);
+    assert_eq!(c["p"]["shape"], "rounded");
+    assert_eq!(
+        (&c["p"]["icon"], &c["p"]["legend"]),
+        (&"user".into(), &"leg".into())
+    );
+    assert_eq!(c["r"]["technology"], "TLS");
+    assert_eq!(c["r"]["stroke"]["thickness"], 4.0);
+    assert_eq!(
+        (&c["b"]["technology"], &c["b"]["legend"]),
+        (&"kind".into(), &"leg".into())
+    );
+    assert_eq!(
+        (&c["b"]["icon"], &c["b"]["shadow"]),
+        (&"cloud".into(), &false.into())
+    );
+    for tag in ["p", "r", "b"] {
+        assert_eq!(c[tag]["legend_icon"], "star", "{tag}");
+    }
+    let e = &v["elements"];
+    assert_eq!(
+        (&e[0]["shape"], &e[0]["legend"]),
+        (&"octagon".into(), &"me".into())
+    );
+    assert_eq!(e[1]["shape"], "db");
 }
 
 /// Draws a diagram and checks what holds for every kind: the texts are

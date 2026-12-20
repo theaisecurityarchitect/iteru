@@ -5,8 +5,8 @@ use std::collections::{BTreeSet, HashMap};
 use serde_json::{Map, Value};
 
 use super::draw::{
-    Look, arrow_head, clip_end, clip_start, frame_title, ink_on, line_path, rect_points, safe_link,
-    shorten_end, still_on,
+    Look, arrow_head, clip_end, clip_start, frame_title, ink_on, line_path, polygon, rect_points,
+    safe_link, shorten_end, still_on,
 };
 use super::flowchart::{cylinder_ry, dir_of, draw_node, node_size};
 use crate::error::Result;
@@ -15,20 +15,22 @@ use crate::icons;
 use crate::layout::grid::Grid;
 use crate::layout::layered::{self, Graph, Placed, loop_step, parents};
 use crate::limits::{Deadline, Limits};
-use crate::model::{
-    C4, C4Element, C4Level, C4Shape, C4Towards, C4Type, Direction, NodeShape, Style,
-};
-use crate::scene::{Anchor, Geom, Group, Item, PathBuilder, Role, Shape, Stroke};
+use crate::model::{C4, C4Class, C4Level, C4Shape, C4Towards, C4Type, Direction, NodeShape, Style};
+use crate::scene::{Anchor, Geom, Group, Item, PathBuilder, Role, Shape, Stroke, bounds_of};
 use crate::text::{RichText, Span, TextBlock, TextStyle};
 use crate::theme::{Config, Curve, num};
 
 const PAD: f64 = 14.0;
 /// The size of the figure of a person.
 const FIGURE: f64 = 34.0;
+/// The radius of round corners.
+const ROUND: f64 = 14.0;
+/// How much of each side is cut off at the corners of an octagon.
+const CUT: f64 = 12.0;
 
 /// Fill and line of an element.
-fn colours(e: &C4Element) -> (Color, Color) {
-    let (fill, line) = match (e.ty, e.external) {
+fn colours(ty: C4Type, external: bool) -> (Color, Color) {
+    let (fill, line) = match (ty, external) {
         (C4Type::Person, false) => (0x08427b, 0x073b6f),
         (C4Type::Person, true) => (0x686868, 0x5e5e5e),
         (C4Type::System, false) => (0x1168bd, 0x0e5dab),
@@ -84,13 +86,254 @@ fn figure(top: Point, ink: Color, out: &mut Vec<Item>) {
     out.push(Item::Shape(Shape::new(p.build(), Some(ink), None)));
 }
 
+/// The corners of a box whose corners are cut off.
+fn octagon(r: &Rect, cut: f64) -> Vec<Point> {
+    let k = cut.min(r.w / 4.0).min(r.h / 4.0);
+    let (x, y, right, bottom) = (r.x, r.y, r.right(), r.bottom());
+    vec![
+        Point::new(x + k, y),
+        Point::new(right - k, y),
+        Point::new(right, y + k),
+        Point::new(right, bottom - k),
+        Point::new(right - k, bottom),
+        Point::new(x + k, bottom),
+        Point::new(x, bottom - k),
+        Point::new(x, y + k),
+    ]
+}
+
+/// Draws an outline and returns where lines are cut at it. `corner` is how
+/// round the corners of a plain box are.
+fn outline(shape: C4Shape, corner: f64, r: &Rect, look: &Look, out: &mut Vec<Item>) -> Vec<Point> {
+    let mut boxed = |radius: f64| {
+        let line = look.stroke.clone();
+        out.push(Item::Shape(Shape::rect(*r, radius, look.fill, line)));
+    };
+    match shape {
+        C4Shape::Box => {
+            boxed(corner);
+            rect_points(r)
+        }
+        C4Shape::Rounded => {
+            let radius = ROUND.min(r.w / 4.0).min(r.h / 4.0);
+            boxed(radius);
+            // The cut that touches the arc.
+            octagon(r, radius * 0.586)
+        }
+        C4Shape::Octagon => {
+            let points = octagon(r, CUT);
+            out.push(look.shape(polygon(points.clone())));
+            points
+        }
+        C4Shape::Db => draw_node(NodeShape::Cylinder, r, look, out),
+        C4Shape::Queue => {
+            queue(r, look, out);
+            rect_points(r)
+        }
+    }
+}
+
+/// The shadow of an outline: a few pale ones on one another, each smaller
+/// than the one before, so that its edge is soft.
+fn shadow(shape: C4Shape, corner: f64, r: &Rect, out: &mut Vec<Item>) {
+    let look = Look {
+        fill: Some(Color::BLACK.with_alpha(0.055)),
+        stroke: None,
+        ..Look::new(Color::BLACK, Color::BLACK, Color::BLACK, 1.0)
+    };
+    for more in [3.0, 2.0, 1.0, 0.0, -1.0, -2.0] {
+        let more = f64::max(more, -r.w.min(r.h) / 4.0);
+        let r = Rect::new(
+            r.x + 3.0 - more,
+            r.y + 4.0 - more,
+            r.w + 2.0 * more,
+            r.h + 2.0 * more,
+        );
+        let mut items = Vec::new();
+        outline(shape, corner + more.max(0.0), &r, &look, &mut items);
+        // What follows the outline are lines inside of it.
+        items.truncate(1);
+        out.append(&mut items);
+    }
+}
+
+/// What the legend shows in front of a text.
+#[derive(PartialEq)]
+enum Sample {
+    Area {
+        look: Look,
+        shape: C4Shape,
+        corner: f64,
+        shadow: bool,
+    },
+    Line(Stroke),
+}
+
+/// One line of the legend.
+struct Entry {
+    sample: Sample,
+    icon: Option<String>,
+    text: String,
+}
+
+/// Collects the lines of the legend, each once.
+struct Legend {
+    /// Whether everything is explained, or only what has a text for it.
+    all: bool,
+    /// Whether nothing is.
+    none: bool,
+    entries: Vec<Entry>,
+    classes: BTreeSet<String>,
+}
+
+impl Legend {
+    fn add(&mut self, sample: Sample, icon: Option<&String>, text: &str) {
+        let same = |e: &Entry| e.text == text && e.icon.as_ref() == icon && e.sample == sample;
+        if self.none || self.entries.iter().any(same) {
+            return;
+        }
+        self.entries.push(Entry {
+            sample,
+            icon: icon.cloned(),
+            text: text.to_string(),
+        });
+    }
+
+    /// Adds the classes of a thing that are new. `sample` shows what a class
+    /// makes of such a thing.
+    fn classes(&mut self, d: &C4, names: &[String], sample: impl Fn(&[String]) -> Sample) {
+        for name in names {
+            let Some(class) = d.classes.get(name) else {
+                continue;
+            };
+            let Some(text) = class.legend.as_ref().or(self.all.then_some(name)) else {
+                continue;
+            };
+            if self.none || !self.classes.insert(name.clone()) {
+                continue;
+            }
+            let icon = class.legend_icon.as_ref().or(class.icon.as_ref());
+            self.add(sample(std::slice::from_ref(name)), icon, text);
+        }
+    }
+
+    /// Draws the legend below what there is, at its right end.
+    fn draw(&self, d: &C4, cfg: &Config, widest: f64, size: f64, out: &mut Vec<Item>) {
+        const SAMPLE: (f64, f64) = (34.0, 20.0);
+        const GAP: f64 = 8.0;
+        if self.entries.is_empty() {
+            return;
+        }
+        let theme = &cfg.theme;
+        let ts = TextStyle::new(size * 0.9, theme.text);
+        let title = d.legend_title.as_deref().unwrap_or("Legend");
+        let title = RichText::parse(title, false);
+        let title = TextBlock::layout(&title, &ts.bold(), Some(widest));
+        let texts: Vec<TextBlock> = (self.entries.iter())
+            .map(|e| TextBlock::layout(&with_icon(e.icon.as_ref(), &e.text), &ts, Some(widest)))
+            .collect();
+        let around = bounds_of(out).unwrap_or_default();
+        let cell = texts.iter().map(|t| t.width).fold(0.0, f64::max) + SAMPLE.0 + GAP;
+        let (pad, apart) = (12.0, 20.0);
+        // As many side by side as the diagram is wide, but no row with fewer
+        // than it needs.
+        let room = (around.w - 2.0 * pad + apart) / (cell + apart);
+        let columns = (room.floor().max(1.0) as usize).min(texts.len());
+        let w = (columns as f64 * (cell + apart) - apart).max(title.width) + 2.0 * pad;
+        let rows: Vec<f64> = (texts.chunks(columns))
+            .map(|row| row.iter().map(|t| t.height).fold(SAMPLE.1, f64::max) + GAP)
+            .collect();
+        let h = rows.iter().sum::<f64>() - GAP + title.height + GAP + 2.0 * pad;
+        let x = if w > around.w {
+            around.x + (around.w - w) / 2.0
+        } else {
+            around.right() - w
+        };
+        let frame = Rect::new(x, around.bottom() + 24.0, w, h);
+        let mut items = vec![Item::Shape(Shape::rect(
+            frame,
+            3.0,
+            Some(theme.background),
+            Some(Stroke::new(theme.line, 1.0)),
+        ))];
+        let (x, mut y) = (frame.x + pad, frame.y + pad);
+        title.draw(&mut items, Point::new(x, y), Anchor::Start);
+        y += title.height + GAP;
+        let cells = self.entries.iter().zip(&texts).collect::<Vec<_>>();
+        for (row, high) in cells.chunks(columns).zip(&rows) {
+            let mut x = x;
+            let mid = y + (high - GAP) / 2.0;
+            for (entry, text) in row {
+                let r = Rect::new(x, mid - SAMPLE.1 / 2.0, SAMPLE.0, SAMPLE.1);
+                entry.sample.draw(&r, &mut items);
+                let at = Point::new(r.right() + GAP, mid - text.height / 2.0);
+                text.draw(&mut items, at, Anchor::Start);
+                x += cell + apart;
+            }
+            y += high;
+        }
+        out.push(Item::Group(Group {
+            items,
+            ..Group::default()
+        }));
+    }
+}
+
+impl Sample {
+    fn draw(&self, r: &Rect, out: &mut Vec<Item>) {
+        let thin = |s: &Stroke| Stroke {
+            thickness: s.thickness.min(3.0),
+            ..s.clone()
+        };
+        match self {
+            Self::Area {
+                look,
+                shape,
+                corner,
+                shadow: dark,
+            } => {
+                // It is small: so are its corners.
+                let corner = corner.min(3.0);
+                if *dark && look.fill.is_some() {
+                    shadow(*shape, corner, r, out);
+                }
+                let look = Look {
+                    stroke: look.stroke.as_ref().map(thin),
+                    ..look.clone()
+                };
+                outline(*shape, corner, r, &look, out);
+            }
+            Self::Line(stroke) => {
+                let stroke = thin(stroke);
+                let y = r.center().y;
+                let (from, tip) = (Point::new(r.x, y), Point::new(r.right(), y));
+                let paint = stroke.paint;
+                out.push(Item::Shape(Shape::line(
+                    from,
+                    Point::new(tip.x - 8.0, y),
+                    stroke,
+                )));
+                out.push(arrow_head(tip, Point::new(1.0, 0.0), 10.0, 5.0, paint));
+            }
+        }
+    }
+}
+
 struct Card {
     look: Look,
     blocks: Vec<TextBlock>,
     /// The icon above the texts, or the figure of a person.
     icon: Option<icons::Ready>,
     person: bool,
-    shape: NodeShape,
+    shape: C4Shape,
+    shadow: bool,
+}
+
+impl Card {
+    /// How round the corners of a plain box are.
+    fn corner(&self) -> f64 {
+        if self.person { 5.0 } else { 0.0 }
+    }
 }
 
 /// Texts under one another, each with the same middle.
@@ -124,10 +367,38 @@ fn with_icon(icon: Option<&String>, text: &str) -> RichText {
 fn styled(d: &C4, classes: &[String], own: &Style) -> Style {
     let mut style = Style::default();
     for class in classes.iter().filter_map(|c| d.classes.get(c)) {
-        style.apply(class);
+        style.apply(&class.style());
     }
     style.apply(own);
     style
+}
+
+/// What the last of the classes that say something about it says.
+fn from_classes<'a, T>(
+    d: &'a C4,
+    classes: &[String],
+    what: impl Fn(&'a C4Class) -> Option<T>,
+) -> Option<T> {
+    (classes.iter().rev())
+        .filter_map(|c| d.classes.get(c))
+        .find_map(what)
+}
+
+/// The outline of a thing with the shape `own`. Only a plain box takes that of
+/// its classes.
+fn shape_of(d: &C4, classes: &[String], own: C4Shape, boundary: bool) -> C4Shape {
+    if own != C4Shape::Box {
+        return own;
+    }
+    from_classes(d, classes, |c| c.shape)
+        .filter(|s| !boundary || !matches!(s, C4Shape::Db | C4Shape::Queue))
+        .unwrap_or_default()
+}
+
+/// Whether a thing throws a shadow.
+fn shadowed(d: &C4, classes: &[String], own: Option<bool>) -> bool {
+    own.or_else(|| from_classes(d, classes, |c| c.shadow))
+        .unwrap_or(false)
 }
 
 /// The elements that stand side by side because a relation says that one is
@@ -440,30 +711,109 @@ pub(super) fn draw(
         max_points: limits.max_layout_points,
         ..Graph::default()
     };
+    // How an element of a kind looks, with a style on it.
+    let element_look = |ty: C4Type, external: bool, style: &Style| {
+        let (fill, line) = colours(ty, external);
+        let side = if external { "external_" } else { "" };
+        let kind = ty.as_str();
+        let fill = colour(format!("{side}{kind}_bg_color")).unwrap_or(fill);
+        let line = colour(format!("{side}{kind}_border_color")).unwrap_or(line);
+        let mut look = Look::new(fill, line, Color::WHITE, size).with(style);
+        if style.color.is_none() {
+            look.text = ink_on(look.fill.unwrap_or(theme.background), Color::WHITE);
+        }
+        look
+    };
+    let boundary_look = |deployment: bool, dark: bool, style: &Style| {
+        let line = if deployment {
+            theme.node_border
+        } else {
+            theme.line
+        };
+        let mut look = Look::new(theme.background, line, theme.text, size).with(style);
+        // Its own shadow must not shine through a frame.
+        if style.fill.is_none() && !dark {
+            look.fill = None;
+        }
+        if !deployment
+            && let Some(s) = &mut look.stroke
+            && style.stroke.as_ref().is_none_or(|s| s.dash.is_none())
+        {
+            s.dash = vec![7.0, 7.0];
+        }
+        look
+    };
+    let line_look = |style: &Style| {
+        Look {
+            stroke: Some(Stroke::new(theme.line, 1.2)),
+            ..Look::new(theme.background, theme.line, theme.text, size)
+        }
+        .with(style)
+    };
+    let mut legend = Legend {
+        all: d.legend == Some(true),
+        none: d.legend == Some(false),
+        entries: Vec::new(),
+        classes: BTreeSet::new(),
+    };
+    if legend.all {
+        for e in &d.elements {
+            let what = if e.external { "external " } else { "" };
+            let sample = Sample::Area {
+                look: element_look(e.ty, e.external, &Style::default()),
+                shape: C4Shape::Box,
+                corner: if e.ty == C4Type::Person { 5.0 } else { 0.0 },
+                shadow: false,
+            };
+            legend.add(sample, None, &format!("{what}{}", e.ty.as_str()));
+        }
+        for b in &d.boundaries {
+            let sample = Sample::Area {
+                look: boundary_look(b.deployment, false, &Style::default()),
+                shape: C4Shape::Box,
+                corner: if b.deployment { 0.0 } else { 3.0 },
+                shadow: false,
+            };
+            let what = ["boundary", "deployment node"][usize::from(b.deployment)];
+            legend.add(sample, None, what);
+        }
+    }
     let mut index: HashMap<&str, usize> = HashMap::new();
     let mut cards = Vec::with_capacity(d.elements.len());
     for (i, e) in d.elements.iter().enumerate() {
         deadline.check()?;
         index.insert(&e.id, i);
         let style = styled(d, &e.classes, &e.style);
-        let (fill, line) = colours(e);
-        let side = if e.external { "external_" } else { "" };
-        let kind = e.ty.as_str();
-        let fill = colour(format!("{side}{kind}_bg_color")).unwrap_or(fill);
-        let line = colour(format!("{side}{kind}_border_color")).unwrap_or(line);
-        let mut look = Look::new(fill, line, Color::WHITE, size).with(&style);
-        if style.color.is_none() {
-            look.text = ink_on(look.fill.unwrap_or(theme.background), Color::WHITE);
+        let look = element_look(e.ty, e.external, &style);
+        let (kind, person) = (e.ty.as_str(), e.ty == C4Type::Person);
+        let shape = shape_of(d, &e.classes, e.shape, false);
+        let dark = shadowed(d, &e.classes, e.shadow);
+        let icon = (e.icon.as_ref()).or_else(|| from_classes(d, &e.classes, |c| c.icon.as_ref()));
+        let corner = if person { 5.0 } else { 0.0 };
+        legend.classes(d, &e.classes, |only| Sample::Area {
+            look: element_look(e.ty, e.external, &styled(d, only, &Style::default())),
+            shape: shape_of(d, only, C4Shape::Box, false),
+            corner,
+            shadow: shadowed(d, only, None),
+        });
+        if let Some(text) = &e.legend {
+            let sample = Sample::Area {
+                look: look.clone(),
+                shape,
+                corner,
+                shadow: dark,
+            };
+            legend.add(sample, e.legend_icon.as_ref().or(icon), text);
         }
         let mut ts = TextStyle::new(look.size, look.text);
         ts.italic = look.italic;
         ts.bold = look.bold;
         let mut small = ts;
         small.size = look.size * 0.8;
-        let what = match e.shape {
-            C4Shape::Box => kind.to_string(),
+        let what = match shape {
             C4Shape::Db => format!("{kind} db"),
             C4Shape::Queue => format!("{kind} queue"),
+            _ => kind.to_string(),
         };
         let what = if e.external {
             format!("external {what}")
@@ -478,7 +828,9 @@ pub(super) fn draw(
             TextBlock::layout(&RichText::plain(&format!("<<{what}>>")), &small, None),
             lay(e.label.as_deref().unwrap_or(&e.id), &head),
         ];
-        if let Some(t) = &e.technology {
+        let made_with = (e.technology.as_ref())
+            .or_else(|| from_classes(d, &e.classes, |c| c.technology.as_ref()));
+        if let Some(t) = made_with {
             let mut slanted = small;
             slanted.italic = true;
             blocks.push(lay(&format!("[{t}]"), &slanted));
@@ -486,8 +838,7 @@ pub(super) fn draw(
         if let Some(t) = &e.description {
             blocks.push(lay(t, &ts));
         }
-        let icon = e.icon.as_deref().and_then(icons::find);
-        let person = e.ty == C4Type::Person;
+        let icon = icon.and_then(|name| icons::find(name));
         let high = if person || icon.is_some() {
             FIGURE
         } else {
@@ -495,13 +846,12 @@ pub(super) fn draw(
         };
         let tw = blocks.iter().map(|b| b.width).fold(widest * 0.6, f64::max);
         let th = blocks.iter().map(|b| b.height).sum::<f64>() + high;
-        let shape = match e.shape {
+        let hull = match shape {
             C4Shape::Db => NodeShape::Cylinder,
-            _ if person => NodeShape::Rounded,
             _ => NodeShape::Rect,
         };
-        let (mut w, h) = node_size(shape, tw, th, PAD);
-        if e.shape == C4Shape::Queue {
+        let (mut w, h) = node_size(hull, tw, th, PAD);
+        if shape == C4Shape::Queue {
             // Room for the round ends.
             w += h * 0.4;
         }
@@ -516,6 +866,7 @@ pub(super) fn draw(
             icon,
             person,
             shape,
+            shadow: dark,
         });
     }
     let n = d.elements.len();
@@ -523,21 +874,29 @@ pub(super) fn draw(
     for (i, b) in d.boundaries.iter().enumerate() {
         deadline.check()?;
         index.insert(&b.id, n + i);
-        let line = if b.deployment {
-            theme.node_border
-        } else {
-            theme.line
-        };
         let style = styled(d, &b.classes, &b.style);
-        let mut look = Look::new(theme.background, line, theme.text, size).with(&style);
-        if style.fill.is_none() {
-            look.fill = None;
-        }
-        if !b.deployment
-            && let Some(s) = &mut look.stroke
-            && style.stroke.as_ref().is_none_or(|s| s.dash.is_none())
-        {
-            s.dash = vec![7.0, 7.0];
+        let dark = shadowed(d, &b.classes, b.shadow);
+        let shape = shape_of(d, &b.classes, b.shape, true);
+        let look = boundary_look(b.deployment, dark, &style);
+        let corner = if b.deployment { 0.0 } else { 3.0 };
+        let icon = (b.icon.as_ref()).or_else(|| from_classes(d, &b.classes, |c| c.icon.as_ref()));
+        legend.classes(d, &b.classes, |only| {
+            let dark = shadowed(d, only, None);
+            Sample::Area {
+                look: boundary_look(b.deployment, dark, &styled(d, only, &Style::default())),
+                shape: shape_of(d, only, C4Shape::Box, true),
+                corner,
+                shadow: dark,
+            }
+        });
+        if let Some(text) = &b.legend {
+            let sample = Sample::Area {
+                look: look.clone(),
+                shape,
+                corner,
+                shadow: dark,
+            };
+            legend.add(sample, b.legend_icon.as_ref().or(icon), text);
         }
         let mut ts = TextStyle::new(look.size, look.text);
         ts.italic = look.italic;
@@ -546,9 +905,11 @@ pub(super) fn draw(
         let lay = |t: &str, s: &TextStyle| {
             TextBlock::layout(&RichText::parse(t, false), s, Some(widest * 1.5))
         };
-        let head = with_icon(b.icon.as_ref(), b.label.as_deref().unwrap_or(&b.id));
+        let head = with_icon(icon, b.label.as_deref().unwrap_or(&b.id));
         let mut blocks = vec![TextBlock::layout(&head, &ts.bold(), Some(widest * 1.5))];
-        if let Some(t) = &b.ty {
+        let kind =
+            (b.ty.as_ref()).or_else(|| from_classes(d, &b.classes, |c| c.technology.as_ref()));
+        if let Some(t) = kind {
             blocks.push(lay(&format!("[{t}]"), &small));
         }
         if let Some(t) = &b.description {
@@ -560,7 +921,7 @@ pub(super) fn draw(
             title_h: blocks.iter().map(|b| b.height).sum(),
             ..layered::Node::default()
         });
-        frames.push((look, blocks));
+        frames.push((look, blocks, shape, corner, dark));
     }
     for (i, b) in d.boundaries.iter().enumerate() {
         for m in &b.members {
@@ -571,23 +932,36 @@ pub(super) fn draw(
             }
         }
     }
+    let line_sample = |classes: &[String], own: &Style| {
+        let look = line_look(&styled(d, classes, own));
+        Sample::Line(look.stroke.unwrap_or_else(|| Stroke::new(theme.line, 0.0)))
+    };
     let mut labels = Vec::with_capacity(d.relations.len());
     for (i, r) in d.relations.iter().enumerate() {
+        deadline.check()?;
         let style = styled(d, &r.classes, &r.style);
+        let icon = (r.icon.as_ref()).or_else(|| from_classes(d, &r.classes, |c| c.icon.as_ref()));
+        legend.classes(d, &r.classes, |only| line_sample(only, &Style::default()));
+        if let Some(text) = &r.legend {
+            let sample = line_sample(&r.classes, &r.style);
+            legend.add(sample, r.legend_icon.as_ref().or(icon), text);
+        }
         let mut ts = TextStyle::new(size * 0.9, style.color.unwrap_or(theme.text));
         let mut label = r.label.clone().unwrap_or_default();
         if d.level == C4Level::Dynamic {
             label = format!("{}: {label}", i + 1);
         }
         let mut blocks = Vec::new();
-        if !label.trim().is_empty() || r.icon.is_some() {
+        if !label.trim().is_empty() || icon.is_some() {
             blocks.push(TextBlock::layout(
-                &with_icon(r.icon.as_ref(), &label),
+                &with_icon(icon, &label),
                 &ts,
                 Some(widest),
             ));
         }
-        if let Some(t) = &r.technology {
+        let made_with = (r.technology.as_ref())
+            .or_else(|| from_classes(d, &r.classes, |c| c.technology.as_ref()));
+        if let Some(t) = made_with {
             ts.italic = true;
             blocks.push(TextBlock::layout(
                 &RichText::parse(&format!("[{t}]"), false),
@@ -642,15 +1016,16 @@ pub(super) fn draw(
     let mut label_items = Vec::new();
     let mut order: Vec<usize> = (0..d.boundaries.len()).collect();
     order.sort_by_key(|i| depth_of(n + *i));
+    let mut frame_hulls = vec![Vec::new(); d.boundaries.len()];
     for i in order {
         let r = placed.nodes[n + i];
-        let (look, blocks) = &frames[i];
-        let mut items = vec![Item::Shape(Shape::rect(
-            r,
-            if d.boundaries[i].deployment { 0.0 } else { 3.0 },
-            look.fill,
-            look.stroke.clone(),
-        ))];
+        let (look, blocks, shape, corner, dark) = &frames[i];
+        let mut items = Vec::new();
+        // What is not filled throws no shadow: it would shine through.
+        if *dark && look.fill.is_some() {
+            shadow(*shape, *corner, &r, &mut items);
+        }
+        frame_hulls[i] = outline(*shape, *corner, &r, look, &mut items);
         let (w, h) = (g.nodes[n + i].title_w, g.nodes[n + i].title_h);
         let ground = look.fill.unwrap_or(theme.background);
         frame_title(
@@ -681,14 +1056,18 @@ pub(super) fn draw(
         let r = placed.nodes[i];
         let card = &cards[i];
         let mut items = Vec::new();
-        if e.shape == C4Shape::Queue {
-            queue(&r, &card.look, &mut items);
-            hulls.push(rect_points(&r));
-        } else {
-            hulls.push(draw_node(card.shape, &r, &card.look, &mut items));
+        if card.shadow && card.look.fill.is_some() {
+            shadow(card.shape, card.corner(), &r, &mut items);
         }
+        hulls.push(outline(
+            card.shape,
+            card.corner(),
+            &r,
+            &card.look,
+            &mut items,
+        ));
         let mut c = r.center();
-        if e.shape == C4Shape::Db {
+        if card.shape == C4Shape::Db {
             c.y += cylinder_ry(r.w) / 2.0;
         }
         let text_h = card.blocks.iter().map(|b| b.height).sum::<f64>();
@@ -720,9 +1099,7 @@ pub(super) fn draw(
             ..Group::default()
         }));
     }
-    for i in 0..d.boundaries.len() {
-        hulls.push(rect_points(&placed.nodes[n + i]));
-    }
+    hulls.append(&mut frame_hulls);
 
     for (i, r) in d.relations.iter().enumerate() {
         let route = &placed.edges[i];
@@ -752,11 +1129,7 @@ pub(super) fn draw(
             .map(|at| if a == b { at } else { still_on(&pts, at) })
             .map(|at| Point::new(at.x + dx, at.y + dy));
         let (blocks, w, h, style) = &labels[i];
-        let look = Look {
-            stroke: Some(Stroke::new(theme.line, 1.2)),
-            ..Look::new(theme.background, theme.line, theme.text, size)
-        }
-        .with(style);
+        let look = line_look(style);
         let Some(stroke) = look.stroke else { continue };
         let tip = pts[pts.len() - 1];
         let dir = shorten_end(&mut pts, 8.0);
@@ -801,5 +1174,6 @@ pub(super) fn draw(
     }
     out.extend(label_items);
     out.extend(node_items);
+    legend.draw(d, cfg, widest, size, &mut out);
     Ok(out)
 }
