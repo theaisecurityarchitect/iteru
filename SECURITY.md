@@ -15,4 +15,8 @@ an AI agent that has been taken over.
 What could go wrong, what is done about it and what stays open is in the
 [threat model](docs/THREAT-MODEL.md).
 
-Report vulnerabilities privately to the maintainer, not in public issues.
+Report a vulnerability privately, not in a public issue: on GitHub, under
+**Security**, choose **Report a vulnerability**. Say what input shows it and
+what happens; a diagram that crashes Iteru, runs too long or uses too much
+memory counts. A fix comes with a test that uses that input, and the threat
+model is brought up to date.

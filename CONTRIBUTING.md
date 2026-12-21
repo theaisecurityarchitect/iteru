@@ -1,5 +1,11 @@
 # Contributing
 
+Iteru is meant to be a project of its community. Issues, ideas and pull
+requests are welcome: a diagram that is drawn wrongly, a kind of Mermaid
+diagram that is missing, a better message. A vulnerability goes to the private
+report described in [SECURITY.md](SECURITY.md), not to an issue. Please check
+your change as below before you send it.
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
