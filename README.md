@@ -62,13 +62,28 @@ let svg = scene.to_svg();
 let png = scene.to_png(2.0, &limits)?;
 ```
 
-An error says where and why, and what was probably meant:
+A program that has Iteru built in, such as an agent, does everything the
+command line program does with one call. Icons, pictures and fonts come in as
+text or bytes, never as paths:
 
-```text
-line 1, column 1: "flowchrt" is not a kind of diagram (did you mean "flowchart"?)
-line 3, column 10: the text that starts with [ is not closed (end it with ])
-/nodes/0/lable: unknown field "lable" (did you mean "label"?)
+```rust
+let mut job = iteru::Job::new(text);          // Mermaid or JSON
+job.format = iteru::Format::Png;              // Svg, Png, Scene or Diagram
+job.pictures.push(("logo".into(), iteru::File::new("logo.png", png_bytes)));
+let made = iteru::make(job.clone(), &limits)?; // made.bytes, made.kind, made.notes
+let checked = iteru::check(job, &limits);     // the same without bytes
+// On failure, error.to_json() gives each problem with line and column
+// (Mermaid) or JSON Pointer (JSON), message and hint.
+let start = iteru::example("flowchart");      // and iteru::schema_of, iteru::kinds
 ```
+
+The library reads no file, opens no connection, starts no thread and reads no
+variable of the environment; it reads the clock for `Limits::max_time`. The
+fonts that are handed over hold for that call only. `Limits` bounds what the
+input can make large: the bytes of the diagram, of each picture, of each file
+of icons and of all fonts together, the number of files handed over, nodes,
+edges, depth, characters, points of the layout, items of the scene, pixels and
+time. Memory follows from these; there is no limit of its own for it.
 
 ## Good to know
 

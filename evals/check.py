@@ -38,8 +38,9 @@ def prepare(task, folder):
     folder.mkdir(parents=True, exist_ok=True)
     ask = (
         task["ask"]
-        + "\n\nUse the program iteru. Leave the diagram as diagram.json (or as diagram.mmd in the"
-        + " Mermaid notation) and draw it as result.svg, both in this folder.\n"
+        + "\n\nUse the program iteru. Leave the diagram in one file, either diagram.json or"
+        + " diagram.mmd in the Mermaid notation, not both, and draw it as result.svg, both in"
+        + " this folder.\n"
     )
     (folder / "task.txt").write_text(ask, encoding="utf-8")
     for file, text in task.get("give", {}).items():

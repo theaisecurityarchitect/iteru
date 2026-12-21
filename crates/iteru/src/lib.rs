@@ -26,6 +26,7 @@ pub mod gantt;
 pub mod geom;
 pub mod gitgraph;
 pub mod icons;
+pub mod job;
 pub mod json;
 pub mod layout;
 pub mod limits;
@@ -43,6 +44,7 @@ pub mod validate;
 mod words;
 
 pub use error::{Error, Problem, Result};
+pub use job::{File, Format, IconFile, Job, Made, Note, check, example, kinds, make, schema_of};
 pub use limits::Limits;
 pub use model::{Diagram, Document};
 pub use scene::Scene;

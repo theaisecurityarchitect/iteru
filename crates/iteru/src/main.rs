@@ -4,11 +4,7 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 
 use iteru::error::printable;
-use iteru::font::{FontFile, FontSet};
-use iteru::icons::IconPack;
-use iteru::picture::Picture;
-use iteru::svg::SvgOptions;
-use iteru::{Document, Error, Limits};
+use iteru::{Error, File, Format, IconFile, Job, Limits, Note};
 
 const USAGE: &str = "\
 Iteru draws Mermaid diagrams without a browser.
@@ -49,17 +45,6 @@ Use it only for diagrams whose author you trust to send your readers places.
            of all kinds together (long), or of scenes
   example  prints a diagram of a kind in JSON, to begin with
 ";
-
-/// The description of the format, which has an example of every kind.
-const FORMAT: &str = include_str!("../../../docs/JSON.md");
-
-/// The first example of a kind in the description of the format.
-fn example(kind: &str) -> Option<&'static str> {
-    let parts = FORMAT.split("```json\n").skip(1);
-    let mut all = parts.filter_map(|p| p.split_once("\n```").map(|(text, _)| text));
-    let named = format!("\"kind\": \"{kind}\"");
-    all.find(|text| text.contains("\"iteru\": 1") && text.contains(&named))
-}
 
 /// The usage message for a name that is no kind of diagram.
 fn no_kind(name: &str) -> String {
@@ -106,11 +91,6 @@ fn write_output(path: Option<&str>, data: &[u8]) -> Result<(), String> {
     }
 }
 
-/// Files of icons and pictures may be larger than a diagram.
-const MAX_FILE: u64 = 32 << 20;
-/// Fonts for Chinese and Japanese are large.
-const MAX_FONT_FILE: u64 = 256 << 20;
-
 fn read_file(path: &str, most: u64) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
     std::fs::File::open(path)
@@ -122,36 +102,53 @@ fn read_file(path: &str, most: u64) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-/// Gives the diagram the icons and pictures named on the command line.
-/// Returns the packs, from which only what is needed is taken later.
-fn hand_over(doc: &mut Document, a: &Args) -> Result<Vec<IconPack>, String> {
-    let mut packs = Vec::new();
+/// The job of a command, with the files it names read. A file that is too
+/// large is not read to its end.
+fn job(command: &str, text: String, a: &Args, limits: &Limits) -> Result<Job, String> {
+    let format = if command == "convert" {
+        Format::Diagram
+    } else {
+        match a.format.as_deref() {
+            // The arguments allow only svg, png and scene.
+            Some(name) => Format::named(name).unwrap_or_default(),
+            None => match a
+                .output
+                .as_deref()
+                .and_then(|o| o.rsplit_once('.'))
+                .map(|(_, e)| e.to_ascii_lowercase())
+            {
+                Some(e) if e == "png" => Format::Png,
+                Some(e) if e == "json" => Format::Scene,
+                _ => Format::Svg,
+            },
+        }
+    };
+    let icon_most = limits.max_icon_file_bytes as u64;
+    let picture_most = limits.max_picture_bytes as u64;
+    let font_most = limits.max_font_bytes as u64;
+    let mut job = Job::new(text);
+    job.format = format;
+    job.scale = a.scale;
+    job.transparent = a.transparent;
+    job.links = a.links;
+    job.today.clone_from(&a.today);
     for path in &a.icons {
-        let text = String::from_utf8(read_file(path, MAX_FILE)?)
-            .map_err(|_| format!("{} is not UTF-8 text", printable(path)))?;
-        let within = |e: Error| format!("{}: {e}", printable(path));
-        if text
+        let file = File::new(path.clone(), read_file(path, icon_most)?);
+        let pack = String::from_utf8_lossy(&file.data[..file.data.len().min(64)])
             .trim_start_matches('\u{feff}')
             .trim_start()
-            .starts_with('{')
-        {
-            packs.push(IconPack::from_json(&text).map_err(within)?);
+            .starts_with('{');
+        if pack {
+            job.icons.push(IconFile::Pack(file));
         } else {
             let name = std::path::Path::new(path)
                 .file_stem()
                 .and_then(|n| n.to_str())
                 .ok_or_else(|| format!("{} gives no name for the icon", printable(path)))?;
-            if let Some(other) =
-                (doc.meta.icons.keys()).find(|n| *n != name && iteru::icons::same_name(n, name))
-            {
-                return Err(format!(
-                    "{}: there is an icon \"{}\" already, which is the same name",
-                    printable(path),
-                    printable(other)
-                ));
-            }
-            let icon = iteru::icons::from_svg(name, &text).map_err(within)?;
-            doc.meta.icons.insert(name.to_string(), icon);
+            job.icons.push(IconFile::Svg {
+                name: name.to_string(),
+                file,
+            });
         }
     }
     for given in &a.pictures {
@@ -167,65 +164,31 @@ fn hand_over(doc: &mut Document, a: &Args) -> Result<Vec<IconPack>, String> {
             .find(|(_, path)| std::path::Path::new(path).is_file())
             .or_else(|| splits().next())
             .ok_or("--picture is written as <name>=<file>")?;
-        let picture = Picture::new(&read_file(path, MAX_FILE)?)
-            .map_err(|e| format!("{}: {e}", printable(path)))?;
-        doc.meta.pictures.insert(name.to_string(), picture);
+        let file = File::new(path, read_file(path, picture_most)?);
+        job.pictures.push((name.to_string(), file));
     }
-    if let (Some(day), iteru::Diagram::Gantt(g)) = (&a.today, &mut doc.diagram)
-        && !g.hide_today
-    {
-        g.today = Some(day.clone());
+    for path in &a.main_fonts {
+        job.main_fonts
+            .push(File::new(path.clone(), read_file(path, font_most)?));
     }
-    Ok(packs)
+    for path in &a.fonts {
+        job.fonts
+            .push(File::new(path.clone(), read_file(path, font_most)?));
+    }
+    Ok(job)
 }
 
-/// Reads the fonts named on the command line.
-fn fonts(a: &Args) -> Result<FontSet, String> {
-    let read = |paths: &[String]| -> Result<Vec<FontFile>, String> {
-        let mut all = Vec::new();
-        for path in paths {
-            let found = FontFile::read(read_file(path, MAX_FONT_FILE)?);
-            all.extend(found.map_err(|e| format!("{}: {e}", printable(path)))?);
+/// Says what is probably not meant, or what the picture lacks.
+fn notes(notes: &[Note]) {
+    for note in notes {
+        if note.code == "missing-characters" {
+            eprintln!(
+                "note: {}; name a font file that has them with --font",
+                note.message
+            );
+        } else {
+            eprintln!("note: {}", note.message);
         }
-        Ok(all)
-    };
-    Ok(FontSet::new(&read(&a.main_fonts)?, &read(&a.fonts)?))
-}
-
-/// Says which characters a picture does not show.
-fn note_characters(missing: &[char]) {
-    if missing.is_empty() {
-        return;
-    }
-    let some: String = missing.iter().take(20).collect();
-    let some = printable(&some);
-    let more = if missing.len() > 20 { " and more" } else { "" };
-    eprintln!(
-        "note: no font has the characters {some}{more}; name a font file that has them with --font"
-    );
-}
-
-/// Says what in a diagram that can be drawn is probably not meant.
-fn note_doubts(doc: &Document, scene: &iteru::Scene) {
-    if scene.items.is_empty() {
-        eprintln!("note: there is nothing in the diagram, so the picture is empty");
-    }
-    let themes = iteru::theme::THEMES;
-    if let Some(name) = doc.meta.config.get("theme").and_then(|t| t.as_str())
-        && !themes.contains(&name)
-    {
-        let name: String = printable(name).chars().take(100).collect();
-        let all = themes.join(", ");
-        eprintln!("note: there is no theme \"{name}\", so default is used; there are {all}");
-    }
-}
-
-/// Says which icons and pictures were not found. The diagram is drawn without
-/// them, so this is no error.
-fn note(missing: &[String]) {
-    for name in missing {
-        let name: String = printable(name).chars().take(100).collect();
-        eprintln!("note: there is no icon or picture named \"{name}\"");
     }
 }
 
@@ -334,7 +297,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 let all = iteru::json::kinds().join(", ");
                 return Err((2, format!("example needs a kind: {all}")));
             };
-            let text = example(kind).ok_or_else(|| (2, no_kind(kind)))?;
+            let text = iteru::example(kind).ok_or_else(|| (2, no_kind(kind)))?;
             println!("{text}");
             Ok(())
         }
@@ -344,94 +307,24 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 return Err(usage("the input is missing".into()));
             };
             let text = read_input(input, &limits).map_err(|m| (1, m))?;
-            let mut doc = iteru::read(&text, &limits).map_err(fail)?;
-            let packs = hand_over(&mut doc, &a).map_err(|m| (1, m))?;
-            let set = fonts(&a).map_err(|m| (1, m))?;
-            set.with(|| work(command, &a, &doc, &packs, &limits))
+            // What is wrong with the diagram is said before what is wrong
+            // with the files that go with it.
+            iteru::read(&text, &limits).map_err(fail)?;
+            let job = job(command, text, &a, &limits).map_err(|m| (1, m))?;
+            let mut found = Vec::new();
+            let done = iteru::job::run(job, &limits, command == "check", &mut found);
+            notes(&found);
+            let (bytes, kind) = done.map_err(fail)?;
+            if command == "check" {
+                eprintln!("ok: {kind}");
+                return Ok(());
+            }
+            write_output(a.output.as_deref(), &bytes).map_err(|m| (1, m))
         }
         other => Err(usage(format!(
             "there is no command called {}",
             printable(other)
         ))),
-    }
-}
-
-/// Does what the command says with a diagram that was read.
-fn work(
-    command: &str,
-    a: &Args,
-    doc: &Document,
-    packs: &[IconPack],
-    limits: &Limits,
-) -> Result<(), (u8, String)> {
-    let usage = |m: String| (2, format!("{m}\n\n{USAGE}"));
-    let fail = |e: Error| (1, e.to_string());
-    match command {
-        "check" => {
-            // Drawing finds what reading alone cannot, such as a
-            // picture that would be too large.
-            let drawn = iteru::render_with(doc, packs, limits).map_err(fail)?;
-            note(&drawn.missing);
-            note_doubts(doc, &drawn.scene);
-            note_characters(&drawn.scene.missing_characters());
-            drawn.scene.check_pictures(limits).map_err(fail)?;
-            eprintln!("ok: {}", doc.diagram.kind());
-            Ok(())
-        }
-        "convert" => {
-            // The icons of the packs that are used go with the diagram.
-            let mut json = if packs.is_empty() {
-                doc.to_json()
-            } else {
-                iteru::include_icons(doc, packs, limits)
-                    .map_err(fail)?
-                    .to_json()
-            };
-            json.push('\n');
-            write_output(a.output.as_deref(), json.as_bytes()).map_err(|m| (1, m))
-        }
-        _ => {
-            let format = a.format.clone().unwrap_or_else(|| {
-                match a
-                    .output
-                    .as_deref()
-                    .and_then(|o| o.rsplit_once('.'))
-                    .map(|(_, e)| e.to_ascii_lowercase())
-                {
-                    Some(e) if e == "png" => "png".into(),
-                    Some(e) if e == "json" => "scene".into(),
-                    _ => "svg".into(),
-                }
-            });
-            let drawn = iteru::render_with(doc, packs, limits).map_err(fail)?;
-            note(&drawn.missing);
-            note_doubts(doc, &drawn.scene);
-            let mut scene = drawn.scene;
-            if a.transparent {
-                scene.background = None;
-            }
-            let data = match format.as_str() {
-                "svg" => scene
-                    .to_svg_with(SvgOptions { links: a.links })
-                    .into_bytes(),
-                "png" => {
-                    note_characters(&scene.missing_characters());
-                    scene.to_png(a.scale, limits).map_err(fail)?
-                }
-                "scene" => {
-                    note_characters(&scene.missing_characters());
-                    let mut s = scene.to_json();
-                    s.push('\n');
-                    s.into_bytes()
-                }
-                other => {
-                    return Err(usage(format!(
-                        "{other} is not a format; use svg, png or scene"
-                    )));
-                }
-            };
-            write_output(a.output.as_deref(), &data).map_err(|m| (1, m))
-        }
     }
 }
 

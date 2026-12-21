@@ -1,0 +1,231 @@
+//! The one call for programs that use Iteru as a library: text and bytes in,
+//! bytes out, and what is wrong said in a way a program can read.
+
+use iteru::{File, Format, IconFile, Job, Limits};
+
+const FLOW: &str = "flowchart LR\n  A[Start] --> B[End]";
+
+#[test]
+fn a_job_makes_every_format() {
+    let limits = Limits::default();
+    let mut job = Job::new(FLOW);
+    let svg = iteru::make(job.clone(), &limits).unwrap();
+    assert!(svg.bytes.starts_with(b"<svg"));
+    assert_eq!(svg.kind, "flowchart");
+    assert!(svg.notes.is_empty());
+    job.format = Format::Png;
+    let png = iteru::make(job.clone(), &limits).unwrap();
+    assert!(png.bytes.starts_with(b"\x89PNG"));
+    job.format = Format::Scene;
+    let scene = iteru::make(job.clone(), &limits).unwrap();
+    let scene: serde_json::Value = serde_json::from_slice(&scene.bytes).unwrap();
+    assert!(scene["items"].is_array());
+    job.format = Format::Diagram;
+    let diagram = iteru::make(job.clone(), &limits).unwrap();
+    let text = String::from_utf8(diagram.bytes).unwrap();
+    assert_eq!(
+        iteru::read(&text, &limits).unwrap().diagram.kind(),
+        "flowchart"
+    );
+}
+
+#[test]
+fn a_check_gives_no_bytes_and_says_what_is_not_meant() {
+    let limits = Limits::default();
+    let job = Job::new("flowchart LR\n  A@{ icon: \"nothing-here\" } --> B");
+    let made = iteru::check(job.clone(), &limits).unwrap();
+    assert!(made.bytes.is_empty());
+    assert_eq!(made.kind, "flowchart");
+    let codes: Vec<_> = made.notes.iter().map(|n| n.code).collect();
+    assert_eq!(codes, ["missing-icon"], "{:?}", made.notes);
+    let job = Job::new("%%{init: {\"theme\": \"nope\"}}%%\nflowchart LR\n  A --> B");
+    let made = iteru::check(job.clone(), &limits).unwrap();
+    assert!(made.notes.iter().any(|n| n.code == "unknown-theme"));
+}
+
+#[test]
+fn what_is_wrong_can_be_read_by_a_program() {
+    let limits = Limits::default();
+    let job = Job::new(
+        "{\"iteru\": 1, \"kind\": \"flowchart\", \"nodes\": [{\"id\": \"a\", \"shape\": \"stadum\"}]}",
+    );
+    let e = iteru::check(job.clone(), &limits).unwrap_err();
+    let v: serde_json::Value = serde_json::from_str(&e.to_json()).unwrap();
+    assert_eq!(v["error"], "input");
+    let first = &v["problems"][0];
+    assert!(
+        first["path"].as_str().unwrap().starts_with("/nodes/0"),
+        "{v}"
+    );
+    assert!(first["message"].as_str().unwrap().contains("stadum"), "{v}");
+    let job = Job::new("flowchart LR\n  A --> B\n  B -->");
+    let v: serde_json::Value =
+        serde_json::from_str(&iteru::check(job.clone(), &limits).unwrap_err().to_json()).unwrap();
+    assert_eq!(v["problems"][0]["line"], 3, "{v}");
+}
+
+#[test]
+fn every_kind_has_an_example_and_a_schema() {
+    let limits = Limits::default();
+    for kind in iteru::kinds() {
+        let example = iteru::example(&kind).unwrap_or_else(|| panic!("no example of {kind}"));
+        let made = iteru::check(Job::new(example), &limits).unwrap();
+        assert_eq!(made.kind, kind);
+        let schema = iteru::schema_of(&kind).unwrap();
+        serde_json::from_str::<serde_json::Value>(&schema).unwrap();
+    }
+    assert!(iteru::example("nope").is_none());
+    assert!(iteru::schema_of("nope").is_none());
+    assert!(iteru::schema_of("diagram").is_some());
+    assert!(iteru::schema_of("scene").is_some());
+}
+
+#[test]
+fn files_come_as_bytes() {
+    let limits = Limits::default();
+    let mut job =
+        Job::new("flowchart LR\n  A@{ icon: \"box\", label: \"Box\" } --> P@{ img: \"photo\" }");
+    job.icons.push(IconFile::Svg {
+        name: "box".into(),
+        file: File::new("box.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\"/></svg>"),
+    });
+    let photo = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/pictures/plain.jpg"
+    ))
+    .unwrap();
+    job.pictures
+        .push(("photo".into(), File::new("plain.jpg", photo)));
+    job.format = Format::Png;
+    let made = iteru::make(job.clone(), &limits).unwrap();
+    assert!(made.notes.is_empty(), "{:?}", made.notes);
+    // A font that is no font is an error, not a crash.
+    job.fonts
+        .push(File::new("broken.ttf", b"not a font".to_vec()));
+    assert!(iteru::make(job.clone(), &limits).is_err());
+}
+
+#[test]
+fn the_limits_of_a_job_hold() {
+    let limits = Limits {
+        max_input_bytes: 10,
+        ..Limits::default()
+    };
+    let e = iteru::make(Job::new(FLOW), &limits).unwrap_err();
+    assert!(matches!(e, iteru::Error::Limit(_)));
+    let limits = Limits {
+        max_picture_bytes: 10,
+        ..Limits::default()
+    };
+    let mut job = Job::new(FLOW);
+    job.pictures
+        .push(("p".into(), File::new("p.png", vec![0; 11])));
+    assert!(matches!(
+        iteru::make(job.clone(), &limits),
+        Err(iteru::Error::Limit(_))
+    ));
+}
+
+#[test]
+fn files_handed_over_are_named_and_counted() {
+    let limits = Limits::default();
+    let mut job = Job::new(FLOW);
+    job.icons
+        .push(IconFile::Pack(File::new("packs/aws.json", "{\"nope\": 1}")));
+    let e = iteru::make(job, &limits).unwrap_err().to_string();
+    assert!(e.starts_with("packs/aws.json: "), "{e}");
+    let mut job = Job::new(FLOW);
+    job.fonts
+        .push(File::new("fonts/x.ttf", b"not a font".to_vec()));
+    let e = iteru::make(job, &limits).unwrap_err().to_string();
+    assert!(e.starts_with("fonts/x.ttf: "), "{e}");
+    // Icons handed over count as the diagram's own, also their names.
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"><rect width=\"1\" height=\"1\"/></svg>";
+    let mut job = Job::new(FLOW);
+    job.icons.push(IconFile::Svg {
+        name: String::new(),
+        file: File::new("x.svg", svg),
+    });
+    assert!(iteru::make(job, &limits).is_err());
+    let few = Limits {
+        max_nodes: 3,
+        ..Limits::default()
+    };
+    let mut job = Job::new(FLOW);
+    for i in 0..4 {
+        job.icons.push(IconFile::Svg {
+            name: format!("i{i}"),
+            file: File::new("x.svg", svg),
+        });
+    }
+    assert!(matches!(
+        iteru::make(job, &few),
+        Err(iteru::Error::Limit(_))
+    ));
+    let few = Limits {
+        max_files: 2,
+        ..Limits::default()
+    };
+    let mut job = Job::new(FLOW);
+    for i in 0..3 {
+        job.fonts.push(File::new(format!("{i}.ttf"), Vec::new()));
+    }
+    assert!(matches!(
+        iteru::make(job, &few),
+        Err(iteru::Error::Limit(_))
+    ));
+    let few = Limits {
+        max_font_bytes: 10,
+        ..Limits::default()
+    };
+    let mut job = Job::new(FLOW);
+    job.fonts.push(File::new("big.ttf", vec![0; 11]));
+    assert!(matches!(
+        iteru::make(job, &few),
+        Err(iteru::Error::Limit(_))
+    ));
+    let few = Limits {
+        max_icon_file_bytes: 10,
+        ..Limits::default()
+    };
+    let mut job = Job::new(FLOW);
+    job.icons
+        .push(IconFile::Pack(File::new("big.json", vec![b' '; 11])));
+    assert!(matches!(
+        iteru::make(job, &few),
+        Err(iteru::Error::Limit(_))
+    ));
+}
+
+#[test]
+fn a_job_has_a_scale_that_works() {
+    let limits = Limits::default();
+    let job = Job {
+        format: Format::Png,
+        ..Job::new(FLOW)
+    };
+    assert!(iteru::make(job, &limits).is_ok());
+    for scale in [0.0, -1.0, f64::NAN, 17.0] {
+        let job = Job {
+            format: Format::Png,
+            scale,
+            ..Job::new(FLOW)
+        };
+        assert!(iteru::make(job, &limits).is_err(), "{scale}");
+    }
+}
+
+#[test]
+fn notes_are_kept_when_a_later_step_fails() {
+    let limits = Limits {
+        max_pixels: 10,
+        ..Limits::default()
+    };
+    let job = Job {
+        format: Format::Png,
+        ..Job::new("flowchart LR\n  A@{ icon: \"nothing-here\" } --> B")
+    };
+    let mut notes = Vec::new();
+    assert!(iteru::job::run(job, &limits, false, &mut notes).is_err());
+    assert_eq!(notes.len(), 1, "{notes:?}");
+}

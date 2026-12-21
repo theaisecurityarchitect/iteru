@@ -40,6 +40,14 @@ pub struct Limits {
     pub max_dimension: f64,
     /// The most pixels a PNG may have in total.
     pub max_pixels: u64,
+    /// The most files a program hands over with a diagram: icons, packs of
+    /// icons, pictures and fonts together.
+    pub max_files: usize,
+    /// The largest pack of icons or SVG drawing that is handed over, in bytes.
+    pub max_icon_file_bytes: usize,
+    /// The most bytes of the font files that are handed over, together.
+    /// Fonts for Chinese and Japanese are large.
+    pub max_font_bytes: usize,
     /// How long one step may take. Drawing a diagram is one step and writing
     /// a PNG is another: each starts its own clock. Reading has no clock: the
     /// length of the input and the numbers of things bound it.
@@ -63,6 +71,9 @@ impl Default for Limits {
             max_icon_pieces: 1_000_000,
             max_dimension: 32_000.0,
             max_pixels: 64_000_000,
+            max_files: 256,
+            max_icon_file_bytes: 32 << 20,
+            max_font_bytes: 256 << 20,
             max_time: Duration::from_secs(20),
         }
     }
