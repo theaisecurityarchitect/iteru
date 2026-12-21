@@ -48,7 +48,9 @@ flowchart LR
 ```
 
 The command line program opens the files named on the command line and writes
-one output file. The library opens nothing.
+one output file. The library opens nothing: a program that has Iteru built in,
+such as an agent, hands over the diagram as text and icons, pictures and fonts
+as bytes through `iteru::make` and `iteru::check`, and gets bytes back.
 
 ## Threats
 
@@ -75,6 +77,7 @@ one output file. The library opens nothing.
 | T17 | One diagram learns about another in the same process | Only the widths of words are remembered, for speed, up to 20 000; fonts handed over have a memory of their own | by construction | ◐ how long a drawing takes could tell whether a word was measured before |
 | T18 | A malicious or faulty crate | Few of them, all in Rust, a lock file, `cargo deny` for advisories, sources and licences, run with every push | `cargo deny check`, and the same for `fuzz/`, which is not shipped | ◐ some of them hold `unsafe` code; fuzzing runs them with an address sanitizer |
 | T19 | An SVG icon that never ends, holds itself or is far larger than its file | At most 1 MB, 20 000 elements, 5000 drawn with every use counted, 100 000 steps of outlines, 64 levels, 2000 style rules, 40 steps of a filter; what holds itself is refused; 512 pixels a side and five seconds to paint | `no_drawing_takes_long_or_does_harm`, fuzzing `icon` | ✅ |
+| T20 | A program that has Iteru built in is handed many or large files with a diagram, or icons that a diagram could not hold | The number of files (`max_files`), each file of icons (`max_icon_file_bytes`), each picture (`max_picture_bytes`) and all fonts together (`max_font_bytes`) have limits; icons and pictures handed over are checked as if they stood in the diagram, also their number and names; a diagram written out with its icons is read again before it is given back; the fonts hold for the one call only. No file, connection, thread or variable of the environment is touched | `files_handed_over_are_named_and_counted`, `the_limits_of_a_job_hold`, `a_job_has_a_scale_that_works` | ◐ reading the files has no clock of its own: their size bounds the time |
 
 ## Assumptions
 
