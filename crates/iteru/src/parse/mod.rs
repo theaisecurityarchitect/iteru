@@ -49,6 +49,12 @@ mod zenuml;
 
 pub(crate) use state::MAX_REGIONS;
 
+#[cfg(test)]
+thread_local! {
+    /// How many bytes were looked at for the ends of lines, for the tests.
+    static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A place in the text that is read character by character.
 #[derive(Debug, Clone)]
 pub(crate) struct Cursor<'a> {
@@ -57,6 +63,9 @@ pub(crate) struct Cursor<'a> {
     /// A place whose line is known: (byte position, line counted from 0).
     /// Asking for the line of a later place counts on from here.
     known: std::cell::Cell<(usize, usize)>,
+    /// A stretch without a line end, and where its line ends. A line of many
+    /// statements is then not read to its end again for each of them.
+    line: std::cell::Cell<(usize, usize)>,
 }
 
 impl<'a> Cursor<'a> {
@@ -65,6 +74,8 @@ impl<'a> Cursor<'a> {
             src,
             pos: 0,
             known: std::cell::Cell::new((0, 0)),
+            // Nothing is known yet: no place lies in this stretch.
+            line: std::cell::Cell::new((usize::MAX, 0)),
         }
     }
 
@@ -184,8 +195,16 @@ impl<'a> Cursor<'a> {
 
     /// The text from a byte position to the end of its line.
     pub(crate) fn line_from(&self, pos: usize) -> &'a str {
-        let rest = &self.src[pos.min(self.src.len())..];
-        &rest[..rest.find('\n').unwrap_or(rest.len())]
+        let pos = pos.min(self.src.len());
+        let (from, mut end) = self.line.get();
+        if !(from..=end).contains(&pos) {
+            let rest = &self.src[pos..];
+            end = pos + rest.find('\n').unwrap_or(rest.len());
+            self.line.set((pos, end));
+            #[cfg(test)]
+            SCANNED.with(|n| n.set(n.get() + end - pos));
+        }
+        &self.src[pos..end]
     }
 
     /// Line and column of a byte position, both counted from 1.
@@ -1155,6 +1174,41 @@ pub(crate) fn accessibility(c: &mut Cursor<'_>, meta: &mut Meta) -> Result<bool>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_end_of_a_line_is_looked_for_once() {
+        let src = "a;b;c;d\nsecond\n\nlast";
+        let c = Cursor::new(src);
+        assert_eq!(c.line_from(0), "a;b;c;d");
+        assert_eq!(c.line.get(), (0, 7));
+        // Later places in the line are answered from what is known.
+        assert_eq!(c.line_from(4), "c;d");
+        assert_eq!(c.line_from(7), "");
+        assert_eq!(c.line.get(), (0, 7));
+        // Another line is looked at, before or behind.
+        assert_eq!(c.line_from(8), "second");
+        assert_eq!(c.line_from(10), "cond");
+        assert_eq!(c.line.get(), (8, 14));
+        assert_eq!(c.line_from(2), "b;c;d");
+        assert_eq!(c.line_from(15), "");
+        assert_eq!(c.line_from(16), "last");
+        assert_eq!(c.line_from(99), "");
+    }
+
+    #[test]
+    fn a_line_of_many_statements_is_not_read_again_for_each() {
+        for (head, statement) in [("flowchart TD", "a;"), ("flowchart TD", "mermaid a;")] {
+            let src = format!("{head}\n {}", statement.repeat(2_000));
+            SCANNED.set(0);
+            // Whether it is a diagram or not: the work is what counts.
+            let _ = parse(&src, &Limits::default());
+            assert!(
+                SCANNED.get() <= 4 * src.len(),
+                "{statement}: {}",
+                SCANNED.get()
+            );
+        }
+    }
 
     #[test]
     fn front_matter_and_init_set_the_config() {
