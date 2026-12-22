@@ -21,7 +21,10 @@ mod path;
 mod set;
 mod svg;
 
+#[cfg(test)]
+pub(crate) use pack::DRAWN;
 pub use pack::{IconPack, from_svg};
+pub(crate) use pack::{Made, from_svg_until};
 
 /// The side of the square the icons of Iteru are drawn in.
 const SIDE: f64 = 24.0;

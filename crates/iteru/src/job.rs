@@ -16,6 +16,7 @@
 use crate::error::printable;
 use crate::font::{FontFile, FontSet};
 use crate::icons::{self, IconPack};
+use crate::limits::Deadline;
 use crate::picture::Picture;
 use crate::svg::SvgOptions;
 use crate::{Diagram, Document, Error, Limits, Problem, Result};
@@ -194,8 +195,10 @@ pub fn run(
     }
     let files = job.icons.len() + job.pictures.len() + job.fonts.len() + job.main_fonts.len();
     Limits::check("the number of files handed over", files, limits.max_files)?;
+    // One clock for all that follows: the files, the drawing and the PNG.
+    let deadline = Deadline::start(limits.max_time);
     let mut doc = crate::read(&job.text, limits)?;
-    let packs = hand_over(&mut doc, &job, limits)?;
+    let packs = hand_over(&mut doc, &job, limits, &deadline)?;
     let fonts = fonts(job.main_fonts, job.fonts, limits)?;
     let settings = Settings {
         format: job.format,
@@ -204,7 +207,7 @@ pub fn run(
         links: job.links,
         only_check,
     };
-    fonts.with(|| work(&settings, &doc, &packs, limits, notes))
+    fonts.with(|| work(&settings, &doc, &packs, limits, &deadline, notes))
 }
 
 /// What a job asks for besides the diagram and its files.
@@ -251,10 +254,17 @@ fn text_of<'a>(file: &'a File, limits: &Limits) -> Result<&'a str> {
 
 /// Gives the diagram the icons and pictures of the job, and returns the packs,
 /// from which only what is needed is taken later. The diagram is checked
-/// again with them, as if they had been in it.
-fn hand_over(doc: &mut Document, job: &Job, limits: &Limits) -> Result<Vec<IconPack>> {
+/// again with them, as if they had been in it. Reading the drawings is part
+/// of the step whose clock is `deadline`.
+fn hand_over(
+    doc: &mut Document,
+    job: &Job,
+    limits: &Limits,
+    deadline: &Deadline,
+) -> Result<Vec<IconPack>> {
     let mut packs = Vec::new();
     for icon in &job.icons {
+        deadline.check()?;
         match icon {
             IconFile::Pack(file) => {
                 let text = text_of(file, limits)?;
@@ -271,7 +281,10 @@ fn hand_over(doc: &mut Document, job: &Job, limits: &Limits) -> Result<Vec<IconP
                         printable(other)
                     ))));
                 }
-                let icon = icons::from_svg(name, text).map_err(|e| within(&file.label, e))?;
+                let icon = icons::from_svg_until(name, text, deadline);
+                // If the time of the step is over, that is what is said.
+                deadline.check()?;
+                let icon = icon.map_err(|e| within(&file.label, e))?;
                 doc.meta.icons.insert(name.clone(), icon);
             }
         }
@@ -318,6 +331,7 @@ fn work(
     doc: &Document,
     packs: &[IconPack],
     limits: &Limits,
+    deadline: &Deadline,
     notes: &mut Vec<Note>,
 ) -> Result<(Vec<u8>, String)> {
     let kind = doc.diagram.kind().to_string();
@@ -325,7 +339,7 @@ fn work(
         let mut json = if packs.is_empty() {
             doc.to_json()
         } else {
-            let more = crate::include_icons(doc, packs, limits)?;
+            let more = crate::include_icons_until(doc, packs, limits, deadline)?;
             // What is written has to be read again.
             crate::validate::check(&more, limits)?;
             more.to_json()
@@ -333,7 +347,7 @@ fn work(
         json.push('\n');
         return Ok((json.into_bytes(), kind));
     }
-    let drawn = crate::render_with(doc, packs, limits)?;
+    let drawn = crate::render_with_until(doc, packs, limits, deadline)?;
     notes.extend(missing(&drawn.missing));
     notes.extend(doubts(doc, &drawn.scene));
     let mut scene = drawn.scene;
@@ -343,7 +357,7 @@ fn work(
     if job.only_check {
         // Drawing finds what reading alone cannot, such as a picture that
         // would be too large.
-        scene.check_pictures(limits)?;
+        scene.check_pictures_until(limits, deadline)?;
         return Ok((Vec::new(), kind));
     }
     if job.transparent {
@@ -353,7 +367,7 @@ fn work(
         Format::Svg => scene
             .to_svg_with(SvgOptions { links: job.links })
             .into_bytes(),
-        Format::Png => scene.to_png(job.scale, limits)?,
+        Format::Png => crate::png::to_png_until(&scene, job.scale, limits, deadline)?,
         Format::Scene | Format::Diagram => {
             let mut s = scene.to_json();
             s.push('\n');

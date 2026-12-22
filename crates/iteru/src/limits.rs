@@ -49,8 +49,11 @@ pub struct Limits {
     /// Fonts for Chinese and Japanese are large.
     pub max_font_bytes: usize,
     /// How long one step may take. Drawing a diagram is one step and writing
-    /// a PNG is another: each starts its own clock. Reading has no clock: the
-    /// length of the input and the numbers of things bound it.
+    /// a PNG is another: each starts its own clock. A job ([`crate::make`],
+    /// [`crate::check`]) is one step with one clock for all of it: the files
+    /// handed over, the icons taken from packs, the drawing and the PNG.
+    /// Reading the diagram is not stopped by the clock: the length of the
+    /// input and the numbers of things bound it.
     pub max_time: Duration,
 }
 
@@ -103,6 +106,15 @@ impl Deadline {
         Self {
             start: Instant::now(),
             max,
+        }
+    }
+
+    /// A clock for a part of the work: it runs out after `max`, or when this
+    /// one does if that is sooner.
+    pub fn within(&self, max: Duration) -> Self {
+        Self {
+            start: Instant::now(),
+            max: max.min(self.max.saturating_sub(self.start.elapsed())),
         }
     }
 

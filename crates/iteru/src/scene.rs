@@ -634,6 +634,15 @@ impl Scene {
     /// Reads every picture in the scene once, and fails if one is damaged or
     /// has too many pixels for a PNG.
     pub fn check_pictures(&self, limits: &crate::Limits) -> crate::Result<()> {
+        self.check_pictures_until(limits, &crate::limits::Deadline::start(limits.max_time))
+    }
+
+    /// Reads every picture once, as part of a step whose clock is running.
+    pub(crate) fn check_pictures_until(
+        &self,
+        limits: &crate::Limits,
+        deadline: &crate::limits::Deadline,
+    ) -> crate::Result<()> {
         fn walk<'a>(items: &'a [Item], depth: usize, out: &mut Vec<&'a Picture>) {
             for item in items {
                 match item {
@@ -647,7 +656,6 @@ impl Scene {
         walk(&self.items, 0, &mut all);
         all.sort_by_key(|p| p.data().as_ptr());
         all.dedup_by_key(|p| p.data().as_ptr());
-        let deadline = crate::limits::Deadline::start(limits.max_time);
         for p in all {
             deadline.check()?;
             crate::png::read_picture(p, limits.max_pixels)?;

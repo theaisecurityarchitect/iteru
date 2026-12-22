@@ -773,6 +773,16 @@ impl PathSink for GlyphSink {
 /// The scene as a PNG file. `scale` is the number of pixels per scene unit;
 /// 2 gives a sharp picture on dense screens and in print.
 pub fn to_png(scene: &Scene, scale: f64, limits: &Limits) -> Result<Vec<u8>> {
+    to_png_until(scene, scale, limits, &Deadline::start(limits.max_time))
+}
+
+/// The scene as a PNG file, as part of a step whose clock is running.
+pub(crate) fn to_png_until(
+    scene: &Scene,
+    scale: f64,
+    limits: &Limits,
+    deadline: &Deadline,
+) -> Result<Vec<u8>> {
     if !scale.is_finite() || scale <= 0.0 {
         return Err(Error::Output("the scale must be a positive number".into()));
     }
@@ -816,8 +826,7 @@ pub fn to_png(scene: &Scene, scale: f64, limits: &Limits) -> Result<Vec<u8>> {
             *px = [bg.r, bg.g, bg.b, bg.a];
         }
     }
-    let deadline = Deadline::start(limits.max_time);
-    canvas.items(&scene.items, 0, &deadline)?;
+    canvas.items(&scene.items, 0, deadline)?;
 
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, width as u32, height as u32);

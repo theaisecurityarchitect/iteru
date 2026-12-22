@@ -111,13 +111,24 @@ pub struct Drawn {
 /// diagram has with it, in its [`model::Meta`], go before both.
 pub fn render_with(doc: &Document, packs: &[icons::IconPack], limits: &Limits) -> Result<Drawn> {
     let deadline = limits::Deadline::start(limits.max_time);
-    let scene = render::render_until(doc, limits, &deadline)?;
+    render_with_until(doc, packs, limits, &deadline)
+}
+
+/// Draws a diagram with icons from packs as part of a step whose clock is
+/// running.
+pub(crate) fn render_with_until(
+    doc: &Document,
+    packs: &[icons::IconPack],
+    limits: &Limits,
+    deadline: &limits::Deadline,
+) -> Result<Drawn> {
+    let scene = render::render_until(doc, limits, deadline)?;
     let asked = icons::asked();
     // Which icons are needed is known once the diagram is drawn.
-    let Some(more) = with_icons(doc, packs, &asked)? else {
+    let Some(more) = with_icons(doc, packs, &asked, limits, deadline)? else {
         return Ok(Drawn::new(scene, asked));
     };
-    let scene = render::render_until(&more, limits, &deadline)?;
+    let scene = render::render_until(&more, limits, deadline)?;
     Ok(Drawn::new(scene, icons::asked()))
 }
 
@@ -128,24 +139,55 @@ pub fn include_icons(
     packs: &[icons::IconPack],
     limits: &Limits,
 ) -> Result<Document> {
-    render(doc, limits)?;
-    Ok(with_icons(doc, packs, &icons::asked())?.unwrap_or_else(|| doc.clone()))
+    let deadline = limits::Deadline::start(limits.max_time);
+    include_icons_until(doc, packs, limits, &deadline)
+}
+
+/// Takes the icons a diagram asks for out of packs as part of a step whose
+/// clock is running.
+pub(crate) fn include_icons_until(
+    doc: &Document,
+    packs: &[icons::IconPack],
+    limits: &Limits,
+    deadline: &limits::Deadline,
+) -> Result<Document> {
+    render::render_until(doc, limits, deadline)?;
+    let more = with_icons(doc, packs, &icons::asked(), limits, deadline)?;
+    Ok(more.unwrap_or_else(|| doc.clone()))
 }
 
 /// The diagram with more icons, if the packs have some that are asked for.
+/// Making them is part of the step: its clock is asked for each, and none of
+/// them gets more time than is left. The pictures of those that are painted
+/// count as pictures of the diagram do.
 fn with_icons(
     doc: &Document,
     packs: &[icons::IconPack],
     asked: &std::collections::BTreeMap<String, bool>,
+    limits: &Limits,
+    deadline: &limits::Deadline,
 ) -> Result<Option<Document>> {
     if packs.is_empty() {
         return Ok(None);
     }
     let own = icons::Names::of(&doc.meta.icons);
     let mut found = Vec::new();
+    let mut painted = 0;
+    let mut made = icons::Made::default();
     for name in asked.keys().filter(|name| !own.has(name)) {
-        if let Some(icon) = packs.iter().find_map(|p| p.icon(name)) {
-            found.push((name.clone(), icon?));
+        deadline.check()?;
+        let icon = (packs.iter()).find_map(|p| p.icon_until(name, deadline, &mut made));
+        if let Some(icon) = icon {
+            // If the time of the step is over, that is what is said.
+            deadline.check()?;
+            let icon = icon?;
+            painted += icon.picture.as_ref().map_or(0, |p| p.data().len());
+            Limits::check(
+                "the size of all pictures in bytes",
+                painted,
+                limits.max_picture_bytes,
+            )?;
+            found.push((name.clone(), icon));
         }
     }
     Ok((!found.is_empty()).then(|| {
@@ -200,5 +242,65 @@ impl Scene {
     /// The scene as a PNG file with `scale` pixels for each unit.
     pub fn to_png(&self, scale: f64, limits: &Limits) -> Result<Vec<u8>> {
         png::to_png(self, scale, limits)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::time::Duration;
+
+    fn asked(names: &[&str]) -> BTreeMap<String, bool> {
+        names.iter().map(|n| ((*n).to_string(), false)).collect()
+    }
+
+    #[test]
+    fn icons_are_taken_from_packs_within_the_time_of_the_step() {
+        let pack = icons::IconPack::from_json(
+            r#"{"prefix": "p", "icons": {"a": {"body": "<path d='M0 0h9v9z'/>"}},
+                "aliases": {"b": {"parent": "a"}, "c": {"parent": "a"}}}"#,
+        )
+        .unwrap();
+        let packs = std::slice::from_ref(&pack);
+        let limits = Limits::default();
+        let doc = from_mermaid("flowchart LR\n A", &limits).unwrap();
+        let names = asked(&["p:a", "p:b", "p:c"]);
+        let clock = limits::Deadline::start(Duration::from_secs(600));
+        icons::DRAWN.set(0);
+        let more = with_icons(&doc, packs, &names, &limits, &clock).unwrap();
+        assert_eq!(more.unwrap().meta.icons.len(), 3);
+        // One drawing under three names.
+        assert_eq!(icons::DRAWN.get(), 1);
+        // Once the time is over no icon is made, and the limit is named.
+        let late = limits::Deadline::start(Duration::ZERO);
+        icons::DRAWN.set(0);
+        let e = with_icons(&doc, packs, &names, &limits, &late).unwrap_err();
+        assert!(matches!(e, Error::Limit(_)), "{e}");
+        assert_eq!(icons::DRAWN.get(), 0);
+    }
+
+    #[test]
+    fn painted_icons_from_packs_count_as_pictures() {
+        // A gradient makes the icon a picture.
+        let pack = icons::IconPack::from_json(
+            r##"{"prefix": "p", "icons": {"a": {"body": "<linearGradient id='g'><stop stop-color='red'/><stop offset='1' stop-color='blue'/></linearGradient><path fill='url(#g)' d='M0 0h9v9z'/>"}}}"##,
+        )
+        .unwrap();
+        let packs = std::slice::from_ref(&pack);
+        let doc = from_mermaid("flowchart LR\n A", &Limits::default()).unwrap();
+        let clock = limits::Deadline::start(Duration::from_secs(600));
+        let found = |limits: &Limits| with_icons(&doc, packs, &asked(&["p:a"]), limits, &clock);
+        let more = found(&Limits::default()).unwrap().unwrap();
+        assert!(more.meta.icons["p:a"].picture.is_some());
+        let few = Limits {
+            max_picture_bytes: 10,
+            ..Limits::default()
+        };
+        let e = found(&few).unwrap_err();
+        assert!(
+            matches!(&e, Error::Limit(m) if m.contains("pictures")),
+            "{e}"
+        );
     }
 }

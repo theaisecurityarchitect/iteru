@@ -1,6 +1,6 @@
 //! Icons from files: SVG drawings and packs in the format of Iconify.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Deserialize;
 
@@ -87,6 +87,15 @@ impl Turn {
     }
 }
 
+/// What makes two names of a pack one icon: the drawing by its place in
+/// memory, its area and how it is turned.
+type Same = (usize, [u64; 4], (bool, bool, i64));
+
+/// The icons made from packs in one step, so that a drawing with many names
+/// is read and painted once.
+#[derive(Default)]
+pub(crate) struct Made(HashMap<Same, Icon>);
+
 impl IconPack {
     /// Reads a pack from JSON.
     pub fn from_json(text: &str) -> Result<Self> {
@@ -113,6 +122,17 @@ impl IconPack {
     /// The icon with a name such as `logos:rust`. `None` if the pack has
     /// another prefix or no such icon.
     pub fn icon(&self, name: &str) -> Option<Result<Icon>> {
+        self.icon_until(name, &Deadline::start(MAX_TIME), &mut Made::default())
+    }
+
+    /// The icon with a name, as part of a step whose clock is running and
+    /// which keeps what it made.
+    pub(crate) fn icon_until(
+        &self,
+        name: &str,
+        until: &Deadline,
+        made: &mut Made,
+    ) -> Option<Result<Icon>> {
         let key = super::bare_key(name);
         let short = key.strip_prefix(&format!("{}:", self.prefix))?;
         let mut short = short;
@@ -130,15 +150,26 @@ impl IconPack {
                     size(height.or(d.height), self.height),
                 ];
                 let turn = turn.and(d.turn);
-                return Some(
-                    drawing(
-                        &d.body,
-                        Some(view),
-                        |w, h| turn.place(w, h),
-                        &Deadline::start(MAX_TIME),
-                    )
-                    .map_err(|why| cannot(name, &why)),
+                let same = (
+                    d.body.as_ptr() as usize,
+                    view.map(f64::to_bits),
+                    (turn.across, turn.down, turn.quarters),
                 );
+                if let Some(icon) = made.0.get(&same) {
+                    return Some(Ok(icon.clone()));
+                }
+                #[cfg(test)]
+                DRAWN.with(|n| n.set(n.get() + 1));
+                let icon = drawing(
+                    &d.body,
+                    Some(view),
+                    |w, h| turn.place(w, h),
+                    &until.within(MAX_TIME),
+                );
+                if let Ok(icon) = &icon {
+                    made.0.insert(same, icon.clone());
+                }
+                return Some(icon.map_err(|why| cannot(name, &why)));
             }
             let alias = self.aliases.get(short)?;
             turn = turn.and(alias.turn);
@@ -153,6 +184,12 @@ impl IconPack {
         }
         None
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many drawings of packs were read, for the tests.
+    pub(crate) static DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn cannot(name: &str, why: &str) -> Error {
@@ -170,11 +207,68 @@ fn cannot(name: &str, why: &str) -> Error {
 /// pictures is painted, 512 pixels on its longer side. Reading and painting
 /// it may take five seconds together.
 pub fn from_svg(name: &str, text: &str) -> Result<Icon> {
+    from_svg_until(name, text, &Deadline::start(MAX_TIME))
+}
+
+/// Reads an SVG file as an icon, as part of a step whose clock is running.
+pub(crate) fn from_svg_until(name: &str, text: &str, until: &Deadline) -> Result<Icon> {
     drawing(
         text,
         None,
         |w, h| ([w, h], Matrix::NONE),
-        &Deadline::start(MAX_TIME),
+        &until.within(MAX_TIME),
     )
     .map_err(|why| cannot(name, &why))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    const PACK: &str = r#"{"prefix": "p", "icons": {"a": {"body": "<path d='M0 0h9v9z'/>"}},
+        "aliases": {"b": {"parent": "a"}, "c": {"parent": "b"}, "turned": {"parent": "a", "hFlip": true}}}"#;
+
+    #[test]
+    fn a_drawing_with_many_names_is_read_once_in_a_step() {
+        let pack = IconPack::from_json(PACK).unwrap();
+        let clock = Deadline::start(Duration::from_secs(600));
+        let mut made = Made::default();
+        DRAWN.set(0);
+        let icons: Vec<Icon> = ["p:a", "p:b", "p:c", "P:A", "p:fa-b"]
+            .iter()
+            .map(|name| pack.icon_until(name, &clock, &mut made).unwrap().unwrap())
+            .collect();
+        assert_eq!(DRAWN.get(), 1);
+        assert!(icons.iter().all(|i| *i == icons[0]));
+        // Turned over it is another icon.
+        let turned = pack.icon_until("p:turned", &clock, &mut made).unwrap();
+        assert_ne!(turned.unwrap(), icons[0]);
+        assert_eq!(DRAWN.get(), 2);
+    }
+
+    #[test]
+    fn a_drawing_is_not_read_once_the_time_of_the_step_is_over() {
+        let pack = IconPack::from_json(PACK).unwrap();
+        let late = Deadline::start(Duration::ZERO);
+        let e = pack.icon_until("p:a", &late, &mut Made::default()).unwrap();
+        assert!(e.unwrap_err().to_string().contains("too long"));
+        let e = from_svg_until(
+            "x",
+            "<svg viewBox='0 0 9 9'><path d='M0 0h9v9z'/></svg>",
+            &late,
+        );
+        assert!(e.unwrap_err().to_string().contains("too long"));
+    }
+
+    #[test]
+    fn a_part_of_a_step_has_no_more_time_than_the_step() {
+        let step = Deadline::start(Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(3));
+        assert!(step.within(Duration::from_secs(600)).passed());
+        let step = Deadline::start(Duration::from_secs(600));
+        assert!(!step.within(Duration::from_secs(600)).passed());
+        std::thread::sleep(Duration::from_millis(3));
+        assert!(step.within(Duration::ZERO).passed());
+    }
 }

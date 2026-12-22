@@ -229,3 +229,24 @@ fn notes_are_kept_when_a_later_step_fails() {
     assert!(iteru::job::run(job, &limits, false, &mut notes).is_err());
     assert_eq!(notes.len(), 1, "{notes:?}");
 }
+
+#[test]
+fn the_files_of_a_job_are_read_within_its_time() {
+    let svg = "<svg viewBox=\"0 0 1 1\"><rect width=\"1\" height=\"1\"/></svg>";
+    let mut job = Job::new(FLOW);
+    job.format = Format::Diagram;
+    job.icons.push(IconFile::Svg {
+        name: "mine".into(),
+        file: File::new("mine.svg", svg),
+    });
+    let made = iteru::make(job.clone(), &Limits::default()).unwrap();
+    assert!(String::from_utf8(made.bytes).unwrap().contains("mine"));
+    // Without time no drawing is read: the clock of the job is for all it
+    // does.
+    let none = Limits {
+        max_time: std::time::Duration::ZERO,
+        ..Limits::default()
+    };
+    let e = iteru::make(job, &none).unwrap_err();
+    assert!(matches!(e, iteru::Error::Limit(_)), "{e}");
+}
