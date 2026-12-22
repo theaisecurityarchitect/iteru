@@ -3,7 +3,7 @@
 //! Text is drawn from the outlines of the bundled font, so the picture looks
 //! the same on every machine.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use zeno::{Cap, Command, Fill, Join, Stroke as PenStroke, Style, Vector};
@@ -32,6 +32,9 @@ struct Canvas {
     /// Pictures that were read, by their place in memory and how many pixels
     /// in a row were made one.
     read: HashMap<(usize, usize), Rc<Pixels>>,
+    /// Files that could not be read, by their place in memory. A damaged
+    /// picture in a font is not tried again for each sign that shows it.
+    refused: HashSet<usize>,
 }
 
 /// The side of the pieces a picture in a font is drawn in.
@@ -354,10 +357,17 @@ impl Canvas {
         if let Some(known) = self.read.get(&(file_at, by)) {
             return Ok(known.clone());
         }
+        if self.refused.contains(&file_at) {
+            return Err(Error::Output(
+                "a picture cannot be read: its file is damaged".into(),
+            ));
+        }
         let made = if by > 1 {
             reduce(&*self.kept(file, 1, read)?, by)
         } else {
-            read()?
+            read().inspect_err(|_| {
+                self.refused.insert(file_at);
+            })?
         };
         let held: usize = self.read.values().map(|p| p.data.len()).sum();
         if held + made.data.len() > KEPT {
@@ -797,6 +807,7 @@ pub fn to_png(scene: &Scene, scale: f64, limits: &Limits) -> Result<Vec<u8>> {
         scale,
         max_pixels: limits.max_pixels,
         read: HashMap::new(),
+        refused: HashSet::new(),
     };
     if let Some(bg) = scene.background
         && bg.a > 0
@@ -822,6 +833,40 @@ pub fn to_png(scene: &Scene, scale: f64, limits: &Limits) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_tried_again() {
+        let mut canvas = Canvas {
+            width: 1,
+            height: 1,
+            data: vec![0; 4],
+            scale: 1.0,
+            max_pixels: 100,
+            read: HashMap::new(),
+            refused: HashSet::new(),
+        };
+        let file = [0u8; 8];
+        let mut tried = 0;
+        // As for a damaged picture in a font, shown by many signs and in
+        // more than one size.
+        for by in [1, 1, 2, 1] {
+            let read = || {
+                tried += 1;
+                Err(Error::Output("damaged".into()))
+            };
+            assert!(canvas.kept(&file, by, read).is_err());
+        }
+        assert_eq!(tried, 1);
+        // Another file is read.
+        let other = [0u8; 8];
+        let read = || {
+            Ok(Pixels {
+                width: 1,
+                data: vec![0; 4],
+            })
+        };
+        assert!(canvas.kept(&other, 1, read).is_ok());
+    }
 
     #[test]
     fn blending_is_plain_paint_over() {
