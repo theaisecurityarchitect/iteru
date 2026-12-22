@@ -112,7 +112,9 @@ time. Memory follows from these; there is no limit of its own for it.
   number of parts, the nesting, the points the layout places, the size of
   the picture and the time. They can be changed by the caller. The time limit
   holds for each step on its own: drawing a diagram is one step, writing a PNG
-  is another. Reading has no clock, as the size of the input bounds it. A picture is at most 32000 units wide and high,
+  is another. The one call for programs (`make`, `check`) is one step with one
+  clock for all of it. Reading a diagram is not stopped by the clock, as the
+  size of the input bounds it. A picture is at most 32000 units wide and high,
   and a PNG at most 32000 pixels, so a chain of several hundred nodes ends in
   that limit and not in a picture.
 - A comment is a whole line that starts with `%%`, as in Mermaid. After
