@@ -44,7 +44,10 @@ pub mod validate;
 mod words;
 
 pub use error::{Error, Problem, Result};
-pub use job::{File, Format, IconFile, Job, Made, Note, check, example, kinds, make, schema_of};
+pub use job::{
+    File, Format, IconFile, Job, Made, Note, check, example, kinds, make, mermaid_example,
+    schema_of,
+};
 pub use limits::Limits;
 pub use model::{Diagram, Document};
 pub use scene::Scene;

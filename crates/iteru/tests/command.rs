@@ -28,6 +28,23 @@ fn every_kind_has_an_example_that_can_be_drawn() {
 }
 
 #[test]
+fn an_example_can_be_had_in_the_mermaid_notation() {
+    let expected = format!("{}\n", iteru::mermaid_example("pie").unwrap());
+    for args in [
+        ["example", "pie", "--mermaid"],
+        ["example", "--mermaid", "pie"],
+    ] {
+        let (ok, text, said) = run(&args);
+        assert!(ok, "{said}");
+        assert_eq!(text, expected);
+    }
+    let (ok, _, said) = run(&["example", "pie", "--mermiad"]);
+    assert!(!ok && said.contains("no option --mermiad"), "{said}");
+    let (ok, _, said) = run(&["example", "piee", "--mermaid"]);
+    assert!(!ok && said.contains("did you mean \"pie\"?"), "{said}");
+}
+
+#[test]
 fn the_schema_of_one_kind_is_whole_and_short() {
     for kind in json::kinds() {
         let (ok, text, _) = run(&["schema", &kind]);

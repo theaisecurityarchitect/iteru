@@ -38,6 +38,7 @@ iteru render order.mmd --icons logos.json --picture photo=team.jpg -o order.svg
 iteru check order.mmd                         # what is wrong, and where
 iteru convert order.mmd                       # the diagram as JSON
 iteru example gantt                           # a diagram of a kind in JSON, to begin with
+iteru example gantt --mermaid                 # a shorter one in the Mermaid notation
 iteru schema gantt                            # the JSON Schema of one kind
 iteru schema                                  # that of all kinds, which is long
 ```
@@ -74,7 +75,7 @@ let made = iteru::make(job.clone(), &limits)?; // made.bytes, made.kind, made.no
 let checked = iteru::check(job, &limits);     // the same without bytes
 // On failure, error.to_json() gives each problem with line and column
 // (Mermaid) or JSON Pointer (JSON), message and hint.
-let start = iteru::example("flowchart");      // and iteru::schema_of, iteru::kinds
+let start = iteru::example("flowchart");      // and mermaid_example, schema_of, kinds
 ```
 
 The library reads no file, opens no connection, starts no thread and reads no

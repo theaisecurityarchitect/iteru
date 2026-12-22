@@ -441,6 +441,19 @@ pub fn example(kind: &str) -> Option<&'static str> {
     all.find(|text| text.contains("\"iteru\": 1") && text.contains(&named))
 }
 
+/// An example of every kind in the Mermaid notation.
+const MERMAID: &str = include_str!("../../../docs/MERMAID.md");
+
+/// A short diagram of a kind in the Mermaid notation, to begin with. The
+/// kinds are those of [`kinds`]; [`example`] has the same in JSON.
+pub fn mermaid_example(kind: &str) -> Option<&'static str> {
+    MERMAID.split("\n## ").skip(1).find_map(|part| {
+        let (name, rest) = part.split_once("\n\n```mermaid\n")?;
+        let (text, _) = rest.split_once("\n```")?;
+        (name == kind).then_some(text)
+    })
+}
+
 /// The JSON Schema of one kind of diagram, `diagram` for all of them
 /// together, or `scene`.
 pub fn schema_of(kind: &str) -> Option<String> {

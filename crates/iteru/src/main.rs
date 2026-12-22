@@ -16,7 +16,7 @@ Usage:
   iteru check <input>
   iteru convert <input> [-o <output>]
   iteru schema [<kind>|scene]
-  iteru example <kind>
+  iteru example <kind> [--mermaid]
 
 <input> is a file in the Mermaid notation or in JSON, or - for standard input.
 Without -o the result goes to standard output. The format follows the ending
@@ -43,7 +43,8 @@ Use it only for diagrams whose author you trust to send your readers places.
   convert  writes the diagram as JSON
   schema   prints the JSON Schema of one kind of diagram, such as flowchart,
            of all kinds together (long), or of scenes
-  example  prints a diagram of a kind in JSON, to begin with
+  example  prints a diagram of a kind in JSON, to begin with, or a shorter one
+           in the Mermaid notation with --mermaid
 ";
 
 /// The usage message for a name that is no kind of diagram.
@@ -293,11 +294,22 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             Ok(())
         }
         "example" => {
-            let Some(kind) = args.get(1) else {
+            let (flags, names): (Vec<&String>, Vec<&String>) =
+                args[1..].iter().partition(|a| a.starts_with("--"));
+            if let Some(other) = flags.iter().find(|f| **f != "--mermaid") {
+                let other = printable(other);
+                return Err(usage(format!("example has no option {other}")));
+            }
+            let Some(kind) = names.first() else {
                 let all = iteru::json::kinds().join(", ");
                 return Err((2, format!("example needs a kind: {all}")));
             };
-            let text = iteru::example(kind).ok_or_else(|| (2, no_kind(kind)))?;
+            let text = if flags.is_empty() {
+                iteru::example(kind)
+            } else {
+                iteru::mermaid_example(kind)
+            };
+            let text = text.ok_or_else(|| (2, no_kind(kind)))?;
             println!("{text}");
             Ok(())
         }

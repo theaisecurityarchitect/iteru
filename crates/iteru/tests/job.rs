@@ -80,6 +80,33 @@ fn every_kind_has_an_example_and_a_schema() {
     assert!(iteru::schema_of("scene").is_some());
 }
 
+/// The examples in the Mermaid notation are drawn without a remark, say what
+/// they are, and are shorter than those in JSON taken together.
+#[test]
+fn every_kind_has_an_example_in_the_mermaid_notation() {
+    let limits = Limits::default();
+    let (mut short, mut long) = (0, 0);
+    for kind in iteru::kinds() {
+        let text = iteru::mermaid_example(&kind).unwrap_or_else(|| panic!("no Mermaid for {kind}"));
+        assert!(!text.starts_with('{') && !text.contains("```"), "{kind}");
+        let made = iteru::make(Job::new(text), &limits).unwrap_or_else(|e| panic!("{kind}: {e}"));
+        assert_eq!(made.kind, kind);
+        assert!(made.notes.is_empty(), "{kind}: {:?}", made.notes);
+        // It can also be written as JSON and read again.
+        let mut job = Job::new(text);
+        job.format = Format::Diagram;
+        let json = String::from_utf8(iteru::make(job, &limits).unwrap().bytes).unwrap();
+        assert_eq!(iteru::check(Job::new(json), &limits).unwrap().kind, kind);
+        assert!(text.len() < 700, "{kind}: {} bytes", text.len());
+        short += text.len();
+        long += iteru::example(&kind).unwrap().len();
+    }
+    assert!(short < long, "{short} bytes, in JSON {long}");
+    for none in ["nope", "", "flow", "Diagrams in the Mermaid notation"] {
+        assert!(iteru::mermaid_example(none).is_none(), "{none}");
+    }
+}
+
 #[test]
 fn files_come_as_bytes() {
     let limits = Limits::default();
