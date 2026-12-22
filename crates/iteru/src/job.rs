@@ -403,7 +403,11 @@ fn characters(missing: &[char]) -> Option<Note> {
     let more = if missing.len() > 20 { " and more" } else { "" };
     Some(Note {
         code: "missing-characters",
-        message: format!("no font has the characters {some}{more}"),
+        message: format!(
+            "no font has the characters {some}{more}, so a PNG or a scene shows nothing for them: \
+             hand over a font file that has them, or make an SVG, which takes the fonts of \
+             whoever opens it"
+        ),
     })
 }
 

@@ -20,8 +20,8 @@ Decisions that hold until there is a good reason to change them.
    not for every pixel. Mermaid is under the MIT licence: where a part is
    adapted, the notice is kept and `NOTICE` says so. It needs a browser, so it
    is never a dependency.
-6. **Sizes from real font metrics.** Liberation Sans is bundled (about 0.8 MB
-   for regular and bold). It is as wide as Arial letter for letter, so an SVG
+6. **Sizes from real font metrics.** Liberation Sans is bundled (0.4 MB for
+   regular and bold, packed). It is as wide as Arial letter for letter, so an SVG
    that a viewer shows in Arial or Helvetica still fits its boxes. In a PNG
    the text is drawn from the bundled font. Italic is the upright face
    slanted, to save two more font files.
@@ -42,11 +42,15 @@ Decisions that hold until there is a good reason to change them.
    Words of Thai, Lao, Khmer and Burmese are found with the segmenter and the
    data of the Unicode project (feature `word-breaks`, 0.4 MB), and only when
    a text is too wide for its box, as the search takes time.
-   Formulas are set with New Computer Modern Math (1.3 MB) and the measures
+   Formulas are set with New Computer Modern Math (0.9 MB packed) and the measures
    in its `MATH` table. They leave Iteru as outlines, so no reader needs that
    font. The feature `bundled-math-font` can be switched off; the program
    that uses Iteru then hands in a font with `formula::MathFont::provide`,
    and without one a formula is shown in plain words.
+   The fonts stand in the repository as they were published. `build.rs` packs
+   them with deflate, and each is unpacked in memory when it is first needed,
+   once. This makes the program 0.74 MB smaller; a run takes about 3 ms
+   longer, and about 6 ms with a formula.
 7. **The JSON is strict, the notation is forgiving.** In JSON every name that
    is used must be declared, unknown keys are errors, and an error names the
    place by its path. The notation declares names by using them, as Mermaid
@@ -60,6 +64,6 @@ Decisions that hold until there is a good reason to change them.
    `serde_path_to_error`, `schemars`), text shaping and font reading
    (`harfrust`, and `read-fonts` that it is built on), the order of text in
    two directions (`unicode-bidi`), the words of scripts without spaces
-   (`icu_segmenter`, optional), filling and stroking
+   (`icu_segmenter`, optional), packing the bundled fonts (`flate2`), filling and stroking
    paths for PNG (`zeno`), PNG files (`png`) and reading JPEG files
    (`zune-jpeg`). No C code. `cargo deny` checks licences and advisories.

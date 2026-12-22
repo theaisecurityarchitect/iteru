@@ -19,20 +19,23 @@ pub use harfrust::font::glyph::outline::PathSink;
 
 mod color;
 mod file;
+pub(crate) mod packed;
 
 pub(crate) use color::Bitmap;
 
 pub use file::{FontFile, FontSet};
+use packed::{Packed, packed};
 
-static REGULAR: &[u8] = include_bytes!("../fonts/LiberationSans-Regular.ttf");
-static BOLD: &[u8] = include_bytes!("../fonts/LiberationSans-Bold.ttf");
+static REGULAR: Packed = packed!("LiberationSans-Regular.ttf");
+static BOLD: Packed = packed!("LiberationSans-Bold.ttf");
 
 /// The bundled font files, Liberation Sans regular and bold, for programs that
 /// set the texts of a [`Scene`](crate::Scene) or an SVG themselves and should
 /// not carry the same files twice. Their licence, the SIL Open Font License,
-/// is in `fonts/LICENSE-LiberationFonts.txt` and goes along with them.
+/// is in `fonts/LICENSE-LiberationFonts.txt` and goes along with them. They
+/// are packed in the program and unpacked at the first call, once.
 pub fn bundled_files() -> [&'static [u8]; 2] {
-    [REGULAR, BOLD]
+    [REGULAR.get(), BOLD.get()]
 }
 
 /// The font families an SVG names, in order, for normal text.
@@ -712,6 +715,21 @@ mod tests {
         assert_eq!(f.width("\u{200b}", 10.0, false), 0.0);
     }
 
+    #[test]
+    fn the_bundled_fonts_are_unpacked_as_they_were_published() {
+        let [regular, bold] = bundled_files();
+        let same = |data: &[u8], file: &[u8]| assert!(data == file);
+        same(
+            regular,
+            include_bytes!("../fonts/LiberationSans-Regular.ttf"),
+        );
+        same(bold, include_bytes!("../fonts/LiberationSans-Bold.ttf"));
+        #[cfg(feature = "bundled-math-font")]
+        same(crate::formula::bundled_font(), MATH);
+        // They are unpacked once.
+        assert!(std::ptr::eq(regular, bundled_files()[0]));
+    }
+
     const MATH: &[u8] = include_bytes!("../fonts/NewCMMath-Regular.otf");
 
     /// The characters of a line as they are seen from left to right, told
@@ -792,7 +810,7 @@ mod tests {
 
     #[test]
     fn normal_and_bold_find_their_font() {
-        let files: Vec<FontFile> = [BOLD, REGULAR]
+        let files: Vec<FontFile> = [BOLD.get(), REGULAR.get()]
             .iter()
             .flat_map(|d| FontFile::read(*d).unwrap())
             .collect();
@@ -842,10 +860,10 @@ mod tests {
     #[test]
     fn a_font_needs_outlines_or_pictures() {
         let colours = [0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 14, 0, 0];
-        let font = with_table(REGULAR, b"COLR", &colours);
+        let font = with_table(REGULAR.get(), b"COLR", &colours);
         assert_eq!(FontFile::read(font).unwrap().len(), 1);
         // The same with another name for the table of outlines.
-        let mut bare = REGULAR.to_vec();
+        let mut bare = REGULAR.get().to_vec();
         let at = bare.windows(4).position(|w| w == b"glyf").unwrap();
         bare[at] = b'x';
         let e = FontFile::read(bare).unwrap_err().to_string();
@@ -853,7 +871,7 @@ mod tests {
         // Whatever is broken in a file, nothing panics or runs on.
         let mut seed = 7_u32;
         for _ in 0..60 {
-            let mut data = REGULAR.to_vec();
+            let mut data = REGULAR.get().to_vec();
             for _ in 0..40 {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 let near = if seed & 1 == 0 { 4096 } else { data.len() };

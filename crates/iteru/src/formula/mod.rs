@@ -9,6 +9,8 @@ mod set;
 mod symbols;
 
 pub use parse::parse;
+#[cfg(all(test, feature = "bundled-math-font"))]
+pub(crate) use set::bundled_font;
 pub use set::{MathFont, Set, set};
 
 use crate::geom::Color;

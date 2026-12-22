@@ -65,8 +65,7 @@ impl MathFont {
     pub fn get() -> Option<&'static Self> {
         FONT.get_or_init(|| {
             #[cfg(feature = "bundled-math-font")]
-            let data: Option<&'static [u8]> =
-                Some(include_bytes!("../../fonts/NewCMMath-Regular.otf"));
+            let data = Some(bundled_font());
             #[cfg(not(feature = "bundled-math-font"))]
             let data: Option<&'static [u8]> = None;
             data.and_then(Self::new)
@@ -87,6 +86,15 @@ impl MathFont {
 }
 
 static FONT: OnceLock<Option<MathFont>> = OnceLock::new();
+
+/// The font for formulas that comes with Iteru, unpacked when the first
+/// formula is set.
+#[cfg(feature = "bundled-math-font")]
+pub(crate) fn bundled_font() -> &'static [u8] {
+    use crate::font::packed::{Packed, packed};
+    static MATH: Packed = packed!("NewCMMath-Regular.otf");
+    MATH.get()
+}
 
 /// A glyph and where it goes, in multiples of the font size.
 #[derive(Debug, Clone, Copy)]

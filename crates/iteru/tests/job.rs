@@ -108,6 +108,35 @@ fn every_kind_has_an_example_in_the_mermaid_notation() {
 }
 
 #[test]
+fn a_note_about_missing_characters_says_what_to_do() {
+    let limits = Limits::default();
+    let mut job = Job::new("flowchart LR\n  A[日本語]");
+    job.format = Format::Png;
+    for made in [
+        iteru::make(job.clone(), &limits).unwrap(),
+        iteru::check(job.clone(), &limits).unwrap(),
+    ] {
+        let [note] = &made.notes[..] else {
+            panic!("{:?}", made.notes);
+        };
+        assert_eq!(note.code, "missing-characters");
+        for part in [
+            "日",
+            "本",
+            "語",
+            "hand over a font file",
+            "make an SVG",
+            "whoever opens it",
+        ] {
+            assert!(note.message.contains(part), "{}", note.message);
+        }
+    }
+    // In an SVG the viewer finds the font, so there is nothing to say.
+    job.format = Format::Svg;
+    assert!(iteru::make(job, &limits).unwrap().notes.is_empty());
+}
+
+#[test]
 fn files_come_as_bytes() {
     let limits = Limits::default();
     let mut job =

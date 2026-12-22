@@ -103,7 +103,7 @@ time. Memory follows from these; there is no limit of its own for it.
   Thai, Lao, Khmer and Burmese, which have no spaces between words, are broken
   where a word ends. The feature `word-breaks` (0.4 MB) holds the data for it.
 - Formulas between `$$` and `$$` are drawn as outlines with New Computer Modern
-  Math (GUST Font License, 1.3 MB). `default-features = false` leaves the font
+  Math (GUST Font License, 0.9 MB packed). `default-features = false` leaves the font
   out; see [the design](docs/DESIGN.md).
 - 181 icons are built in (`fa:fa-truck` in a label, or on a node). Others, and
   pictures, are handed over by the caller; nothing is loaded from an address.

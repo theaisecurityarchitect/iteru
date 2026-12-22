@@ -184,7 +184,7 @@ fn notes(notes: &[Note]) {
     for note in notes {
         if note.code == "missing-characters" {
             eprintln!(
-                "note: {}; name a font file that has them with --font",
+                "note: {} (a font file is named with --font <file>)",
                 note.message
             );
         } else {
