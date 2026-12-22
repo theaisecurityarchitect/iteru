@@ -3796,3 +3796,77 @@ fn info_says_that_there_is_nothing_to_draw() {
     let e = input_error("info\n");
     assert!(e.contains("is not a diagram"), "{e}");
 }
+
+/// A drawing around `inner`, read as an icon.
+fn icon_of(inner: &str) -> Result<iteru::icons::Icon, Error> {
+    iteru::icons::from_svg(
+        "x",
+        &format!("<svg viewBox='0 0 9 9'><path d='M0 0h9v9z'/>{inner}</svg>"),
+    )
+}
+
+#[test]
+fn text_in_a_drawing_is_counted_with_every_use_and_where_it_is_not_seen() {
+    let words = "ab ".repeat(100);
+    let hidden = |text: &str| format!("<text id='t' visibility='hidden'>{text}</text>");
+    icon_of(&hidden(&words)).unwrap();
+    let too_much = |inner: &str| {
+        let e = icon_of(inner).unwrap_err().to_string();
+        assert!(e.contains("too much text"), "{e}");
+    };
+    // Much text that is not seen.
+    too_much(&hidden(&words.repeat(70)));
+    // A little that is used many times, and in pieces of its own.
+    let uses = "<use href='#t'/>".repeat(80);
+    too_much(&format!("<defs>{}</defs>{uses}", hidden(&words)));
+    let pieces = format!("<tspan>{words}</tspan>").repeat(70);
+    too_much(&hidden(&pieces));
+    too_much(&hidden(&format!("<![CDATA[{}]]>", words.repeat(70))));
+    // As what says where something is seen, too.
+    too_much(&format!(
+        "<clipPath id='c'><text>{}</text></clipPath><path clip-path='url(#c)' d='M0 0h5v5z'/>",
+        words.repeat(70)
+    ));
+}
+
+#[test]
+fn the_pictures_in_a_drawing_have_a_size_together() {
+    // The beginning of a PNG file, which says how large it is. Two of these
+    // have more pixels than all pictures of a drawing may have.
+    let mut file = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    file.extend([0, 0, 0x10, 0, 0, 0, 0x08, 0x01, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let picture = iteru::picture::Picture::new(&file).unwrap();
+    assert_eq!((picture.width(), picture.height()), (4096, 2049));
+    let image = |id: &str| {
+        format!(
+            "<image id='{id}' visibility='hidden' width='9' height='9' href='{}'/>",
+            picture.to_uri()
+        )
+    };
+    // One of them, however often it is used, is one picture.
+    let uses = "<use href='#a'/>".repeat(5);
+    icon_of(&format!("{}{uses}", image("a"))).unwrap();
+    let e = icon_of(&format!("{}{}", image("a"), image("b"))).unwrap_err();
+    assert!(
+        e.to_string().contains("pictures in it are too large"),
+        "{e}"
+    );
+}
+
+#[test]
+fn the_rules_of_style_in_a_drawing_are_work_that_is_counted() {
+    // Each rule asks for many classes, and the element has a long list of
+    // them: comparing them is the work.
+    let classes: Vec<String> = (0..8).map(|i| format!("c{i}")).collect();
+    let rule = format!(".{} {{ fill: red }}", classes.join("."));
+    let long = "x ".repeat(8_000);
+    let drawing = |rules: usize| {
+        icon_of(&format!(
+            "<style>{}</style><path class='{long}' d='M0 0h5v5z'/>",
+            rule.repeat(rules)
+        ))
+    };
+    drawing(3).unwrap();
+    let e = drawing(1_000).unwrap_err().to_string();
+    assert!(e.contains("too many rules of style"), "{e}");
+}

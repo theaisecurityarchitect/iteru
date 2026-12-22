@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use super::Icon;
-use super::svg::drawing;
+use super::svg::{MAX_TIME, drawing};
 use crate::error::{Error, Problem, Result};
+use crate::limits::Deadline;
 use crate::paint::Matrix;
 
 /// A pack of icons in the format of Iconify: `{"prefix": "logos", "icons":
@@ -130,8 +131,13 @@ impl IconPack {
                 ];
                 let turn = turn.and(d.turn);
                 return Some(
-                    drawing(&d.body, Some(view), |w, h| turn.place(w, h))
-                        .map_err(|why| cannot(name, &why)),
+                    drawing(
+                        &d.body,
+                        Some(view),
+                        |w, h| turn.place(w, h),
+                        &Deadline::start(MAX_TIME),
+                    )
+                    .map_err(|why| cannot(name, &why)),
                 );
             }
             let alias = self.aliases.get(short)?;
@@ -161,7 +167,14 @@ fn cannot(name: &str, why: &str) -> Error {
 ///
 /// A drawing of plain outlines stays one and takes the colour of the text
 /// where it has none of its own. One with gradients, clips, masks, filters or
-/// pictures is painted, 512 pixels on its longer side.
+/// pictures is painted, 512 pixels on its longer side. Reading and painting
+/// it may take five seconds together.
 pub fn from_svg(name: &str, text: &str) -> Result<Icon> {
-    drawing(text, None, |w, h| ([w, h], Matrix::NONE)).map_err(|why| cannot(name, &why))
+    drawing(
+        text,
+        None,
+        |w, h| ([w, h], Matrix::NONE),
+        &Deadline::start(MAX_TIME),
+    )
+    .map_err(|why| cannot(name, &why))
 }

@@ -201,6 +201,12 @@ fn tag(text: &str) -> Result<(Tag, &str), Wrong> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many bytes were looked at for the end of a name, for the tests.
+    static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Text with the signs that are written as `&lt;` or `&#233;`.
 fn decoded(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -208,28 +214,31 @@ fn decoded(text: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let found = rest[1..]
-            .find(';')
-            .filter(|end| *end <= 10)
-            .and_then(|end| {
-                let name = &rest[1..=end];
-                let sign = match name {
-                    "lt" => '<',
-                    "gt" => '>',
-                    "amp" => '&',
-                    "quot" => '"',
-                    "apos" => '\'',
-                    _ => {
-                        let number = name.strip_prefix('#')?;
-                        let code = match number.strip_prefix(['x', 'X']) {
-                            Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                            None => number.parse().ok()?,
-                        };
-                        char::from_u32(code)?
-                    }
-                };
-                Some((sign, end + 2))
-            });
+        // Looked for only as far as a name may reach, not to the end of
+        // the text for each `&`.
+        let near = &rest.as_bytes()[1..];
+        let near = &near[..near.len().min(11)];
+        #[cfg(test)]
+        LOOKED.with(|n| n.set(n.get() + near.len()));
+        let found = near.iter().position(|b| *b == b';').and_then(|end| {
+            let name = &rest[1..=end];
+            let sign = match name {
+                "lt" => '<',
+                "gt" => '>',
+                "amp" => '&',
+                "quot" => '"',
+                "apos" => '\'',
+                _ => {
+                    let number = name.strip_prefix('#')?;
+                    let code = match number.strip_prefix(['x', 'X']) {
+                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                        None => number.parse().ok()?,
+                    };
+                    char::from_u32(code)?
+                }
+            };
+            Some((sign, end + 2))
+        });
         match found {
             Some((sign, len)) => {
                 out.push(sign);
@@ -243,4 +252,27 @@ fn decoded(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_end_of_a_name_is_looked_for_nearby_only() {
+        assert_eq!(
+            decoded("a &lt; b &amp;&#233;&#x41; &apos;"),
+            "a < b &\u{e9}A '"
+        );
+        // What is no name stays as it is written.
+        for plain in ["&", "a & b; c", "&nothing;", "&#1234567890;", "&amp"] {
+            assert_eq!(decoded(plain), plain);
+        }
+        // Many signs that begin no name: each is looked at for itself, not
+        // with all the text behind it.
+        let many = "&".repeat(2_000);
+        LOOKED.set(0);
+        assert_eq!(decoded(&many), many);
+        assert!(LOOKED.get() <= 11 * many.len(), "{}", LOOKED.get());
+    }
 }

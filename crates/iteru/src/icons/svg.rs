@@ -5,12 +5,14 @@
 //! Nothing is loaded, and nothing runs. What is not drawn is named as the
 //! reason why an icon cannot be used, instead of showing it wrong.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use super::{Icon, IconShape, MAX_SHAPES, path};
 use crate::font::{Fonts, PathSink, SLANT};
 use crate::geom::{Color, Point};
+use crate::limits::Deadline;
 use crate::model::StrokeParts;
 use crate::paint::{Course, Extend, Matrix, Mode};
 use crate::picture::Picture;
@@ -36,6 +38,11 @@ const MAX_STEPS: usize = 100_000;
 const MAX_DEPTH: usize = 80;
 /// How many gradients may stand on each other.
 const MAX_LINKS: usize = 8;
+/// The most bytes of text that are set, each use counted, and what is not
+/// seen too.
+const MAX_TEXT: usize = 20_000;
+/// How long reading and painting one drawing may take.
+pub(super) const MAX_TIME: Duration = Duration::from_secs(5);
 
 /// The outline of an ellipse.
 pub(super) fn ellipse(x: f64, y: f64, rx: f64, ry: f64) -> String {
@@ -344,11 +351,13 @@ enum Op {
 
 /// Reads a drawing. `view` is its area, if the drawing is the inside of an
 /// SVG and not a whole one. `turn` gives the size of the finished icon and
-/// what leads to it, from the size of the drawing.
+/// what leads to it, from the size of the drawing. `until` is the clock for
+/// all of it.
 pub(super) fn drawing(
     text: &str,
     view: Option<[f64; 4]>,
     turn: impl Fn(f64, f64) -> ([f64; 2], Matrix),
+    until: &Deadline,
 ) -> Result<Icon, Wrong> {
     if text.len() > MAX_SVG {
         return Err(format!("it has more than {MAX_SVG} bytes"));
@@ -423,6 +432,10 @@ pub(super) fn drawing(
         steps: 0,
         open: HashSet::new(),
         clipping: false,
+        until,
+        text: 0,
+        pictures: HashMap::new(),
+        pixels: 0,
     };
     let mut ops = Vec::new();
     match whole {
@@ -436,6 +449,8 @@ pub(super) fn drawing(
         }
         None => reader.children(0, &look, 0, &mut ops)?,
     }
+    // Also for what was read last: rules may be missing from it.
+    reader.in_time()?;
     if !ops.iter().any(shows) {
         return Err("it has no outlines".into());
     }
@@ -451,7 +466,7 @@ pub(super) fn drawing(
     } else {
         Icon {
             view: size,
-            picture: Some(paint::picture(&ops, size)?),
+            picture: Some(paint::picture(&ops, size, until)?),
             ..Icon::default()
         }
     };
@@ -651,11 +666,32 @@ struct Reader<'t> {
     open: HashSet<usize>,
     /// Whether outlines are gathered that only say what is seen.
     clipping: bool,
+    /// The clock of the whole drawing.
+    until: &'t Deadline,
+    /// The bytes of text set so far.
+    text: usize,
+    /// The pictures read so far, by their element: one that is used many
+    /// times is read once.
+    pictures: HashMap<usize, Picture>,
+    /// The pixels of all of them together.
+    pixels: u64,
 }
 
 impl<'t> Reader<'t> {
     fn node(&self, i: usize) -> &'t Node {
         &self.tree.nodes[i]
+    }
+
+    /// Fails if the drawing took more time or work than it may. Asked for
+    /// each element, as often as it is used.
+    fn in_time(&self) -> Result<(), Wrong> {
+        if self.until.passed() {
+            return Err("it takes too long to read".into());
+        }
+        if self.sheet.over() {
+            return Err("it has too many rules of style for its elements".into());
+        }
+        Ok(())
     }
 
     /// The properties of an element, the one that counts last.
@@ -844,6 +880,7 @@ impl<'t> Reader<'t> {
         if self.drawn > MAX_DRAWN || depth > MAX_DEPTH {
             return Err("it has too many parts".into());
         }
+        self.in_time()?;
         let (own, look) = self.look(i, outer)?;
         if own.gone {
             return Ok(());
@@ -949,8 +986,19 @@ impl<'t> Reader<'t> {
                 if !link.trim_start().starts_with("data:") {
                     return Err("it shows a picture of another file, which is not loaded".into());
                 }
-                let p = Picture::from_uri(link)
-                    .map_err(|_| "a picture in it is no whole PNG or JPEG".to_string())?;
+                let p = match self.pictures.get(&i) {
+                    Some(read) => read.clone(),
+                    None => {
+                        let p = Picture::from_uri(link)
+                            .map_err(|_| "a picture in it is no whole PNG or JPEG".to_string())?;
+                        self.pixels += u64::from(p.width()) * u64::from(p.height());
+                        if self.pixels > paint::MAX_PIXELS {
+                            return Err("the pictures in it are too large".into());
+                        }
+                        self.pictures.insert(i, p.clone());
+                        p
+                    }
+                };
                 let (pw, ph) = (f64::from(p.width()), f64::from(p.height()));
                 let (w, h) = match (w, h) {
                     (Some(w), Some(h)) => (w, h),
@@ -1449,6 +1497,7 @@ impl<'t> Reader<'t> {
         if self.drawn > MAX_DRAWN || depth > MAX_DEPTH {
             return Err("it has too many parts".into());
         }
+        self.in_time()?;
         let first = |key: &str| {
             let list = self.node(i).get(key)?;
             let one = list.split([' ', ',']).find(|p| !p.is_empty())?;
@@ -1465,11 +1514,19 @@ impl<'t> Reader<'t> {
         place.dy += first("dy").unwrap_or(0.0);
         for c in &self.node(i).children {
             match c {
-                Child::Text(t) => out.push(Word {
-                    text: t.clone(),
-                    look: look.clone(),
-                    place: std::mem::take(&mut place),
-                }),
+                Child::Text(t) => {
+                    // Counted before it is copied and set, and also where it
+                    // is not seen: it takes its room all the same.
+                    self.text += t.len();
+                    if self.text > MAX_TEXT {
+                        return Err("it has too much text".into());
+                    }
+                    out.push(Word {
+                        text: t.clone(),
+                        look: look.clone(),
+                        place: std::mem::take(&mut place),
+                    });
+                }
                 Child::Node(c) => {
                     let n = self.node(*c);
                     match n.name.as_str() {
