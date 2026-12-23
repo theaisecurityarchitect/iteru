@@ -581,9 +581,11 @@ placed in rows and columns instead of by the direction of its lines:
   past midnight), and a chart of less than two minutes the seconds.
 - `tick_interval` says how far apart the marks stand: a number and
   `millisecond`, `second`, `minute`, `hour`, `day`, `week`, `month` or
-  `year`. The marks stand on the calendar: every third day counts from the
-  first of each month, every sixth hour from midnight, every third month
-  from January, and weeks begin on `week_start` (`sunday` by default).
+  `year`. Days and weeks count from the day the chart starts, so a mark
+  stands there; with `week_start`, weeks count from the first such day of
+  the week instead. (Mermaid begins weeks on a Sunday when no day is named,
+  and counts days anew in each month.) Every sixth hour counts from
+  midnight, every third month from January.
   Without `tick_interval`, or when it gives no mark or more than 500, Iteru
   picks a distance that has room. A text that would run into the one before
   it is left out. `top_axis` writes the marks above the chart too.

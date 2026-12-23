@@ -3956,7 +3956,8 @@ pub struct Gantt {
     /// `1week`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tick_interval: Option<String>,
-    /// The day that marks of whole weeks fall on.
+    /// The day that marks of whole weeks fall on. Without it they count
+    /// from the day the chart starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub week_start: Option<Weekday>,
     /// The first of the two days of the weekend: `friday` or `saturday`.

@@ -19,12 +19,33 @@ const MAX_TICKS: usize = 500;
 /// The most days that are looked at to shade those that do not count.
 const MAX_SHADED_DAYS: i64 = 4000;
 
-/// The marks on the axis from `min` to `max`, every `n` units. They stand
-/// on the calendar: every `n` days counts from the first of each month,
-/// every `n` hours from midnight, every `n` months from January, every `n`
-/// years from the year 0, and weeks begin on the chosen day. `None` if
-/// there would be too many.
-fn ticks(min: i64, max: i64, n: i64, unit: Unit, week_start: usize) -> Option<Vec<i64>> {
+/// Where marks of days and weeks are counted from.
+#[derive(Clone, Copy)]
+struct Origin {
+    /// The start of the day the first task starts on.
+    day: i64,
+    /// The day of the week that weeks begin on, if the chart names one.
+    week_start: Option<usize>,
+}
+
+impl Origin {
+    /// The first day a week begins on: the first day of the chart, or the
+    /// first day after it that is the chosen day of the week.
+    fn week(self) -> i64 {
+        let ahead = self
+            .week_start
+            .map_or(0, |first| (first + 7 - date::weekday(self.day)) % 7);
+        self.day + ahead as i64 * DAY
+    }
+}
+
+/// The marks on the axis from `min` to `max`, every `n` units. Days and
+/// weeks are counted from the day the chart starts, so that a mark stands
+/// there and the marks of weeks meet tasks that take whole weeks. The other
+/// units stand on the calendar: every `n` hours counts from midnight, every
+/// `n` months from January, every `n` years from the year 0. `None` if there
+/// would be too many.
+fn ticks(min: i64, max: i64, n: i64, unit: Unit, origin: Origin) -> Option<Vec<i64>> {
     let mut out = Vec::new();
     let mut push = |t: i64| {
         if (min..=max).contains(&t) {
@@ -36,15 +57,13 @@ fn ticks(min: i64, max: i64, n: i64, unit: Unit, week_start: usize) -> Option<Ve
         return Some(Vec::new());
     }
     match unit {
-        Unit::Millisecond | Unit::Week => {
+        Unit::Millisecond | Unit::Day | Unit::Week => {
             let step = unit.fixed()?.checked_mul(n)?;
-            // The first day of 1970 was a Thursday.
-            let shift = if unit == Unit::Week {
-                (week_start as i64 + 7 - 4) % 7 * DAY
-            } else {
-                0
+            let mut t = match unit {
+                Unit::Day => origin.day,
+                Unit::Week => origin.week(),
+                _ => min.div_euclid(step) * step,
             };
-            let mut t = (min - shift).div_euclid(step) * step + shift;
             while t <= max {
                 if !push(t) {
                     return None;
@@ -70,27 +89,6 @@ fn ticks(min: i64, max: i64, n: i64, unit: Unit, week_start: usize) -> Option<Ve
                     t += step;
                 }
                 from += whole;
-            }
-        }
-        Unit::Day => {
-            let c = date::from_millis(min);
-            let (mut year, mut month) = (c.year, c.month);
-            while let Some(first) = date::to_millis(&date::Civil::day(year, month, 1)) {
-                if first > max {
-                    break;
-                }
-                let mut d = 0;
-                while d < date::days_in_month(year, month) {
-                    if !push(first + d * DAY) {
-                        return None;
-                    }
-                    d += n;
-                }
-                (year, month) = if month == 12 {
-                    (year + 1, 1)
-                } else {
-                    (year, month + 1)
-                };
             }
         }
         Unit::Month => {
@@ -243,6 +241,10 @@ pub(super) fn draw(
     // The time the chart shows.
     let mut min = rows.iter().map(|r| r.start).min().unwrap_or(0);
     let mut max = rows.iter().map(|r| r.end).max().unwrap_or(0);
+    let origin = Origin {
+        day: date::start_of_day(min),
+        week_start: g.week_start.map(|d| d.number()),
+    };
     if max <= min {
         // Nothing but points in time: a day around them.
         min -= DAY / 2;
@@ -452,7 +454,6 @@ pub(super) fn draw(
                 "%H:%M:%S.%L"
             }
         });
-    let week_start = g.week_start.map_or(0, |d| d.number());
     let sample = TextBlock::simple(&date::format_with(format, min), &axis_style);
     let fit = ((PLOT_W / (sample.width + 12.0)).floor() as usize).clamp(2, MAX_TICKS);
     let asked = g
@@ -460,11 +461,11 @@ pub(super) fn draw(
         .as_deref()
         .or(cfg.gantt_tick_interval.as_deref())
         .and_then(parse_interval)
-        .and_then(|(n, unit)| ticks(min, max, n, unit, week_start));
+        .and_then(|(n, unit)| ticks(min, max, n, unit, origin));
     let marks = asked.filter(|t| !t.is_empty()).unwrap_or_else(|| {
         let all: Vec<Vec<i64>> = STEPS
             .iter()
-            .filter_map(|&(n, unit)| ticks(min, max, n, unit, week_start))
+            .filter_map(|&(n, unit)| ticks(min, max, n, unit, origin))
             .filter(|t| !t.is_empty())
             .collect();
         let text = |t: i64| date::format_with(format, t);
@@ -678,36 +679,44 @@ mod tests {
     #[test]
     fn marks_fall_on_whole_units() {
         let (a, b) = (day("2024-02-27T10:00"), day("2024-03-20"));
+        // Counted from the first day, weeks from the chosen day of the week.
+        let ticks = |min: i64, max: i64, n: i64, unit: Unit, week_start: Option<usize>| {
+            let day = date::start_of_day(min);
+            ticks(min, max, n, unit, Origin { day, week_start })
+        };
         let iso = |t: Vec<i64>| t.into_iter().map(date::to_iso).collect::<Vec<_>>();
         assert_eq!(
-            iso(ticks(a, b, 1, Unit::Week, 1).unwrap()),
+            iso(ticks(a, b, 1, Unit::Week, Some(1)).unwrap()),
             ["2024-03-04", "2024-03-11", "2024-03-18"]
         );
         assert_eq!(
-            iso(ticks(a, b, 1, Unit::Week, 0).unwrap()),
+            iso(ticks(a, b, 1, Unit::Week, Some(0)).unwrap()),
             ["2024-03-03", "2024-03-10", "2024-03-17"]
         );
-        assert_eq!(iso(ticks(a, b, 1, Unit::Month, 0).unwrap()), ["2024-03-01"]);
         assert_eq!(
-            iso(ticks(a, day("2024-02-28T10:00"), 12, Unit::Hour, 0).unwrap()),
+            iso(ticks(a, b, 1, Unit::Month, None).unwrap()),
+            ["2024-03-01"]
+        );
+        assert_eq!(
+            iso(ticks(a, day("2024-02-28T10:00"), 12, Unit::Hour, None).unwrap()),
             ["2024-02-27T12:00", "2024-02-28"]
         );
         assert_eq!(
-            iso(ticks(day("2019-06-01"), day("2031-01-01"), 5, Unit::Year, 0).unwrap()),
+            iso(ticks(day("2019-06-01"), day("2031-01-01"), 5, Unit::Year, None).unwrap()),
             ["2020-01-01", "2025-01-01", "2030-01-01"]
         );
         assert_eq!(
-            iso(ticks(day("2023-11-15"), day("2024-07-01"), 3, Unit::Month, 0).unwrap()),
+            iso(ticks(day("2023-11-15"), day("2024-07-01"), 3, Unit::Month, None).unwrap()),
             ["2024-01-01", "2024-04-01", "2024-07-01"]
         );
-        // Every few units counts on the calendar: days from the first of
-        // each month, months from January, hours from midnight.
+        // Days count on from the first day, over the end of a month; months
+        // count from January and hours from midnight.
         assert_eq!(
-            iso(ticks(day("2024-01-20"), day("2024-02-10"), 7, Unit::Day, 0).unwrap()),
-            ["2024-01-22", "2024-01-29", "2024-02-01", "2024-02-08"]
+            iso(ticks(day("2024-01-20"), day("2024-02-10"), 7, Unit::Day, None).unwrap()),
+            ["2024-01-20", "2024-01-27", "2024-02-03", "2024-02-10"]
         );
         assert_eq!(
-            iso(ticks(day("2023-12-15"), day("2025-01-01"), 5, Unit::Month, 0).unwrap()),
+            iso(ticks(day("2023-12-15"), day("2025-01-01"), 5, Unit::Month, None).unwrap()),
             ["2024-01-01", "2024-06-01", "2024-11-01", "2025-01-01"]
         );
         assert_eq!(
@@ -716,7 +725,7 @@ mod tests {
                 day("2024-01-02T11:00"),
                 5,
                 Unit::Hour,
-                0
+                None
             )
             .unwrap()),
             ["2024-01-02", "2024-01-02T05:00", "2024-01-02T10:00"]
@@ -727,7 +736,7 @@ mod tests {
                 day("2024-01-01T00:01:40"),
                 25,
                 Unit::Second,
-                0
+                None
             )
             .unwrap()),
             [
@@ -737,18 +746,23 @@ mod tests {
             ]
         );
         assert_eq!(
-            // Every second week, counted from the start of 1970.
-            iso(ticks(day("2024-01-01"), day("2024-02-01"), 2, Unit::Week, 1).unwrap()),
-            ["2024-01-08", "2024-01-22"]
+            // Every second week, counted from the first Monday.
+            iso(ticks(day("2024-01-01"), day("2024-02-01"), 2, Unit::Week, Some(1)).unwrap()),
+            ["2024-01-01", "2024-01-15", "2024-01-29"]
+        );
+        // Without a chosen day, weeks begin on the day the chart starts.
+        assert_eq!(
+            iso(ticks(day("2024-02-28"), b, 1, Unit::Week, None).unwrap()),
+            ["2024-02-28", "2024-03-06", "2024-03-13", "2024-03-20"]
         );
         // A distance so large that nothing stands on it gives no marks.
-        assert_eq!(ticks(a, b, 999_999, Unit::Year, 0), Some(Vec::new()));
-        assert_eq!(ticks(a, b, 0, Unit::Day, 0), Some(Vec::new()));
-        assert_eq!(ticks(a, b, 999_999, Unit::Second, 0), None);
+        assert_eq!(ticks(a, b, 999_999, Unit::Year, None), Some(Vec::new()));
+        assert_eq!(ticks(a, b, 0, Unit::Day, None), Some(Vec::new()));
+        assert_eq!(ticks(a, b, 999_999, Unit::Second, None), None);
         // Too many marks are refused, and the ends of time do no harm.
-        assert_eq!(ticks(a, b, 1, Unit::Millisecond, 0), None);
-        assert!(ticks(date::earliest(), date::latest(), 1000, Unit::Year, 0).is_some());
-        assert!(ticks(date::earliest(), date::latest(), 1, Unit::Month, 0).is_none());
-        assert!(ticks(day("9999-12-01"), date::latest(), 1, Unit::Month, 0).is_some());
+        assert_eq!(ticks(a, b, 1, Unit::Millisecond, None), None);
+        assert!(ticks(date::earliest(), date::latest(), 1000, Unit::Year, None).is_some());
+        assert!(ticks(date::earliest(), date::latest(), 1, Unit::Month, None).is_none());
+        assert!(ticks(day("9999-12-01"), date::latest(), 1, Unit::Month, None).is_some());
     }
 }

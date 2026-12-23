@@ -1450,7 +1450,7 @@ fn the_axis_of_a_gantt_chart_has_marks_that_can_be_read() {
     assert_eq!(texts(&c).len(), 7);
     assert_eq!(texts(&c)[0], "2024-03-01");
     let c = Chart::of("gantt\n A :2024-03-01, 60d");
-    assert_eq!(texts(&c)[..2], ["2024-03-03", "2024-03-10"]);
+    assert_eq!(texts(&c)[..2], ["2024-03-01", "2024-03-08"]);
     let c = Chart::of("gantt\n A :2024-01-15, 2025-01-15");
     assert_eq!(texts(&c)[..2], ["2024-02-01", "2024-03-01"]);
     let c = Chart::of("gantt\n A :2000-06-01, 2030-01-01");
@@ -1460,14 +1460,39 @@ fn the_axis_of_a_gantt_chart_has_marks_that_can_be_read() {
     assert_eq!(texts(&c)[..2], ["08:00", "08:30"]);
     let c = Chart::of("gantt\n dateFormat YYYY-MM-DD HH:mm\n A :2024-03-01 20:00, 8h");
     assert_eq!(texts(&c)[0], "03-01 20:00");
-    // Marks that are asked for stand on the calendar.
+    // Marks of days and weeks count from the day the chart starts, or from
+    // the day of the week that is asked for.
     let c =
         Chart::of("gantt\n tickInterval 7day\n axisFormat %-d.%-m.\n A :2024-01-30, 2024-02-20");
-    assert_eq!(texts(&c), ["1.2.", "8.2.", "15.2."]);
+    assert_eq!(texts(&c), ["30.1.", "6.2.", "13.2.", "20.2."]);
     let c = Chart::of(
         "gantt\n tickInterval 1week\n weekday monday\n axisFormat %a %d\n A :2024-01-30, 2024-02-20",
     );
     assert_eq!(texts(&c), ["Mon 05", "Mon 12", "Mon 19"]);
+    // A plan of whole weeks that starts on a Monday: the marks stand where
+    // its parts begin and end, whether or not a distance is asked for.
+    for asked in ["", " tickInterval 1week\n", " tickInterval 2week\n"] {
+        let c = Chart::of(&format!(
+            "gantt\n{asked} Concept :a, 2027-01-04, 2w\n Build :b, after a, 6w\n Test :c, after b, 2w\n Launch :milestone, after c, 0d"
+        ));
+        let marks = axis(&c);
+        for (id, from, to) in [
+            ("a", "2027-01-04", "2027-01-18"),
+            ("b", "2027-01-18", "2027-03-01"),
+            ("c", "2027-03-01", "2027-03-15"),
+        ] {
+            let bar = c.bar(id).0;
+            for (date, x) in [(from, bar.x), (to, bar.x + bar.w)] {
+                let mark = marks.iter().find(|w| w.text == date);
+                let mark = mark.unwrap_or_else(|| panic!("no mark {date}: {asked:?}"));
+                let middle = (mark.from + mark.to) / 2.0;
+                assert!((middle - x).abs() < 0.5, "{date}: {middle} and {x}");
+            }
+        }
+    }
+    // A chart of one moment has its mark on that day, not on the day before.
+    let c = Chart::of("gantt\n tickInterval 1week\n Launch :milestone, 2027-03-15, 0d");
+    assert_eq!(texts(&c), ["03-15 00:00"]);
     // Texts that would run into each other are left out, also when the
     // chart asks for more marks than have room for their texts.
     for src in [
